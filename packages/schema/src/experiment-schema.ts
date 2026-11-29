@@ -1,0 +1,242 @@
+import { HARD_RESOURCE_CEILINGS, usToMs } from "@paradox/core";
+import { z } from "zod";
+
+export const EXPERIMENT_SCHEMA_VERSION = "1.0.0" as const;
+export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.2.0" as const;
+
+const NonEmptyId = z.string().trim().min(1).max(128);
+const FiniteNonNegative = z.number().finite().min(0);
+const FinitePositive = z.number().finite().gt(0);
+
+export const PositionSchema = z.strictObject({
+  x: z.number().finite(),
+  y: z.number().finite()
+});
+
+export const ExperimentMetadataSchema = z.strictObject({
+  id: NonEmptyId,
+  name: z.string().trim().min(1).max(160),
+  description: z.string().max(2000).optional(),
+  author: z.string().max(120).optional(),
+  tags: z.array(z.string().trim().min(1).max(48)).max(24).optional()
+});
+
+export const ResourceLimitsOverrideSchema = z.strictObject({
+  maxNodes: z.number().int().min(1).max(HARD_RESOURCE_CEILINGS.maxNodes).optional(),
+  maxLinks: z.number().int().min(1).max(HARD_RESOURCE_CEILINGS.maxLinks).optional(),
+  maxVirtualTimeMs: FinitePositive.max(usToMs(HARD_RESOURCE_CEILINGS.maxVirtualTimeUs)).optional(),
+  maxPendingEvents: z.number().int().min(1).max(HARD_RESOURCE_CEILINGS.maxPendingEvents).optional(),
+  maxSimulationEvents: z.number().int().min(1).max(HARD_RESOURCE_CEILINGS.maxSimulationEvents).optional(),
+  maxSameTimestampEvents: z.number().int().min(1).max(HARD_RESOURCE_CEILINGS.maxSameTimestampEvents).optional(),
+  maxQueueDepthPerComponent: z
+    .number()
+    .int()
+    .min(1)
+    .max(HARD_RESOURCE_CEILINGS.maxQueueDepthPerComponent)
+    .optional(),
+  maxTraceEvents: z.number().int().min(1).max(HARD_RESOURCE_CEILINGS.maxTraceEvents).optional(),
+  maxTrackedRequestLatencies: z
+    .number()
+    .int()
+    .min(1)
+    .max(HARD_RESOURCE_CEILINGS.maxTrackedRequestLatencies)
+    .optional()
+});
+
+export const TerminationSchema = z.strictObject({
+  maxVirtualTimeMs: FinitePositive.max(usToMs(HARD_RESOURCE_CEILINGS.maxVirtualTimeUs)).optional(),
+  maxEventsProcessed: z.number().int().min(1).max(HARD_RESOURCE_CEILINGS.maxSimulationEvents).optional(),
+  maxGeneratedRequests: z.number().int().min(1).max(HARD_RESOURCE_CEILINGS.maxSimulationEvents).optional(),
+  stopWhenIdle: z.boolean().optional()
+});
+
+export const ClientConfigSchema = z.strictObject({
+  targetId: NonEmptyId,
+  arrivalPattern: z.enum(["constant", "poisson", "burst", "finite_batch"]),
+  rateRps: FinitePositive.max(100_000),
+  burstConfig: z
+    .strictObject({
+      burstRateRps: FinitePositive.max(100_000),
+      burstDurationMs: FinitePositive,
+      quietDurationMs: FinitePositive
+    })
+    .optional(),
+  maxRequests: z.number().int().min(1).max(HARD_RESOURCE_CEILINGS.maxSimulationEvents).optional(),
+  requestTimeoutMs: FinitePositive,
+  readRatio: z.number().finite().min(0).max(1).default(0.8)
+});
+
+export const LoadBalancerConfigSchema = z.strictObject({
+  targets: z.array(NonEmptyId).min(1).max(HARD_RESOURCE_CEILINGS.maxNodes),
+  routingPolicy: z.literal("round_robin"),
+  healthCheck: z.strictObject({
+    enabled: z.boolean(),
+    intervalMs: FinitePositive,
+    timeoutMs: FinitePositive,
+    unhealthyThreshold: z.number().int().min(1).max(100),
+    healthyThreshold: z.number().int().min(1).max(100)
+  }),
+  noHealthyBackendPolicy: z.literal("FAIL_FAST_503").default("FAIL_FAST_503")
+});
+
+export const ApplicationServerConfigSchema = z.strictObject({
+  serviceTimeMs: FiniteNonNegative,
+  serviceJitterMs: FiniteNonNegative.optional(),
+  maxConcurrency: z.number().int().min(1).max(10_000),
+  maxQueueDepth: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxQueueDepthPerComponent),
+  downstreamTargetId: NonEmptyId.optional()
+});
+
+export const DatabaseConfigSchema = z.strictObject({
+  readLatencyMs: FiniteNonNegative,
+  writeLatencyMs: FiniteNonNegative,
+  latencyJitterMs: FiniteNonNegative.optional(),
+  maxConnections: z.number().int().min(1).max(10_000),
+  maxQueueDepth: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxQueueDepthPerComponent)
+});
+
+export const ClientNodeSchema = z.strictObject({
+  id: NonEmptyId,
+  kind: z.literal("client"),
+  label: z.string().trim().min(1).max(120),
+  position: PositionSchema,
+  config: ClientConfigSchema
+});
+
+export const LoadBalancerNodeSchema = z.strictObject({
+  id: NonEmptyId,
+  kind: z.literal("load_balancer"),
+  label: z.string().trim().min(1).max(120),
+  position: PositionSchema,
+  config: LoadBalancerConfigSchema
+});
+
+export const ApplicationServerNodeSchema = z.strictObject({
+  id: NonEmptyId,
+  kind: z.literal("app_server"),
+  label: z.string().trim().min(1).max(120),
+  position: PositionSchema,
+  config: ApplicationServerConfigSchema
+});
+
+export const DatabaseNodeSchema = z.strictObject({
+  id: NonEmptyId,
+  kind: z.literal("database"),
+  label: z.string().trim().min(1).max(120),
+  position: PositionSchema,
+  config: DatabaseConfigSchema
+});
+
+export const NodeSchema = z.discriminatedUnion("kind", [
+  ClientNodeSchema,
+  LoadBalancerNodeSchema,
+  ApplicationServerNodeSchema,
+  DatabaseNodeSchema
+]);
+
+export const LinkDirectionConfigSchema = z.strictObject({
+  baseLatencyMs: FiniteNonNegative,
+  jitterMs: FiniteNonNegative,
+  packetLossRate: z.number().finite().min(0).max(1),
+  connectivity: z.enum(["CONNECTED", "DISCONNECTED"]),
+  preserveFifoOrder: z.boolean()
+});
+
+export const NetworkLinkSchema = z.strictObject({
+  id: NonEmptyId,
+  sourceId: NonEmptyId,
+  targetId: NonEmptyId,
+  label: z.string().trim().max(120).optional(),
+  forward: LinkDirectionConfigSchema,
+  reverse: LinkDirectionConfigSchema
+});
+
+export const FaultDirectionSchema = z.enum(["BOTH", "FORWARD", "REVERSE"]);
+
+export const ScheduledFaultSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("NODE_CRASH"),
+    targetId: NonEmptyId
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("NODE_RECOVER"),
+    targetId: NonEmptyId
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("LINK_DISCONNECT"),
+    targetId: NonEmptyId,
+    direction: FaultDirectionSchema.optional()
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("LINK_RECONNECT"),
+    targetId: NonEmptyId,
+    direction: FaultDirectionSchema.optional()
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("LINK_LATENCY_SPIKE"),
+    targetId: NonEmptyId,
+    direction: FaultDirectionSchema.optional(),
+    addedLatencyMs: FiniteNonNegative,
+    durationMs: FinitePositive.optional()
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("LINK_PACKET_LOSS"),
+    targetId: NonEmptyId,
+    direction: FaultDirectionSchema.optional(),
+    packetLossRate: z.number().finite().min(0).max(1),
+    durationMs: FinitePositive.optional()
+  })
+]);
+
+export const RecordedCommandSchema = z.strictObject({
+  commandSeq: z.number().int().min(1),
+  atTimeUs: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxVirtualTimeUs),
+  afterSeq: z.number().int().min(0),
+  action: z.strictObject({
+    kind: z.enum([
+      "NODE_CRASH",
+      "NODE_RECOVER",
+      "LINK_DISCONNECT",
+      "LINK_RECONNECT",
+      "LINK_LATENCY_SPIKE",
+      "LINK_PACKET_LOSS"
+    ]),
+    targetId: NonEmptyId,
+    params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+  })
+});
+
+export const ExperimentDefinitionV1Schema = z.strictObject({
+  schemaVersion: z.literal(EXPERIMENT_SCHEMA_VERSION),
+  engineCompatibility: z.string().trim().min(1).max(64).default(SUPPORTED_ENGINE_COMPATIBILITY),
+  metadata: ExperimentMetadataSchema,
+  seed: z.union([z.string().min(1).max(256), z.number().int()]),
+  limits: ResourceLimitsOverrideSchema.optional(),
+  termination: TerminationSchema,
+  nodes: z.array(NodeSchema).min(1).max(HARD_RESOURCE_CEILINGS.maxNodes),
+  links: z.array(NetworkLinkSchema).max(HARD_RESOURCE_CEILINGS.maxLinks),
+  faults: z.array(ScheduledFaultSchema).max(1000).default([]),
+  recordedCommands: z.array(RecordedCommandSchema).max(1000).default([])
+});
+
+export type ExperimentDefinitionV1 = z.infer<typeof ExperimentDefinitionV1Schema>;
+export type ExperimentNode = z.infer<typeof NodeSchema>;
+export type ExperimentLink = z.infer<typeof NetworkLinkSchema>;
+export type LinkDirectionConfig = z.infer<typeof LinkDirectionConfigSchema>;
+export type ClientNode = z.infer<typeof ClientNodeSchema>;
+export type LoadBalancerNode = z.infer<typeof LoadBalancerNodeSchema>;
+export type ApplicationServerNode = z.infer<typeof ApplicationServerNodeSchema>;
+export type DatabaseNode = z.infer<typeof DatabaseNodeSchema>;
+export type ExperimentScheduledFault = z.infer<typeof ScheduledFaultSchema>;

@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-11-29  
-**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.2 Complete)  
+**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.3 Complete)  
 **Active Branch:** `release/v0.1.0`  
 **Repository Baseline:** `v0.0.1` merged to `main` and tagged `v0.0.1` / `docs-v1`; `release/v0.1.0` branched from `main`.
 
@@ -12,7 +12,7 @@
 | Version | Branch | Target Nature | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main`. |
-| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.2 Complete)** | P1.1 and P1.2 complete; awaiting approval for P1.3 (`faults`, `schema`). |
+| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.3 Complete)** | P1.1–P1.3 complete; awaiting approval for P1.4 (`@paradox/components` + hydrator). |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Planned** | Depends on `v0.1.0`. |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
@@ -34,8 +34,13 @@
 - [x] `@paradox/metrics`: `MetricsCollector` (`METRIC_DEFINITIONS`, request conservation invariant, nearest-rank completed latency percentiles, rolling window throughput, irregular-interval time-weighted utilization integration, deterministic time-series sampling, `snapshot`/`restore`).
 - [x] **Known limitations / deviations at P1.2:** No concrete components, fault scheduler, or schema validator yet (scheduled for P1.3–P1.4); `TraceStore` uses `RING_BUFFER` default (`UQ-002`) configurable to `HALT_ON_LIMIT`.
 
+### Phase P1.3 — Experiment Schema, Validation & Fault Framework (Complete)
+- [x] `@paradox/faults`: Directional fault types (`BOTH | FORWARD | REVERSE` for `LINK_DISCONNECT`, `LINK_RECONNECT`, `LINK_LATENCY_SPIKE`, `LINK_PACKET_LOSS`; `NODE_CRASH`, `NODE_RECOVER`), `FaultSchedulerComponent` (`EventPriority.SYSTEM_FAULT (0)` dispatch + bounded `durationMs` auto-restore), live external command adapters (`faultInputToExternalCommand` / `externalCommandToFaultPayload`).
+- [x] `@paradox/schema`: Safe JSON parser (`2 MiB` ceiling, depth `<= 32`, recursive `__proto__`/`constructor`/`prototype` rejection), strict Zod v4 `ExperimentDefinitionV1Schema` (`schemaVersion: "1.0.0"`), semantic topology validator (`ValidationIssue[]` covering dangling links, self-loops, duplicate links, missing client/routes, resource caps, command monotonicity), deterministic `serializeExperiment()`.
+- [x] **Known limitations / deviations at P1.3:** Schema hydration (`hydrateExperiment`) into concrete components belongs to Phase P1.4 (`@paradox/components`); `UQ-003` resolved via default `readRatio: 0.8` on `ClientConfigSchema`.
+
 ### Next Gate
-- Maintainer review of Phase P1.2 (`@paradox/core`, `@paradox/trace`, `@paradox/metrics`) before starting Phase P1.3 (`@paradox/faults`, `@paradox/schema`).
+- Maintainer review of Phase P1.3 (`@paradox/faults`, `@paradox/schema`) before starting Phase P1.4 (`@paradox/components` + `hydrateExperiment`).
 
 ---
 

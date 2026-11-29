@@ -9,6 +9,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [Unreleased]
 
 ### Added (`v0.1.0` on `release/v0.1.0`)
+- **Phase P1.3 (Deterministic Faults & Versioned Experiment Schema):**
+  - `@paradox/faults`: `FaultSchedulerComponent` with `EventPriority.SYSTEM_FAULT (0)` dispatch, bounded `durationMs` auto-restore, `BOTH | FORWARD | REVERSE` directional link fault targeting, and live command adapters.
+  - `@paradox/schema`: `safeParseExperimentJson` (2 MiB cap, depth `<= 32`, prototype-pollution key rejection), strict Zod v4 `ExperimentDefinitionV1Schema`, semantic topology validator (`ValidationIssue[]`), and `serializeExperiment()`.
 - **Phase P1.2 (Deterministic DES Core, Trace & Metrics):**
   - `@paradox/core` (zero deps): `SimTimeUs` clock, `IndexedEventMinHeap` (`(timestampUs, priority, seq)` ordering and `O(log N)` cancellation), `SFC32`+`SplitMix32` derived per-stream PRNGs, pure ES2022 `sha256Hex` + `canonicalStringify`, `SimulationEngine` (`step`, `stepBatch`, `runToCompletion`, zero-time cycle guard, live `(atTimeUs, afterSeq, commandSeq)` command recording/replay, `snapshot`/`restore` version checks, and deterministic vs nondeterministic safety aborts).
   - `@paradox/trace`: `TraceStore` (ring-buffer & halt overflow policies, causal ancestor/descendant traversal, query filters) and `computeTraceDigest`.
