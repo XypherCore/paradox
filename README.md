@@ -1,2 +1,55 @@
-# paradox
-A deterministic distributed systems simulation laboratory for architecture, fault injection, and reproducible experiments. Engineered by XypherCore.
+# PARADOX
+
+**PARADOX — Engineered by XypherCore**
+
+A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, reproducing experiments, and evaluating architectural behavior.
+
+> **Repository Status:** `v0.0.1` (Internal Architecture & Technical Documentation Milestone on branch `release/v0.0.1`). Production packages (`v0.1.0`) have not yet been scaffolded.
+>
+> **Proprietary / Unlicensed Notice:** This repository is private and currently unlicensed. No open-source license has been granted; do not redistribute, publish, or relicense without explicit written approval from XypherCore.
+
+---
+
+## Core Engineering Principles
+
+- **Deterministic Discrete-Event Core:** Integer microsecond virtual clock (`SimTimeUs`), total `(timestampUs, priority, seq)` queue ordering, seeded `SFC32` pseudorandom generation, and canonical trace hashing.
+- **No Fabricated Telemetry:** Every topology badge, message activity indicator, causal graph edge, and metric originates strictly from actual simulation state or recorded events.
+- **Local-First & Zero Backend:** Runs entirely in the browser via isolated Web Workers and IndexedDB persistence, or headlessly in Node.js for automated testing and verification.
+- **Version-Driven Delivery:** Governed by Semantic Versioning across dedicated release branches (`release/v0.0.1` -> `release/v0.5.0`).
+
+---
+
+## Documentation Index
+
+### Product, Architecture & Specifications
+- [docs/PRODUCT.md](./docs/PRODUCT.md) — Product vision, target audiences, v0.1.0 scope boundaries, visual identity, and success criteria.
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Package dependency DAG, Worker/UI isolation, state ownership, and confirmed vs recommended architecture.
+- [docs/ENGINE_SPEC.md](./docs/ENGINE_SPEC.md) — Discrete-event engine specification: virtual clock, priority queue, same-timestamp cycle guard, PRNG, external command ordering, and snapshot contracts.
+- [docs/COMPONENT_MODELS.md](./docs/COMPONENT_MODELS.md) — Behavioral models, concurrency semantics, modeled mechanics, and intentional abstractions for infrastructure components and future protocol waves.
+- [docs/FAULT_MODEL.md](./docs/FAULT_MODEL.md) — Deterministic fault catalog (`BOTH`/`FORWARD`/`REVERSE` link targeting, node crash/recovery, latency spikes, packet loss) and recovery semantics.
+- [docs/EXPERIMENT_SCHEMA.md](./docs/EXPERIMENT_SCHEMA.md) — Versioned declarative JSON format (`ExperimentDefinitionV1`), validation rules, and definition/trace separation.
+- [docs/STUDIO_SPEC.md](./docs/STUDIO_SPEC.md) — PARADOX Studio workspace layout, React Flow telemetry rules, Worker RPC slicing, IndexedDB persistence, and metric definitions.
+- [docs/SECURITY.md](./docs/SECURITY.md) — Threat model, CSP-first network isolation, Worker API defense in depth, resource bounds, and bundle disclosure risks.
+- [docs/TESTING.md](./docs/TESTING.md) — Unit, determinism parity, fault invariant, resource-exhaustion, and Playwright E2E verification strategy.
+
+### Governance, Toolchain & Roadmap
+- [docs/VERSIONING.md](./docs/VERSIONING.md) — Semantic Versioning, branch/merge policy, schema vs engine versioning, and tagging workflow.
+- [docs/RELEASES.md](./docs/RELEASES.md) — Version charters (`v0.0.1` through `v0.5.0`) with scope, non-goals, and release gates.
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — Multi-phase breakdown for every planned product version (`v0.0.1`–`v0.5.0`).
+- [docs/INFRASTRUCTURE.md](./docs/INFRASTRUCTURE.md) — Provisional pinned dependency baselines, license audit, and Cloudflare Pages Free hosting analysis.
+- [docs/DECISIONS.md](./docs/DECISIONS.md) — Architecture Decision Records distinguishing confirmed requirements, recommendations, assumptions, and unresolved questions.
+- [docs/PROGRESS.md](./docs/PROGRESS.md) — Cross-session milestone and phase tracking ledger.
+
+### Repository Standards
+- [AGENTS.md](./AGENTS.md) — Persistent AI agent engineering instructions.
+- [CONTRIBUTING.md](./CONTRIBUTING.md) — Development standards, TypeScript conventions, and review gates.
+- [CHANGELOG.md](./CHANGELOG.md) — Version and phase release history.
+
+---
+
+## Target Local Environment (For `v0.1.0+`)
+
+Once `release/v0.1.0` begins:
+- **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
+- **Package Manager:** `pnpm` (`12.24.0` provisional pinned baseline via Corepack `0.34.5`)
+- **Language Baseline:** TypeScript `6.0.2` (provisional pinned baseline, strict mode, zero `baseUrl`)

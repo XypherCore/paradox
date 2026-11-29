@@ -1,0 +1,51 @@
+# PARADOX — Deterministic Fault Model Specification
+
+**Last Updated:** 2026-11-29  
+**Target Package:** `@paradox/faults`
+
+---
+
+## 1. Design Principles
+
+1. **Strictly Virtual:** Faults mutate only in-memory simulation component/link state—never external systems or host processes.
+2. **Deterministic Execution:** Every fault executes as an engine event at `EventPriority.SYSTEM_FAULT (0)` or `EventPriority.EXTERNAL_COMMAND (5)` so outcomes are 100% reproducible.
+3. **Explicit Causality & State Disposition:** Every fault defines exact effects on queued requests, active operations, in-flight network packets, active timers, and subsequent recovery.
+
+---
+
+## 2. `v0.1.0` Supported Fault Catalog
+
+### 2.1 Node Faults
+| Fault Type | Target | Immediate Effect on Active / Queued State | Recovery Behavior |
+| :--- | :--- | :--- | :--- |
+| **`NODE_CRASH`** | `LoadBalancer`, `ApplicationServer`, `Database` | Transitions availability to `CRASHED`. Volatile queues (`queue[]`) purge with `REQUEST_LOST_IN_CRASH`. Active service timers cancel. Active worker/connection slots reset to `0`. Incoming packets drop silently (`NODE_UNAVAILABLE_DROPPED`) so callers rely on real timeouts. | Remains `CRASHED` until explicit `NODE_RECOVER`. |
+| **`NODE_RECOVER`** | Crashed node | Transitions availability to `HEALTHY`. Increments `generation` counter (`ApplicationServer`) so orphaned pre-crash downstream responses are ignored cleanly. Queues and worker slots start empty (zero fabricated pre-crash state). | LB active probes must pass `healthyThreshold` consecutive checks before routing resumes. |
+
+### 2.2 Bidirectional Network Link Faults (`direction: 'BOTH' | 'FORWARD' | 'REVERSE'`)
+Every link fault accepts `direction?: 'BOTH' | 'FORWARD' | 'REVERSE'` (schema & engine default `'BOTH'`; Studio quick-fault UI defaults to `'BOTH'` with an explicit directional selector for `'FORWARD'` and `'REVERSE'`).
+
+| Fault Type | Parameter(s) | Effect on In-Flight & New Messages | Duration / Restoration |
+| :--- | :--- | :--- | :--- |
+| **`LINK_DISCONNECT`** | `linkId`, `direction` | Targeted direction(s) transition to `DISCONNECTED`. Existing in-flight `NETWORK_DELIVERY` events in the disconnected direction are cancelled immediately and logged as `MESSAGE_DROPPED_LINK_DOWN` **without notifying the sender** (callers hit authentic timeouts). New sends drop silently. | Persists until `LINK_RECONNECT` or optional `durationMs` auto-restore. |
+| **`LINK_RECONNECT`** | `linkId`, `direction` | Targeted direction(s) transition back to `CONNECTED`. | Immediate restoration for subsequent sends. |
+| **`LINK_LATENCY_SPIKE`** | `linkId`, `direction`, `addedLatencyMs` (or override), `durationMs?` | Subsequent messages on targeted direction(s) experience increased delay (subject to FIFO clamping if `preserveFifoOrder: true`). Already in-flight messages retain their scheduled delivery timestamp. | Reverts cleanly at `t + durationUs` if `durationMs` specified, or via explicit restore. |
+| **`LINK_PACKET_LOSS`** | `linkId`, `direction`, `packetLossRate` (`0..1`), `durationMs?` | Subsequent sends draw from directional PRNG (`${linkId}:forward` or `${linkId}:reverse`); dropped packets emit `MESSAGE_DROPPED_PACKET_LOSS` without alerting sender. | Reverts cleanly at `t + durationUs` if `durationMs` specified. |
+
+### 2.3 Resource Saturation (Workload & Capacity)
+- Saturation is modeled emergently—not via synthetic "slow mode" flags—by configuring workload arrival rates exceeding downstream `maxConcurrency` / `maxConnections` and `maxQueueDepth`, or injecting `LINK_LATENCY_SPIKE` on DB links to induce worker-pool exhaustion.
+
+---
+
+## 3. Scheduled vs. Interactive Fault Delivery
+
+1. **Scheduled Faults (`faultSchedule[]`):** Declared in experiment JSON with `atTimeMs` (`>= 0`). Hydrator schedules each at `msToUs(atTimeMs)` with `EventPriority.SYSTEM_FAULT (0)`.
+2. **Interactive Live Faults (`recordedCommands[]`):** Triggered by the engineer while `RUNNING` or `PAUSED` in Studio.
+   - Stamped at exact engine boundary `(atTimeUs, afterSeq, commandSeq)`.
+   - Exported/saved with the experiment definition (or run record) so deterministic replay injects the exact fault at the exact same `(afterSeq, atTimeUs)` point.
+
+---
+
+## 4. Deferred Post-Preview Fault Models (`v0.4.0+`)
+
+- **`CLOCK_SKEW_FAULT` (`v0.4.0`):** Node-local clock offset/drift affecting lease expiration and timestamp-ordering logic while keeping global engine `SimTimeUs` strictly monotonic.
+- **`DISK_FAILURE` / `DISK_SLOW_IO` (`v0.4.0`):** Storage-layer degradation affecting persistent queue/database writes distinctly from volatile process restarts.
