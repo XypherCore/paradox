@@ -4,7 +4,7 @@
 
 A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, reproducing experiments, and evaluating architectural behavior.
 
-> **Repository Status:** `v0.0.1` (Internal Architecture & Technical Documentation Milestone on branch `release/v0.0.1`). Production packages (`v0.1.0`) have not yet been scaffolded.
+> **Repository Status:** `v0.1.0` in progress on `release/v0.1.0` (Phase P1.1 workspace scaffold & toolchain verified). `v0.0.1` foundation docs merged and tagged (`v0.0.1`, `docs-v1`).
 >
 > **Proprietary / Unlicensed Notice:** This repository is private and currently unlicensed. No open-source license has been granted; do not redistribute, publish, or relicense without explicit written approval from XypherCore.
 
@@ -47,9 +47,10 @@ A deterministic, interactive distributed systems simulation laboratory for model
 
 ---
 
-## Target Local Environment (For `v0.1.0+`)
+## Target Local Environment (`v0.1.0`)
 
-Once `release/v0.1.0` begins:
+Verified in Phase P1.1:
 - **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
-- **Package Manager:** `pnpm` (`12.24.0` provisional pinned baseline via Corepack `0.34.5`)
-- **Language Baseline:** TypeScript `6.0.2` (provisional pinned baseline, strict mode, zero `baseUrl`)
+- **Package Manager:** `pnpm@12.23.0` (via Corepack `0.34.5`, using local `.pnpm-store`)
+- **Language Baseline:** TypeScript `6.0.2` (strict mode, zero `baseUrl`, explicit `"types"` arrays)
+- **Verification Commands:** `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`

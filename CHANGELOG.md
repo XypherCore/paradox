@@ -8,8 +8,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-### Planned Next
-- `v0.1.0` — Public Technical Preview (`release/v0.1.0`, awaiting `release/v0.0.1` review and merge).
+### Added (`v0.1.0` on `release/v0.1.0`)
+- **Phase P1.1 (Workspace Scaffold & Toolchain Verification):**
+  - Configured `pnpm@12.23.0` monorepo with strict `typescript@6.0.2` (zero `baseUrl`, explicit `"types"` arrays), `eslint@10.16.0` + `typescript-eslint@8.74.0` (including non-determinism/DOM import restrictions in simulation packages), `vite@8.4.0`, `vitest@5.1.2`, and `@vitest/web-worker@5.1.2`.
+  - Created package skeletons for `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema`, `@paradox/labs`, and `@paradox/studio`.
+  - Verified clean install (`+200` packages), `build`, `typecheck`, `lint`, `test` (`9/9` smoke tests), and transitive dependency license audit.
+- **Documentation adjustments:** Updated `docs/INFRASTRUCTURE.md`, `docs/DECISIONS.md`, and `README.md` with empirically verified published versions (`pnpm@12.23.0`, `eslint@10.16.0`, `@xyflow/react@13.0.3`, `@tanstack/react-virtual@3.14.29`, `@vitest/web-worker@5.1.2`).
 
 ---
 

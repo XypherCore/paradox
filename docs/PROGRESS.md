@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-11-29  
-**Active Version:** `v0.0.1` (Internal Documentation Milestone)  
-**Active Branch:** `release/v0.0.1`  
-**Repository Baseline:** Clean greenfield repository (`main` @ `ab9e280`, containing `README.md` and `.gitignore` only).
+**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.1 Complete)  
+**Active Branch:** `release/v0.1.0`  
+**Repository Baseline:** `v0.0.1` merged to `main` and tagged `v0.0.1` / `docs-v1`; `release/v0.1.0` branched from `main`.
 
 ---
 
@@ -11,8 +11,8 @@
 
 | Version | Branch | Target Nature | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **In Review (Phase P0 complete pending review)** | 19 governance/spec documents; zero production code. |
-| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Not Started** | Blocked on `v0.0.1` review, merge to `main`, and Phase P1 start approval. |
+| **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main`. |
+| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.1 Complete)** | P1.1 workspace scaffold & toolchain verification complete; awaiting approval for P1.2. |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Planned** | Depends on `v0.1.0`. |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
@@ -20,19 +20,17 @@
 
 ---
 
-## Current Milestone Log: `v0.0.1` (Phase P0)
+## Current Milestone Log: `v0.1.0` (`release/v0.1.0`)
 
-### Completed Deliverables on `release/v0.0.1`
-- [x] `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`
-- [x] `docs/PROGRESS.md`, `docs/VERSIONING.md`, `docs/RELEASES.md`, `docs/ROADMAP.md`
-- [x] `docs/PRODUCT.md`, `docs/ARCHITECTURE.md`, `docs/ENGINE_SPEC.md`, `docs/COMPONENT_MODELS.md`
-- [x] `docs/FAULT_MODEL.md`, `docs/EXPERIMENT_SCHEMA.md`, `docs/STUDIO_SPEC.md`, `docs/SECURITY.md`
-- [x] `docs/TESTING.md`, `docs/INFRASTRUCTURE.md`, `docs/DECISIONS.md`
-- [x] Consistency and internal Markdown link checks executed.
+### Phase P1.1 — Workspace Scaffold & Runtime Toolchain Verification (Complete)
+- [x] Root workspace configured: `package.json`, `pnpm-workspace.yaml` (local `.pnpm-store`, `verifyDepsBeforeRun: false`), `.npmrc`, `pnpm-lock.yaml`, `tsconfig.base.json` (no `baseUrl`, explicit `types`), `tsconfig.json`, `eslint.config.mjs` (forbidding non-deterministic/DOM APIs in simulation packages), `vitest.config.ts`.
+- [x] 8 package skeletons created (`core`, `trace`, `metrics`, `faults`, `components`, `schema`, `labs`, `studio` with isolated `src/worker/tsconfig.json`).
+- [x] Verified clean `pnpm install` (`+200` packages, `strict-peer-dependencies=true`), `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm test` (`9/9` smoke tests including `@vitest/web-worker`).
+- [x] Transitive license audit passed (100% MIT runtime deps; dev-only build tools `lightningcss` `MPL-2.0` and `caniuse-lite` `CC-BY-4.0` documented).
+- [x] **Known limitations / deviations at P1.1:** Only scaffold metadata & smoke tests exist; Playwright (`@playwright/test@1.65.1`) deferred until Phase P1.7; provisional `pnpm@12.24.0` / `eslint@10.11.0` adjusted to verified published `pnpm@12.23.0` / `eslint@10.16.0`.
 
 ### Next Gate
-- Adversarial technical review of `release/v0.0.1` by maintainer.
-- Upon explicit approval: merge `release/v0.0.1` -> `main`, apply internal tags `v0.0.1` and `docs-v1` (no public GitHub Release), then branch `release/v0.1.0` from `main` to begin `v0.1.0` Phase 1 (Clean Workspace & Toolchain Compatibility Verification).
+- Maintainer review of Phase P1.1 workspace before beginning Phase P1.2 (`@paradox/core`, `@paradox/trace`, `@paradox/metrics`).
 
 ---
 
