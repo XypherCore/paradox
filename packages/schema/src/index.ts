@@ -31,6 +31,12 @@ export {
   type LoadBalancerNode
 } from "./experiment-schema.js";
 export {
+  hydrateExperiment,
+  type HydrateOptions,
+  type HydratedNodeComponent,
+  type HydratedSimulation
+} from "./hydrator.js";
+export {
   MAX_IMPORT_BYTES,
   MAX_JSON_DEPTH,
   assertSafeParsedJson,

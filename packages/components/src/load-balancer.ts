@@ -1,0 +1,460 @@
+import {
+  EventPriority,
+  ParadoxError,
+  addSimTimeUs,
+  msToUs,
+  type RecordedCommand,
+  type SimulationComponent,
+  type SimulationContext,
+  type SimulationEvent
+} from "@paradox/core";
+import {
+  FAULT_EVENT_KIND,
+  externalCommandToFaultPayload,
+  type FaultDispatchPayload
+} from "@paradox/faults";
+import {
+  NODE_DELIVERY_EVENT_KIND,
+  sendOverLink,
+  type LinkDirectory,
+  type NetworkEnvelope,
+  type NodeTelemetrySnapshot
+} from "./messages.js";
+
+export interface LoadBalancerOptions {
+  readonly id: string;
+  readonly targets: readonly string[];
+  readonly routingPolicy: "round_robin";
+  readonly healthCheck: {
+    readonly enabled: boolean;
+    readonly intervalMs: number;
+    readonly timeoutMs: number;
+    readonly unhealthyThreshold: number;
+    readonly healthyThreshold: number;
+  };
+  readonly noHealthyBackendPolicy: "FAIL_FAST_503";
+  readonly links: LinkDirectory;
+}
+
+interface BackendHealthState {
+  status: "HEALTHY" | "UNHEALTHY";
+  consecutiveFailures: number;
+  consecutiveSuccesses: number;
+}
+
+interface ActiveRouteEntry {
+  requestId: string;
+  clientNodeId: string;
+  backendId: string;
+}
+
+interface ActiveProbeEntry {
+  probeId: string;
+  targetId: string;
+  timeoutEventId: string;
+}
+
+interface LoadBalancerSerializedSnapshot {
+  availability: "HEALTHY" | "CRASHED";
+  rrCursor: number;
+  probeSeq: number;
+  nextProbeTimerId: string | null;
+  backendHealth: Record<string, BackendHealthState>;
+  activeRoutes: ActiveRouteEntry[];
+  activeProbes: ActiveProbeEntry[];
+}
+
+const LB_PROBE_TICK_EVENT = "paradox.lb.health_probe_tick" as const;
+const LB_PROBE_TIMEOUT_EVENT = "paradox.lb.health_probe_timeout" as const;
+
+/**
+ * Round-robin load balancer with active network health probes and FAIL_FAST_503 handling.
+ */
+export class LoadBalancerComponent implements SimulationComponent {
+  public readonly id: string;
+  public readonly kind = "load_balancer";
+
+  private readonly targets: readonly string[];
+  private readonly healthCheckEnabled: boolean;
+  private readonly intervalUs: number;
+  private readonly probeTimeoutUs: number;
+  private readonly unhealthyThreshold: number;
+  private readonly healthyThreshold: number;
+  private readonly links: LinkDirectory;
+
+  private availability: "HEALTHY" | "CRASHED" = "HEALTHY";
+  private rrCursor = 0;
+  private probeSeq = 0;
+  private nextProbeTimerId: string | null = null;
+  private readonly backendHealth = new Map<string, BackendHealthState>();
+  private readonly activeRoutes = new Map<string, ActiveRouteEntry>();
+  private readonly activeProbes = new Map<string, ActiveProbeEntry>();
+
+  public constructor(options: LoadBalancerOptions) {
+    this.id = options.id;
+    this.targets = [...options.targets];
+    this.healthCheckEnabled = options.healthCheck.enabled;
+    this.intervalUs = msToUs(options.healthCheck.intervalMs);
+    this.probeTimeoutUs = msToUs(options.healthCheck.timeoutMs);
+    this.unhealthyThreshold = options.healthCheck.unhealthyThreshold;
+    this.healthyThreshold = options.healthCheck.healthyThreshold;
+    this.links = options.links;
+    this.resetBackendHealth();
+  }
+
+  public init(ctx: SimulationContext): void {
+    this.scheduleNextProbeTick(ctx);
+  }
+
+  public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
+    if (event.kind === FAULT_EVENT_KIND) {
+      this.applyFault(event.payload as FaultDispatchPayload, ctx);
+      return;
+    }
+    if (event.kind === LB_PROBE_TICK_EVENT) {
+      this.handleProbeTick(event, ctx);
+      return;
+    }
+    if (event.kind === LB_PROBE_TIMEOUT_EVENT) {
+      this.handleProbeTimeout(event.payload as string, event, ctx);
+      return;
+    }
+    if (event.kind === NODE_DELIVERY_EVENT_KIND) {
+      this.handleNetworkMessage(event.payload as NetworkEnvelope, event, ctx);
+    }
+  }
+
+  public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
+    this.applyFault(externalCommandToFaultPayload(command), ctx);
+  }
+
+  public getTelemetry(): NodeTelemetrySnapshot {
+    const healthyBackends = [...this.backendHealth.values()].filter((b) => b.status === "HEALTHY").length;
+    return {
+      id: this.id,
+      kind: "load_balancer",
+      availability: this.availability,
+      activeSlots: this.activeRoutes.size,
+      maxSlots: 0,
+      queueDepth: 0,
+      maxQueueDepth: 0,
+      extra: {
+        healthyBackends,
+        totalBackends: this.targets.length,
+        backendStatus: Object.fromEntries(
+          [...this.backendHealth.entries()].map(([k, v]) => [k, v.status])
+        )
+      }
+    };
+  }
+
+  public snapshot(): LoadBalancerSerializedSnapshot {
+    const healthOut: Record<string, BackendHealthState> = {};
+    for (const id of [...this.backendHealth.keys()].sort()) {
+      healthOut[id] = { ...this.backendHealth.get(id)! };
+    }
+    return {
+      availability: this.availability,
+      rrCursor: this.rrCursor,
+      probeSeq: this.probeSeq,
+      nextProbeTimerId: this.nextProbeTimerId,
+      backendHealth: healthOut,
+      activeRoutes: [...this.activeRoutes.values()].sort((a, b) => a.requestId.localeCompare(b.requestId)),
+      activeProbes: [...this.activeProbes.values()].sort((a, b) => a.probeId.localeCompare(b.probeId))
+    };
+  }
+
+  public restore(state: unknown): void {
+    const s = state as LoadBalancerSerializedSnapshot;
+    if (!s || !s.backendHealth || !Array.isArray(s.activeRoutes)) {
+      throw new ParadoxError("INVALID_STATE", `Invalid LoadBalancer snapshot for ${this.id}`);
+    }
+    this.availability = s.availability;
+    this.rrCursor = s.rrCursor;
+    this.probeSeq = s.probeSeq;
+    this.nextProbeTimerId = s.nextProbeTimerId;
+    this.backendHealth.clear();
+    for (const [k, v] of Object.entries(s.backendHealth)) {
+      this.backendHealth.set(k, { ...v });
+    }
+    this.activeRoutes.clear();
+    for (const r of s.activeRoutes) {
+      this.activeRoutes.set(r.requestId, { ...r });
+    }
+    this.activeProbes.clear();
+    for (const p of s.activeProbes) {
+      this.activeProbes.set(p.probeId, { ...p });
+    }
+  }
+
+  public isIdle(): boolean {
+    return this.activeRoutes.size === 0;
+  }
+
+  private handleNetworkMessage(envelope: NetworkEnvelope, event: SimulationEvent, ctx: SimulationContext): void {
+    if (this.availability === "CRASHED") {
+      ctx.emitTrace({
+        type: "NODE_UNAVAILABLE_DROPPED",
+        componentId: this.id,
+        requestId: envelope.requestId,
+        messageId: envelope.messageId,
+        causalParentEventId: event.causalParentEventId,
+        failureReason: "NODE_CRASHED_DROP"
+      });
+      return;
+    }
+
+    if (envelope.kind === "HEALTH_PROBE_ACK") {
+      this.handleProbeAck(envelope, event, ctx);
+      return;
+    }
+
+    if (envelope.kind === "CLIENT_REQUEST") {
+      const backendId = this.selectNextHealthyBackend();
+      if (!backendId) {
+        ctx.emitTrace({
+          type: "NO_HEALTHY_BACKENDS_503",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          causalParentEventId: event.causalParentEventId,
+          failureReason: "NO_HEALTHY_BACKENDS_503"
+        });
+        sendOverLink(ctx, this.links, {
+          messageId: ctx.nextEntityId("msg"),
+          kind: "CLIENT_RESPONSE",
+          requestId: envelope.requestId,
+          operation: envelope.operation,
+          sourceNodeId: this.id,
+          targetNodeId: envelope.replyToNodeId,
+          replyToNodeId: this.id,
+          ok: false,
+          failureReason: "NO_HEALTHY_BACKENDS_503",
+          causalParentEventId: event.eventId
+        });
+        return;
+      }
+
+      this.activeRoutes.set(envelope.requestId, {
+        requestId: envelope.requestId,
+        clientNodeId: envelope.replyToNodeId,
+        backendId
+      });
+
+      ctx.emitTrace({
+        type: "LB_ROUTED_REQUEST",
+        componentId: this.id,
+        targetId: backendId,
+        requestId: envelope.requestId,
+        causalParentEventId: event.causalParentEventId
+      });
+
+      sendOverLink(ctx, this.links, {
+        messageId: ctx.nextEntityId("msg"),
+        kind: "CLIENT_REQUEST",
+        requestId: envelope.requestId,
+        operation: envelope.operation,
+        sourceNodeId: this.id,
+        targetNodeId: backendId,
+        replyToNodeId: this.id,
+        causalParentEventId: event.eventId
+      });
+      return;
+    }
+
+    if (envelope.kind === "CLIENT_RESPONSE") {
+      const route = this.activeRoutes.get(envelope.requestId);
+      if (!route) {
+        return;
+      }
+      this.activeRoutes.delete(envelope.requestId);
+      sendOverLink(ctx, this.links, {
+        messageId: ctx.nextEntityId("msg"),
+        kind: "CLIENT_RESPONSE",
+        requestId: envelope.requestId,
+        operation: envelope.operation,
+        sourceNodeId: this.id,
+        targetNodeId: route.clientNodeId,
+        replyToNodeId: this.id,
+        ok: envelope.ok,
+        failureReason: envelope.failureReason,
+        causalParentEventId: event.eventId
+      });
+    }
+  }
+
+  private selectNextHealthyBackend(): string | undefined {
+    const count = this.targets.length;
+    for (let offset = 0; offset < count; offset++) {
+      const idx = (this.rrCursor + offset) % count;
+      const candidate = this.targets[idx]!;
+      const st = this.backendHealth.get(candidate);
+      if (st?.status === "HEALTHY") {
+        this.rrCursor = (idx + 1) % count;
+        return candidate;
+      }
+    }
+    return undefined;
+  }
+
+  private scheduleNextProbeTick(ctx: SimulationContext): void {
+    if (!this.healthCheckEnabled || this.availability === "CRASHED") {
+      this.nextProbeTimerId = null;
+      return;
+    }
+    try {
+      const atUs = addSimTimeUs(ctx.virtualTimeUs, this.intervalUs);
+      this.nextProbeTimerId = ctx.schedule({
+        timestampUs: atUs,
+        priority: EventPriority.LIFECYCLE_HEALTHCHECK,
+        kind: LB_PROBE_TICK_EVENT,
+        targetComponentId: this.id,
+        causalParentEventId: ctx.currentEventId
+      });
+    } catch {
+      this.nextProbeTimerId = null;
+    }
+  }
+
+  private handleProbeTick(event: SimulationEvent, ctx: SimulationContext): void {
+    this.nextProbeTimerId = null;
+    if (!this.healthCheckEnabled || this.availability === "CRASHED") {
+      return;
+    }
+
+    for (const targetId of this.targets) {
+      const probeId = `${this.id}-probe-${String(++this.probeSeq)}`;
+      try {
+        const timeoutAtUs = addSimTimeUs(ctx.virtualTimeUs, this.probeTimeoutUs);
+        const timeoutEventId = ctx.schedule({
+          timestampUs: timeoutAtUs,
+          priority: EventPriority.LIFECYCLE_HEALTHCHECK,
+          kind: LB_PROBE_TIMEOUT_EVENT,
+          targetComponentId: this.id,
+          causalParentEventId: event.eventId,
+          payload: probeId
+        });
+        this.activeProbes.set(probeId, { probeId, targetId, timeoutEventId });
+
+        sendOverLink(ctx, this.links, {
+          messageId: ctx.nextEntityId("msg"),
+          kind: "HEALTH_PROBE",
+          requestId: probeId,
+          operation: "READ",
+          sourceNodeId: this.id,
+          targetNodeId: targetId,
+          replyToNodeId: this.id,
+          correlationTag: probeId,
+          causalParentEventId: event.eventId
+        });
+      } catch {
+        // Probe near MAX_VIRTUAL_TIME_US cannot schedule timeout; skip safely.
+      }
+    }
+
+    this.scheduleNextProbeTick(ctx);
+  }
+
+  private handleProbeAck(envelope: NetworkEnvelope, event: SimulationEvent, ctx: SimulationContext): void {
+    const probeId = envelope.correlationTag ?? envelope.requestId;
+    const probe = this.activeProbes.get(probeId);
+    if (!probe) {
+      return;
+    }
+    this.activeProbes.delete(probeId);
+    ctx.cancel(probe.timeoutEventId);
+
+    const state = this.backendHealth.get(probe.targetId);
+    if (!state) return;
+    state.consecutiveFailures = 0;
+    state.consecutiveSuccesses += 1;
+
+    if (state.status === "UNHEALTHY" && state.consecutiveSuccesses >= this.healthyThreshold) {
+      state.status = "HEALTHY";
+      ctx.emitTrace({
+        type: "BACKEND_MARKED_HEALTHY",
+        componentId: this.id,
+        targetId: probe.targetId,
+        causalParentEventId: event.causalParentEventId,
+        stateBefore: { backend: probe.targetId, status: "UNHEALTHY" },
+        stateAfter: { backend: probe.targetId, status: "HEALTHY" }
+      });
+    }
+  }
+
+  private handleProbeTimeout(probeId: string, event: SimulationEvent, ctx: SimulationContext): void {
+    const probe = this.activeProbes.get(probeId);
+    if (!probe) {
+      return;
+    }
+    this.activeProbes.delete(probeId);
+    if (this.availability === "CRASHED") {
+      return;
+    }
+
+    const state = this.backendHealth.get(probe.targetId);
+    if (!state) return;
+    state.consecutiveSuccesses = 0;
+    state.consecutiveFailures += 1;
+
+    if (state.status === "HEALTHY" && state.consecutiveFailures >= this.unhealthyThreshold) {
+      state.status = "UNHEALTHY";
+      ctx.emitTrace({
+        type: "BACKEND_MARKED_UNHEALTHY",
+        componentId: this.id,
+        targetId: probe.targetId,
+        causalParentEventId: event.causalParentEventId,
+        stateBefore: { backend: probe.targetId, status: "HEALTHY" },
+        stateAfter: { backend: probe.targetId, status: "UNHEALTHY" },
+        failureReason: "HEALTH_CHECK_FAILED"
+      });
+    }
+  }
+
+  private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
+    if (payload.type === "NODE_CRASH" && this.availability !== "CRASHED") {
+      this.availability = "CRASHED";
+      if (this.nextProbeTimerId !== null) {
+        ctx.cancel(this.nextProbeTimerId);
+        this.nextProbeTimerId = null;
+      }
+      for (const probe of this.activeProbes.values()) {
+        ctx.cancel(probe.timeoutEventId);
+      }
+      const droppedRoutes = this.activeRoutes.size;
+      this.activeProbes.clear();
+      this.activeRoutes.clear();
+      this.resetBackendHealth();
+      ctx.emitTrace({
+        type: "NODE_CRASHED",
+        componentId: this.id,
+        causalParentEventId: ctx.currentEventId,
+        stateBefore: { availability: "HEALTHY" },
+        stateAfter: { availability: "CRASHED" },
+        details: { faultId: payload.faultId, lostRoutes: droppedRoutes }
+      });
+    } else if (payload.type === "NODE_RECOVER" && this.availability !== "HEALTHY") {
+      this.availability = "HEALTHY";
+      this.resetBackendHealth();
+      this.scheduleNextProbeTick(ctx);
+      ctx.emitTrace({
+        type: "NODE_RECOVERED",
+        componentId: this.id,
+        causalParentEventId: ctx.currentEventId,
+        stateBefore: { availability: "CRASHED" },
+        stateAfter: { availability: "HEALTHY" },
+        details: { faultId: payload.faultId }
+      });
+    }
+  }
+
+  private resetBackendHealth(): void {
+    this.backendHealth.clear();
+    for (const target of this.targets) {
+      this.backendHealth.set(target, {
+        status: "HEALTHY",
+        consecutiveFailures: 0,
+        consecutiveSuccesses: 0
+      });
+    }
+  }
+}

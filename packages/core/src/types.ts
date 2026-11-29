@@ -129,6 +129,7 @@ export interface MetricsHook {
 export interface SimulationContext {
   readonly virtualTimeUs: SimTimeUs;
   readonly currentEventId: string | null;
+  readonly currentCausalParentEventId: string | null;
   readonly currentSeq: number;
   schedule(input: ScheduleEventInput): string;
   cancel(eventId: string): boolean;

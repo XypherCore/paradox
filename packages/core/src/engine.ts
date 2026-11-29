@@ -112,6 +112,7 @@ export class SimulationEngine {
   private runStatus: RunStatus = "IDLE";
   private initialized = false;
   private currentEventId: string | null = null;
+  private currentCausalParentEventId: string | null = null;
   private currentSeq = 0;
   private lastError: ParadoxError | undefined;
 
@@ -320,6 +321,7 @@ export class SimulationEngine {
 
     this.virtualTimeUs = event.timestampUs;
     this.currentEventId = event.eventId;
+    this.currentCausalParentEventId = event.causalParentEventId;
     this.currentSeq = event.seq;
 
     const ctx = this.createContext();
@@ -347,6 +349,7 @@ export class SimulationEngine {
       }
     } finally {
       this.currentEventId = null;
+      this.currentCausalParentEventId = null;
       this.currentSeq = 0;
     }
 
@@ -597,6 +600,7 @@ export class SimulationEngine {
     return {
       virtualTimeUs: this.virtualTimeUs,
       currentEventId: this.currentEventId,
+      currentCausalParentEventId: this.currentCausalParentEventId,
       currentSeq: this.currentSeq,
       schedule: (input) => this.scheduleEventInternal(input),
       cancel: (eventId) => this.heap.cancel(eventId),

@@ -9,6 +9,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [Unreleased]
 
 ### Added (`v0.1.0` on `release/v0.1.0`)
+- **Phase P1.4 (Core Infrastructure Components & Schema Hydration):**
+  - `@paradox/components`: Implemented `ClientWorkloadComponent`, `LoadBalancerComponent`, `ApplicationServerComponent`, `DatabaseComponent`, `BidirectionalNetworkLinkComponent`, `LinkDirectory`, and `COMPONENT_MODEL_DOCS`.
+  - `@paradox/core`: Exposed `currentCausalParentEventId` on `SimulationContext` for clean multi-hop causal ancestry across dispatched messages.
+  - `@paradox/schema`: Added `hydrateExperiment()` and optional `downstreamTimeoutMs` on `ApplicationServerConfigSchema`.
 - **Phase P1.3 (Deterministic Faults & Versioned Experiment Schema):**
   - `@paradox/faults`: `FaultSchedulerComponent` with `EventPriority.SYSTEM_FAULT (0)` dispatch, bounded `durationMs` auto-restore, `BOTH | FORWARD | REVERSE` directional link fault targeting, and live command adapters.
   - `@paradox/schema`: `safeParseExperimentJson` (2 MiB cap, depth `<= 32`, prototype-pollution key rejection), strict Zod v4 `ExperimentDefinitionV1Schema`, semantic topology validator (`ValidationIssue[]`), and `serializeExperiment()`.

@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-11-29  
-**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.3 Complete)  
+**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.4 Complete)  
 **Active Branch:** `release/v0.1.0`  
 **Repository Baseline:** `v0.0.1` merged to `main` and tagged `v0.0.1` / `docs-v1`; `release/v0.1.0` branched from `main`.
 
@@ -12,7 +12,7 @@
 | Version | Branch | Target Nature | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main`. |
-| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.3 Complete)** | P1.1–P1.3 complete; awaiting approval for P1.4 (`@paradox/components` + hydrator). |
+| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.4 Complete)** | P1.1–P1.4 complete; awaiting approval for P1.5 (`@paradox/labs` + Node/Worker parity). |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Planned** | Depends on `v0.1.0`. |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
@@ -39,8 +39,14 @@
 - [x] `@paradox/schema`: Safe JSON parser (`2 MiB` ceiling, depth `<= 32`, recursive `__proto__`/`constructor`/`prototype` rejection), strict Zod v4 `ExperimentDefinitionV1Schema` (`schemaVersion: "1.0.0"`), semantic topology validator (`ValidationIssue[]` covering dangling links, self-loops, duplicate links, missing client/routes, resource caps, command monotonicity), deterministic `serializeExperiment()`.
 - [x] **Known limitations / deviations at P1.3:** Schema hydration (`hydrateExperiment`) into concrete components belongs to Phase P1.4 (`@paradox/components`); `UQ-003` resolved via default `readRatio: 0.8` on `ClientConfigSchema`.
 
+### Phase P1.4 — Core Infrastructure Components & Model Docs (Complete)
+- [x] `@paradox/components`: Implemented `ClientWorkloadComponent` (single-attempt `constant`/`poisson`/`burst`/`finite_batch`, `readRatio`, timeout cancellation, late-response ignore), `LoadBalancerComponent` (round-robin, active probes over real links, `FAIL_FAST_503`), `ApplicationServerComponent` (bounded worker pool + FIFO queue, downstream DB slot holding, optional `downstreamTimeoutMs`, `generation` crash epoch guard), `DatabaseComponent` (abstract READ/WRITE + pool), `BidirectionalNetworkLinkComponent` (independent `forward`/`reverse` latency/jitter/loss/FIFO/disconnect, real `inFlightMessages` telemetry), and `COMPONENT_MODEL_DOCS`.
+- [x] `@paradox/core`: Added `currentCausalParentEventId` to `SimulationContext` so intra-event traces preserve upstream causal ancestry without self-loops.
+- [x] `@paradox/schema`: Implemented `hydrateExperiment()` compiling validated `ExperimentDefinitionV1` into a wired `SimulationEngine` + `TraceStore` + `MetricsCollector` + components/links/fault-scheduler bundle.
+- [x] **Known limitations / deviations at P1.4:** Added `@paradox/trace` and `@paradox/metrics` to `@paradox/schema` dependencies so `hydrateExperiment()` returns a self-contained simulation bundle; added optional `downstreamTimeoutMs` on `ApplicationServerConfigSchema` (documented in `COMPONENT_MODELS.md`).
+
 ### Next Gate
-- Maintainer review of Phase P1.3 (`@paradox/faults`, `@paradox/schema`) before starting Phase P1.4 (`@paradox/components` + `hydrateExperiment`).
+- Maintainer review of Phase P1.4 (`@paradox/components` + `hydrateExperiment`) before starting Phase P1.5 (`@paradox/labs` + Node/Worker parity suite).
 
 ---
 

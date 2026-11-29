@@ -1,0 +1,334 @@
+import {
+  EventPriority,
+  ParadoxError,
+  addSimTimeUs,
+  msToUs,
+  type RecordedCommand,
+  type SimulationComponent,
+  type SimulationContext,
+  type SimulationEvent
+} from "@paradox/core";
+import {
+  FAULT_EVENT_KIND,
+  externalCommandToFaultPayload,
+  type FaultDispatchPayload
+} from "@paradox/faults";
+import {
+  NODE_DELIVERY_EVENT_KIND,
+  sendOverLink,
+  type LinkDirectory,
+  type NetworkEnvelope,
+  type NodeTelemetrySnapshot,
+  type SimulationMetricsSink
+} from "./messages.js";
+
+export interface DatabaseOptions {
+  readonly id: string;
+  readonly readLatencyMs: number;
+  readonly writeLatencyMs: number;
+  readonly latencyJitterMs?: number | undefined;
+  readonly maxConnections: number;
+  readonly maxQueueDepth: number;
+  readonly links: LinkDirectory;
+  readonly metricsSink?: SimulationMetricsSink | undefined;
+}
+
+interface ActiveDbOp {
+  requestId: string;
+  generation: number;
+  timerId: string;
+  envelope: NetworkEnvelope;
+}
+
+interface DatabaseSerializedSnapshot {
+  availability: "HEALTHY" | "CRASHED";
+  generation: number;
+  activeOps: ActiveDbOp[];
+  queue: NetworkEnvelope[];
+}
+
+const DB_OP_DONE_EVENT = "paradox.db.op_done" as const;
+
+/**
+ * Abstract single-node request-processing store (explicitly does not model commercial DB internals).
+ */
+export class DatabaseComponent implements SimulationComponent {
+  public readonly id: string;
+  public readonly kind = "database";
+
+  private readonly readLatencyUs: number;
+  private readonly writeLatencyUs: number;
+  private readonly jitterUs: number;
+  private readonly maxConnections: number;
+  private readonly maxQueueDepth: number;
+  private readonly links: LinkDirectory;
+  private readonly metricsSink: SimulationMetricsSink | undefined;
+
+  private availability: "HEALTHY" | "CRASHED" = "HEALTHY";
+  private generation = 1;
+  private readonly activeOps = new Map<string, ActiveDbOp>();
+  private queue: NetworkEnvelope[] = [];
+
+  public constructor(options: DatabaseOptions) {
+    this.id = options.id;
+    this.readLatencyUs = msToUs(options.readLatencyMs);
+    this.writeLatencyUs = msToUs(options.writeLatencyMs);
+    this.jitterUs = options.latencyJitterMs !== undefined ? msToUs(options.latencyJitterMs) : 0;
+    this.maxConnections = options.maxConnections;
+    this.maxQueueDepth = options.maxQueueDepth;
+    this.links = options.links;
+    this.metricsSink = options.metricsSink;
+  }
+
+  public init(ctx: SimulationContext): void {
+    this.reportMetrics(ctx);
+  }
+
+  public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
+    if (event.kind === FAULT_EVENT_KIND) {
+      this.applyFault(event.payload as FaultDispatchPayload, ctx);
+      return;
+    }
+    if (event.kind === DB_OP_DONE_EVENT) {
+      const payload = event.payload as { requestId: string; generation: number };
+      this.handleOpDone(payload.requestId, payload.generation, event, ctx);
+      return;
+    }
+    if (event.kind === NODE_DELIVERY_EVENT_KIND) {
+      this.handleNetworkMessage(event.payload as NetworkEnvelope, event, ctx);
+    }
+  }
+
+  public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
+    this.applyFault(externalCommandToFaultPayload(command), ctx);
+  }
+
+  public getTelemetry(): NodeTelemetrySnapshot {
+    return {
+      id: this.id,
+      kind: "database",
+      availability: this.availability,
+      activeSlots: this.activeOps.size,
+      maxSlots: this.maxConnections,
+      queueDepth: this.queue.length,
+      maxQueueDepth: this.maxQueueDepth,
+      extra: { generation: this.generation }
+    };
+  }
+
+  public snapshot(): DatabaseSerializedSnapshot {
+    return {
+      availability: this.availability,
+      generation: this.generation,
+      activeOps: [...this.activeOps.values()]
+        .sort((a, b) => a.requestId.localeCompare(b.requestId))
+        .map((op) => ({ ...op, envelope: { ...op.envelope } })),
+      queue: this.queue.map((env) => ({ ...env }))
+    };
+  }
+
+  public restore(state: unknown): void {
+    const s = state as DatabaseSerializedSnapshot;
+    if (!s || !Array.isArray(s.activeOps) || !Array.isArray(s.queue)) {
+      throw new ParadoxError("INVALID_STATE", `Invalid Database snapshot for ${this.id}`);
+    }
+    this.availability = s.availability;
+    this.generation = s.generation;
+    this.activeOps.clear();
+    for (const op of s.activeOps) {
+      this.activeOps.set(op.requestId, { ...op, envelope: { ...op.envelope } });
+    }
+    this.queue = s.queue.map((env) => ({ ...env }));
+  }
+
+  public isIdle(): boolean {
+    return this.activeOps.size === 0 && this.queue.length === 0;
+  }
+
+  private handleNetworkMessage(envelope: NetworkEnvelope, event: SimulationEvent, ctx: SimulationContext): void {
+    if (this.availability === "CRASHED") {
+      ctx.emitTrace({
+        type: "NODE_UNAVAILABLE_DROPPED",
+        componentId: this.id,
+        requestId: envelope.requestId,
+        messageId: envelope.messageId,
+        causalParentEventId: event.causalParentEventId,
+        failureReason: "NODE_CRASHED_DROP"
+      });
+      return;
+    }
+
+    if (envelope.kind !== "DB_REQUEST") {
+      return;
+    }
+
+    if (this.activeOps.size < this.maxConnections) {
+      this.startOp(envelope, event.eventId, ctx);
+      return;
+    }
+
+    if (this.queue.length < this.maxQueueDepth) {
+      this.queue.push(envelope);
+      this.reportMetrics(ctx);
+      ctx.emitTrace({
+        type: "DB_QUERY_QUEUED",
+        componentId: this.id,
+        requestId: envelope.requestId,
+        causalParentEventId: event.causalParentEventId,
+        stateAfter: { queueDepth: this.queue.length, activeConnections: this.activeOps.size }
+      });
+      return;
+    }
+
+    ctx.emitTrace({
+      type: "DB_SATURATED_503",
+      componentId: this.id,
+      requestId: envelope.requestId,
+      causalParentEventId: event.causalParentEventId,
+      failureReason: "DB_SATURATED_503",
+      stateAfter: { activeConnections: this.activeOps.size, queueDepth: this.queue.length }
+    });
+
+    sendOverLink(ctx, this.links, {
+      messageId: ctx.nextEntityId("msg"),
+      kind: "DB_RESPONSE",
+      requestId: envelope.requestId,
+      operation: envelope.operation,
+      sourceNodeId: this.id,
+      targetNodeId: envelope.replyToNodeId,
+      replyToNodeId: this.id,
+      correlationTag: envelope.correlationTag,
+      ok: false,
+      failureReason: "DB_SATURATED_503",
+      causalParentEventId: event.eventId
+    });
+  }
+
+  private startOp(envelope: NetworkEnvelope, causalEventId: string, ctx: SimulationContext): void {
+    const baseUs = envelope.operation === "READ" ? this.readLatencyUs : this.writeLatencyUs;
+    const jitterDelta = this.jitterUs > 0 ? ctx.getPrng(this.id).nextInt(0, this.jitterUs + 1) : 0;
+    const doneAtUs = addSimTimeUs(ctx.virtualTimeUs, baseUs + jitterDelta);
+    const currentGen = this.generation;
+
+    const timerId = ctx.schedule({
+      timestampUs: doneAtUs,
+      priority: EventPriority.COMPONENT_WORK,
+      kind: DB_OP_DONE_EVENT,
+      targetComponentId: this.id,
+      causalParentEventId: causalEventId,
+      payload: { requestId: envelope.requestId, generation: currentGen }
+    });
+
+    this.activeOps.set(envelope.requestId, {
+      requestId: envelope.requestId,
+      generation: currentGen,
+      timerId,
+      envelope
+    });
+    this.reportMetrics(ctx);
+
+    ctx.emitTrace({
+      type: "DB_OP_STARTED",
+      componentId: this.id,
+      requestId: envelope.requestId,
+      causalParentEventId: ctx.currentCausalParentEventId,
+      details: { operation: envelope.operation, activeConnections: this.activeOps.size }
+    });
+  }
+
+  private handleOpDone(
+    requestId: string,
+    generation: number,
+    event: SimulationEvent,
+    ctx: SimulationContext
+  ): void {
+    if (this.availability === "CRASHED" || generation !== this.generation) {
+      return;
+    }
+    const op = this.activeOps.get(requestId);
+    if (!op) {
+      return;
+    }
+    this.activeOps.delete(requestId);
+
+    sendOverLink(ctx, this.links, {
+      messageId: ctx.nextEntityId("msg"),
+      kind: "DB_RESPONSE",
+      requestId,
+      operation: op.envelope.operation,
+      sourceNodeId: this.id,
+      targetNodeId: op.envelope.replyToNodeId,
+      replyToNodeId: this.id,
+      correlationTag: op.envelope.correlationTag,
+      ok: true,
+      causalParentEventId: event.eventId
+    });
+
+    if (this.queue.length > 0 && this.availability === "HEALTHY") {
+      const next = this.queue.shift()!;
+      this.startOp(next, event.eventId, ctx);
+    } else {
+      this.reportMetrics(ctx);
+    }
+  }
+
+  private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
+    if (payload.type === "NODE_CRASH" && this.availability !== "CRASHED") {
+      this.availability = "CRASHED";
+      for (const op of this.activeOps.values()) {
+        ctx.cancel(op.timerId);
+        ctx.emitTrace({
+          type: "OPERATION_ABORTED_CRASH",
+          componentId: this.id,
+          requestId: op.requestId,
+          causalParentEventId: ctx.currentEventId,
+          failureReason: "NODE_CRASHED_DROP"
+        });
+      }
+      this.activeOps.clear();
+
+      for (const queued of this.queue) {
+        ctx.emitTrace({
+          type: "REQUEST_LOST_IN_CRASH",
+          componentId: this.id,
+          requestId: queued.requestId,
+          causalParentEventId: ctx.currentEventId,
+          failureReason: "NODE_CRASHED_DROP"
+        });
+      }
+      this.queue = [];
+      this.reportMetrics(ctx);
+
+      ctx.emitTrace({
+        type: "NODE_CRASHED",
+        componentId: this.id,
+        causalParentEventId: ctx.currentEventId,
+        stateBefore: { availability: "HEALTHY" },
+        stateAfter: { availability: "CRASHED" },
+        details: { faultId: payload.faultId }
+      });
+    } else if (payload.type === "NODE_RECOVER" && this.availability !== "HEALTHY") {
+      this.availability = "HEALTHY";
+      this.generation += 1;
+      this.reportMetrics(ctx);
+      ctx.emitTrace({
+        type: "NODE_RECOVERED",
+        componentId: this.id,
+        causalParentEventId: ctx.currentEventId,
+        stateBefore: { availability: "CRASHED" },
+        stateAfter: { availability: "HEALTHY", generation: this.generation },
+        details: { faultId: payload.faultId }
+      });
+    }
+  }
+
+  private reportMetrics(ctx: SimulationContext): void {
+    this.metricsSink?.recordComponentState(
+      this.id,
+      ctx.virtualTimeUs,
+      this.activeOps.size,
+      this.maxConnections,
+      this.queue.length
+    );
+  }
+}

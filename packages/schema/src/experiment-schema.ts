@@ -84,7 +84,8 @@ export const ApplicationServerConfigSchema = z.strictObject({
   serviceJitterMs: FiniteNonNegative.optional(),
   maxConcurrency: z.number().int().min(1).max(10_000),
   maxQueueDepth: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxQueueDepthPerComponent),
-  downstreamTargetId: NonEmptyId.optional()
+  downstreamTargetId: NonEmptyId.optional(),
+  downstreamTimeoutMs: FinitePositive.optional()
 });
 
 export const DatabaseConfigSchema = z.strictObject({

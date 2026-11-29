@@ -424,6 +424,13 @@ export function validateExperiment(input: unknown): ValidationResult {
         node.id,
         issues
       );
+      checkQuantizableMs(
+        node.config.downstreamTimeoutMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.downstreamTimeoutMs`,
+        node.id,
+        issues
+      );
       if (node.config.maxQueueDepth > limits.maxQueueDepthPerComponent) {
         issues.push({
           code: "QUEUE_LIMIT_EXCEEDED",

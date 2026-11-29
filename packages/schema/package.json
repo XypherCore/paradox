@@ -19,6 +19,8 @@
     "@paradox/components": "workspace:*",
     "@paradox/core": "workspace:*",
     "@paradox/faults": "workspace:*",
+    "@paradox/metrics": "workspace:*",
+    "@paradox/trace": "workspace:*",
     "zod": "4.6.7"
   }
 }
