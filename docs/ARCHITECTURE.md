@@ -1,0 +1,98 @@
+# PARADOX — System Architecture Specification
+
+**Last Updated:** 2026-11-29  
+**Baseline Status:** Approved Architecture (`v0.0.1`)
+
+---
+
+## 1. Architectural Philosophy
+
+PARADOX enforces a strict **three-plane separation**:
+1. **Pure Simulation Plane (`@paradox/core`, `trace`, `metrics`, `faults`, `components`, `protocols`):** Framework-independent, deterministic TypeScript running identically in Node.js and Web Workers.
+2. **Declarative Experiment & Lab Plane (`@paradox/schema`, `@paradox/labs`):** Versioned, sanitized JSON configuration contracts, validation rules, and experiment-to-engine hydration.
+3. **Interactive Studio Plane (`@paradox/studio`):** React + React Flow + Zustand UI communicating asynchronously with the Simulation Web Worker and persisting experiments locally via IndexedDB.
+
+```mermaid
+flowchart TD
+    subgraph "Studio Plane (Browser Main Thread)"
+        UI["React UI + React Flow Canvas"]
+        STORE["Zustand UI & Telemetry Store"]
+        IDB["IndexedDB Persistence"]
+        CLIENT["Worker RPC Client + Watchdog"]
+    end
+
+    subgraph "Isolated Execution Plane (Web Worker / Node CLI)"
+        WORKER["simulation.worker.ts (CSP + API Lockdown)"]
+        SCHEMA["@paradox/schema (Validation & Hydration)"]
+        CORE["@paradox/core (Zero Deps DES Engine)"]
+        TRACE["@paradox/trace (Causal DAG & Digest)"]
+        METRICS["@paradox/metrics (Window & Percentiles)"]
+        FAULTS["@paradox/faults (Command & Fault Scheduler)"]
+        COMPS["@paradox/components (5 Core Models)"]
+        PROTOS["@paradox/protocols (v0.3.0+)"]
+    end
+
+    UI --> STORE
+    STORE --> IDB
+    STORE --> CLIENT
+    CLIENT -- "Commands (INIT, RUN, PAUSE, STEP, FAULT, RESET)" --> WORKER
+    WORKER -- "Throttled Snapshots <=30Hz & Errors" --> CLIENT
+    WORKER --> SCHEMA
+    SCHEMA --> CORE
+    SCHEMA --> COMPS
+    SCHEMA --> FAULTS
+    COMPS --> CORE
+    COMPS --> FAULTS
+    COMPS --> TRACE
+    FAULTS --> CORE
+    METRICS --> CORE
+    METRICS --> TRACE
+    PROTOS --> CORE
+    PROTOS --> COMPS
+```
+
+---
+
+## 2. Monorepo Package DAG
+
+### Packages Introduced in `v0.1.0`
+| Package | Internal Dependencies | External Runtime Dependencies | Responsibility |
+| :--- | :--- | :--- | :--- |
+| **`@paradox/core`** | *(none)* | *(none)* | Virtual clock, indexed binary min-heap, SFC32 PRNG, engine loop, snapshots, error types |
+| **`@paradox/trace`** | `@paradox/core` | *(none)* | Bounded causal event ledger, ancestor/descendant queries, canonical SHA-256 trace digest |
+| **`@paradox/metrics`** | `@paradox/core`, `@paradox/trace` | *(none)* | Windowed throughput, terminal request latency percentiles, queue/utilization time series |
+| **`@paradox/faults`** | `@paradox/core` | *(none)* | Fault definitions, directional targeting (`BOTH`/`FORWARD`/`REVERSE`), command log recording |
+| **`@paradox/components`** | `@paradox/core`, `@paradox/faults`, `@paradox/trace` | *(none)* | Client, LoadBalancer, ApplicationServer, Database, BidirectionalNetworkLink, ModelDocs |
+| **`@paradox/schema`** | `@paradox/core`, `@paradox/faults`, `@paradox/components` *(types/hydration)* | `zod` | Versioned JSON schema, security sanitization, semantic topology checks, engine hydrator |
+| **`@paradox/labs`** | `@paradox/core`, `@paradox/schema`, `@paradox/components`, `@paradox/faults` | *(none)* | Deterministic reference experiments and programmatic assertion expectations |
+| **`@paradox/studio`** | All `v0.1.0` packages | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB adapter, React Flow canvas, inspectors, workbench |
+
+### Packages Deferred to `v0.3.0+`
+- **`@paradox/protocols`** *(introduced in `v0.3.0`)*: Primary-replica replication & consistency (`v0.3.0`), message queue / retry / circuit breaker / rate limiter (`v0.4.0`), leader election & consensus (`v0.5.0`).
+
+*Note on DAG cleanliness:* Keeping `@paradox/core` at Layer 0 with zero workspace or npm dependencies ensures the core simulation kernel can run in any ECMAScript runtime and prepares cleanly for potential future open-core extraction without touching UI dependencies.
+
+---
+
+## 3. Execution, Mutability & State Ownership Boundaries
+
+### Authoritative State Ownership
+- **Simulation state** (`virtualTimeUs`, event heap, PRNG streams, component queues/slots, link in-flight packets, trace events, computed metrics) lives **exclusively inside the Simulation Engine** (hosted in the Web Worker in Studio or in-process in headless Node tests).
+- **UI state** (panel collapse, search filters, canvas pan/zoom, selected node/link/event IDs, draft experiment edits in `IDLE` state) lives in Zustand and never alters simulation semantics.
+
+### Run Lifecycle & Structural Mutability Rule
+- **`IDLE` (Reset State):** Structural topology editing (adding/removing nodes or links, changing concurrency, latencies, workload rate, or seed) is permitted. Every edit re-runs `@paradox/schema` validation synchronously or via lightweight validation call.
+- **`RUNNING` / `PAUSED`:** Structural topology and capacity mutations are **locked** in `v0.1.0`. Live **Fault Injection** commands (`NODE_CRASH`, `NODE_RECOVER`, `LINK_DISCONNECT`, `LINK_RECONNECT`, `LINK_LATENCY_SPIKE`, `LINK_PACKET_LOSS`) remain available and are recorded deterministically into `recordedCommands[]` so full experiment replay reproduces them identically.
+- **Rationale:** Preventing mid-run structural edits in `v0.1.0` avoids ambiguous partial-state mutations prior to `v0.2.0` checkpoint-based branch mutations.
+
+### Worker-to-UI Data Contract
+- Worker runs cooperative CPU slices (`8 ms` default budget) and yields to the event loop between slices so `PAUSE`, `STEP`, `INJECT_FAULT`, and `RESET` messages process promptly.
+- Playback speed (`0.25x` .. `5x`, `Max`) controls **only real-time sleep pacing between virtual-time advances** and **never modifies event timestamps, delays, or PRNG draws**.
+- UI snapshots emit at most `30 Hz` (`~33 ms`) during continuous execution, plus immediate emission on `PAUSED`, `STEP`, `FAULT`, `COMPLETED`, `ABORTED`, or `RESET`.
+
+---
+
+## 4. Confirmed vs. Recommended Architecture Summary
+
+- **Confirmed:** Zero-dep `@paradox/core`, `pnpm` workspaces, `typescript@6.0.2`, Web Worker simulation execution, IndexedDB local storage, bidirectional network links, single-attempt `v0.1.0` client semantics, version-gated protocol isolation (`v0.3.0`–`v0.5.0`), CSP-first security isolation, structural lock during active runs.
+- **Recommended (see [docs/DECISIONS.md](./DECISIONS.md)):** Integer microsecond clock (`SimTimeUs`), `SFC32`+`SplitMix32` derived RNG streams, `O(log N)` indexed min-heap, `10_000` same-timestamp chain guard, CSS Modules + Custom Properties over Tailwind, native typed IndexedDB wrapper.

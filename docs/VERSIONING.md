@@ -1,0 +1,49 @@
+# Versioning, Branching & Release Policy
+
+PARADOX follows **Semantic Versioning (`MAJOR.MINOR.PATCH`)** combined with a strict **version-driven branch workflow**.
+
+---
+
+## 1. Product Version Semantics
+
+During `0.x.y` pre-1.0 development:
+- **`0.0.1`**: Internal foundation and technical documentation milestone. **Not** a public software release.
+- **`0.1.0`**: First **Public Technical Preview** (no mandatory backend, local-first simulation engine + Studio).
+- **`0.MINOR.0`**: Planned capability milestones (`0.2.0` Checkpoints/Branching, `0.3.0` Replication/Consistency, `0.4.0` Advanced Resilience, `0.5.0` Coordination/Consensus). Minor bumps in `0.x` may introduce additive schema versions or breaking internal engine snapshot formats.
+- **`0.x.PATCH`**: Bug fixes, security patches, or determinism fixes without breaking experiment definitions.
+
+---
+
+## 2. Independent Version Axes
+
+PARADOX distinguishes **three** separate version numbers so experiment definitions remain portable without promising brittle binary/state compatibility:
+
+| Identifier | Example | Compatibility Contract |
+| :--- | :--- | :--- |
+| **Product / Package Version** (`productVersion`) | `0.1.0` | Tracks overall workspace release milestone (`release/v0.1.0`). |
+| **Experiment Schema Version** (`schemaVersion`) | `"1.0.0"` | Versioned declarative JSON contract for saved/exported experiments. Minor increments are backward-compatible where documented; major increments require explicit validator/migrator logic. |
+| **Engine & Snapshot Version** (`engineVersion`, `snapshotFormatVersion`) | `"0.1.0"` / `1` | Tracks simulation core semantics and serialized checkpoint format. **Cross-version `SimulationSnapshot` compatibility is explicitly NOT guaranteed**: restoring a checkpoint created under an older engine version is rejected cleanly rather than risking silent semantic divergence. |
+
+---
+
+## 3. Branching & Merging Rules
+
+1. **Protected `main` Branch:** Direct commits to `main` are prohibited. `main` represents reviewed, approved version milestones only.
+2. **Version Branches (`release/vX.Y.Z`):**
+   - `release/v0.0.1` — Foundation and documentation
+   - `release/v0.1.0` — Public technical preview
+   - `release/v0.2.0` — Checkpoints and timeline branching
+   - `release/v0.3.0` — Replication and consistency
+   - `release/v0.4.0` — Advanced resilience
+   - `release/v0.5.0` — Distributed coordination and consensus
+3. **Subordinate Phase Branches (Optional):** Within an active version branch, temporary subordinate branches (e.g., `v0.1.0/p1-core-engine`) may be created where justified for isolation and merged back into `release/vX.Y.Z` via reviewable commits.
+4. **Phase Commits:** Every phase within a version branch concludes with clean, reviewable commits, passing verification checks, and updated `docs/PROGRESS.md` / `CHANGELOG.md`.
+5. **Merge & Tag Gate:** Merging `release/vX.Y.Z` into `main` happens **only** after explicit maintainer review and approval.
+
+---
+
+## 4. Tagging & Public Release Rules
+
+- **Internal Milestone `v0.0.1`:** After `release/v0.0.1` is reviewed and merged into `main`, apply **internal Git tags only** (`v0.0.1` and `docs-v1`). **Do NOT create a public GitHub Release** for `v0.0.1`.
+- **Technical Preview `v0.1.0`:** First eligible public technical preview tag (`v0.1.0`) and static bundle deployment (only after explicit release approval).
+- **Licensing Lock:** The repository remains private and unlicensed across `v0.0.1`; no OSS license selection or source publishing occurs without explicit approval.

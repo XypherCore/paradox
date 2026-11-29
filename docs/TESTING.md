@@ -1,0 +1,65 @@
+# PARADOX — Verification & Testing Strategy
+
+**Last Updated:** 2026-11-29
+
+---
+
+## 1. Verification Philosophy & Honesty Rule
+
+1. **No Registry-Based Compatibility Claims:** Package metadata or search checks performed during `v0.0.1` do **not** constitute verified runtime compatibility. Actual compatibility must be proven in `v0.1.0` Phase P1.1 through clean `pnpm install --frozen-lockfile`, `typecheck`, `lint`, `build`, and test execution.
+2. **Engine-First Verification:** Behavioral and determinism proofs run directly in Vitest against `@paradox/*` packages before UI integration, then execute identically inside Web Workers and Chromium via Playwright.
+
+---
+
+## 2. Automated Test Tiers
+
+### Tier 1: Toolchain & Static Integrity Gate (Every Phase)
+```sh
+pnpm install --frozen-lockfile
+pnpm -r typecheck
+pnpm -r lint
+pnpm -r build
+```
+
+### Tier 2: Unit, Behavioral & Property Tests (`pnpm test` via Vitest)
+- **DES Kernel (`@paradox/core`):**
+  - Indexed binary min-heap total ordering across `(timestampUs, priority, seq)` and `O(log N)` cancellation without phantom heap growth.
+  - `CAUSAL_TIME_VIOLATION` thrown on past-timestamp scheduling.
+  - Zero-time cycle guard triggers deterministically at exact `maxSameTimestampEvents` boundary.
+  - `SFC32` + `SplitMix32` stream isolation (altering stream B leaves stream A draws untouched) and `snapshot()`/`restore()` bit-exact PRNG state parity.
+- **Components & Faults (`@paradox/components`, `@paradox/faults`):**
+  - Single-attempt client timeout cancellation on timely completion vs `LATE_RESPONSE_IGNORED` on late arrival.
+  - App Server holding concurrency slot across downstream DB latency spike -> FIFO queue saturation -> `QUEUE_FULL_503` rejection -> cascading timeout.
+  - App Server `NODE_CRASH` drops volatile queues, aborts timers, and `generation` guard drops orphaned DB responses post-recovery.
+  - LB active probes over real bidirectional links mark crashed/disconnected backends `UNHEALTHY` after `unhealthyThreshold` and restore after `healthyThreshold`.
+  - Bidirectional link faults (`FORWARD`, `REVERSE`, `BOTH`): `FORWARD` cut drops requests silently while `REVERSE` cut allows server/DB processing yet drops responses silently!
+- **Schema & Security (`@paradox/schema`):**
+  - Rejects invalid JSON, `> 2 MiB` payloads, depth `> 32`, `__proto__`/`constructor`/`prototype` keys, self-loops, dangling targets, negative latencies, and unsupported schema versions.
+
+### Tier 3: Determinism Equivalence Matrix (Mandatory Gate)
+Every reference experiment in `@paradox/labs` must assert **byte-identical canonical trace & final state SHA-256 digests** across all 4 execution modes:
+1. **Repeat Run Parity:** Run A === Run B (same definition + seed + recorded commands).
+2. **Stepping Parity:** Continuous `runToCompletion()` === single-event `step()` loop.
+3. **Checkpoint/Restore Parity:** `run(N steps) -> snapshot() -> restore() -> run(remaining)` === uninterrupted `runToCompletion()`.
+4. **Live Command Replay Parity:** Interactive run injecting live faults at specific `(atTimeUs, afterSeq)` === fresh run replaying exported `recordedCommands[]`.
+5. **Cross-Runtime Parity:** Headless Node.js execution === `@vitest/web-worker` execution === Chromium Web Worker execution.
+
+*Explicit Rule:* Runs ending with nondeterministic `ABORTED_SAFETY_TIMEOUT` or `ABORTED_USER_CANCEL` are **never** compared for canonical digest equivalence and must assert explicit aborted status.
+
+### Tier 4: Browser E2E & Security Tests (`pnpm test:e2e` via Playwright)
+Executed against production Vite static build (`vite preview` / static server enforcing production CSP `connect-src 'none'`):
+1. **End-to-End Experiment Lifecycle:** Select reference lab (`03-node-crash-failover`), start run, observe live canvas health transitions & in-flight markers, pause, single-step, inject manual `NODE_CRASH`, verify red failure indicators, causal trace ancestor chain, and updated metrics.
+2. **Structural Lock Guard:** Verify topology/capacity edits are disabled during `RUNNING`/`PAUSED` until `Reset`.
+3. **IndexedDB Persistence:** Save modified experiment, reload browser page, verify saved experiment restores intact.
+4. **Export / Import Round-Trip:** Export JSON, reset workspace, re-import JSON, rerun, verify identical final metrics and trace summary.
+5. **Network Isolation Audit:** Playwright `page.on('request')` and `page.on('requestfailed')` assert **zero outbound non-origin network requests** and zero CSP violations during app usage and simulation execution.
+6. **Accessibility & Viewport Checks:** Keyboard controls (`Space`, `.`, `R`), zero console errors, layout verified at `1440x900` and `1024x768`.
+
+---
+
+## 3. Future Version Test Additions
+
+- **`v0.2.0`:** Branch deep-clone non-aliasing tests, incompatible `engineVersion` snapshot rejection tests, multi-branch comparison E2E.
+- **`v0.3.0`:** Automated replication invariants (`StaleReadDetector`, `AckedWriteLossChecker`, semi-sync durability checks).
+- **`v0.4.0`:** Circuit breaker open-gating invariant, token-bucket throughput ceiling, DLQ overflow, clock-skew lease tests.
+- **`v0.5.0`:** Multi-seed randomized partition/crash property tests asserting Raft Election Safety, Log Matching, Leader Completeness, and State Machine Safety.
