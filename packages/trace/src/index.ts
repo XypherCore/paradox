@@ -1,6 +1,8 @@
-import { PARADOX_CORE_VERSION } from "@paradox/core";
+export { computeTraceDigest } from "./digest.js";
+export { TraceStore, type TraceStoreOptions } from "./trace-store.js";
+export type { TraceEvent, TraceFilter, TraceOverflowPolicy, TraceStoreSnapshot } from "./types.js";
 
 export const TRACE_PACKAGE_INFO = {
   packageName: "@paradox/trace",
-  coreVersion: PARADOX_CORE_VERSION
+  version: "0.1.0"
 } as const;

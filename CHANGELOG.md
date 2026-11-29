@@ -9,6 +9,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [Unreleased]
 
 ### Added (`v0.1.0` on `release/v0.1.0`)
+- **Phase P1.2 (Deterministic DES Core, Trace & Metrics):**
+  - `@paradox/core` (zero deps): `SimTimeUs` clock, `IndexedEventMinHeap` (`(timestampUs, priority, seq)` ordering and `O(log N)` cancellation), `SFC32`+`SplitMix32` derived per-stream PRNGs, pure ES2022 `sha256Hex` + `canonicalStringify`, `SimulationEngine` (`step`, `stepBatch`, `runToCompletion`, zero-time cycle guard, live `(atTimeUs, afterSeq, commandSeq)` command recording/replay, `snapshot`/`restore` version checks, and deterministic vs nondeterministic safety aborts).
+  - `@paradox/trace`: `TraceStore` (ring-buffer & halt overflow policies, causal ancestor/descendant traversal, query filters) and `computeTraceDigest`.
+  - `@paradox/metrics`: `MetricsCollector` (`METRIC_DEFINITIONS`, terminal latency percentiles, rolling throughput window, irregular-interval time-weighted component utilization, time-series sampling, `snapshot`/`restore`).
 - **Phase P1.1 (Workspace Scaffold & Toolchain Verification):**
   - Configured `pnpm@12.23.0` monorepo with strict `typescript@6.0.2` (zero `baseUrl`, explicit `"types"` arrays), `eslint@10.16.0` + `typescript-eslint@8.74.0` (including non-determinism/DOM import restrictions in simulation packages), `vite@8.4.0`, `vitest@5.1.2`, and `@vitest/web-worker@5.1.2`.
   - Created package skeletons for `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema`, `@paradox/labs`, and `@paradox/studio`.

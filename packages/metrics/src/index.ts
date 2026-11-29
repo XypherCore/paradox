@@ -1,6 +1,15 @@
-import { TRACE_PACKAGE_INFO } from "@paradox/trace";
+export { MetricsCollector, type MetricsCollectorOptions } from "./metrics-collector.js";
+export {
+  METRIC_DEFINITIONS,
+  type ComponentMetricSummary,
+  type FailureReason,
+  type LatencySummary,
+  type MetricDefinition,
+  type MetricsSnapshot,
+  type TimeSeriesPoint
+} from "./types.js";
 
 export const METRICS_PACKAGE_INFO = {
   packageName: "@paradox/metrics",
-  traceVersion: TRACE_PACKAGE_INFO.coreVersion
+  version: "0.1.0"
 } as const;

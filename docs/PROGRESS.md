@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-11-29  
-**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.1 Complete)  
+**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.2 Complete)  
 **Active Branch:** `release/v0.1.0`  
 **Repository Baseline:** `v0.0.1` merged to `main` and tagged `v0.0.1` / `docs-v1`; `release/v0.1.0` branched from `main`.
 
@@ -12,7 +12,7 @@
 | Version | Branch | Target Nature | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main`. |
-| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.1 Complete)** | P1.1 workspace scaffold & toolchain verification complete; awaiting approval for P1.2. |
+| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.2 Complete)** | P1.1 and P1.2 complete; awaiting approval for P1.3 (`faults`, `schema`). |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Planned** | Depends on `v0.1.0`. |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
@@ -27,10 +27,15 @@
 - [x] 8 package skeletons created (`core`, `trace`, `metrics`, `faults`, `components`, `schema`, `labs`, `studio` with isolated `src/worker/tsconfig.json`).
 - [x] Verified clean `pnpm install` (`+200` packages, `strict-peer-dependencies=true`), `pnpm build`, `pnpm typecheck`, `pnpm lint`, and `pnpm test` (`9/9` smoke tests including `@vitest/web-worker`).
 - [x] Transitive license audit passed (100% MIT runtime deps; dev-only build tools `lightningcss` `MPL-2.0` and `caniuse-lite` `CC-BY-4.0` documented).
-- [x] **Known limitations / deviations at P1.1:** Only scaffold metadata & smoke tests exist; Playwright (`@playwright/test@1.65.1`) deferred until Phase P1.7; provisional `pnpm@12.24.0` / `eslint@10.11.0` adjusted to verified published `pnpm@12.23.0` / `eslint@10.16.0`.
+
+### Phase P1.2 — Deterministic DES Engine, Trace & Metrics (Complete)
+- [x] `@paradox/core` (zero dependencies): `SimTimeUs` microsecond clock + `msToUs` bounds, `IndexedEventMinHeap` (`O(log N)` `(timestampUs, priority, seq)` ordering and cancellation), `SFC32`+`SplitMix32` derived per-stream PRNGs, pure ES2022 `sha256Hex` + `canonicalStringify`, `SimulationEngine` (`step`, `stepBatch`, `runToCompletion`, `maxSameTimestampEvents` zero-time loop guard, `(atTimeUs, afterSeq, commandSeq)` command recording/replay, `snapshot`/`restore` version guard, `ABORTED_SAFETY_TIMEOUT`/`ABORTED_USER_CANCEL` separation).
+- [x] `@paradox/trace`: `TraceStore` (`O(1)` amortized ring-buffer / halt overflow policies, causal ancestor & descendant DAG traversal, filtered query API) and `computeTraceDigest`.
+- [x] `@paradox/metrics`: `MetricsCollector` (`METRIC_DEFINITIONS`, request conservation invariant, nearest-rank completed latency percentiles, rolling window throughput, irregular-interval time-weighted utilization integration, deterministic time-series sampling, `snapshot`/`restore`).
+- [x] **Known limitations / deviations at P1.2:** No concrete components, fault scheduler, or schema validator yet (scheduled for P1.3–P1.4); `TraceStore` uses `RING_BUFFER` default (`UQ-002`) configurable to `HALT_ON_LIMIT`.
 
 ### Next Gate
-- Maintainer review of Phase P1.1 workspace before beginning Phase P1.2 (`@paradox/core`, `@paradox/trace`, `@paradox/metrics`).
+- Maintainer review of Phase P1.2 (`@paradox/core`, `@paradox/trace`, `@paradox/metrics`) before starting Phase P1.3 (`@paradox/faults`, `@paradox/schema`).
 
 ---
 
