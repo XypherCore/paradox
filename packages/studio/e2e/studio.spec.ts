@@ -282,4 +282,42 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
 
     expect(consoleErrors).toEqual([]);
   });
+
+  test("keeps all nodes and edges visible and moves smoothly while dragging a node in IDLE", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+    const nodes = page.locator(".react-flow__node");
+    await expect(nodes).toHaveCount(5);
+
+    const targetNode = nodes.first();
+    const initialBox = await targetNode.boundingBox();
+    expect(initialBox).not.toBeNull();
+    const startX = initialBox!.x + initialBox!.width / 2;
+    const startY = initialBox!.y + initialBox!.height / 2;
+
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+
+    for (let step = 1; step <= 5; step++) {
+      await page.mouse.move(startX + step * 20, startY + step * 10, { steps: 2 });
+      const visibilities = await nodes.evaluateAll((els) =>
+        els.map((el) => getComputedStyle(el).visibility)
+      );
+      expect(visibilities).toEqual(["visible", "visible", "visible", "visible", "visible"]);
+      await expect(page.locator(".react-flow__edge")).toHaveCount(5);
+    }
+
+    await page.mouse.up();
+    const movedBox = await targetNode.boundingBox();
+    expect(movedBox).not.toBeNull();
+    expect(movedBox!.x).toBeGreaterThan(initialBox!.x + 50);
+    expect(movedBox!.y).toBeGreaterThan(initialBox!.y + 20);
+    expect(consoleErrors).toEqual([]);
+  });
 });

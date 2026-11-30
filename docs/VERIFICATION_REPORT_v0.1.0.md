@@ -1,8 +1,8 @@
 # PARADOX `v0.1.0` — Release Verification & Security Audit Report
 
 **Release Candidate Branch:** `release/v0.1.0`  
-**Audit Date:** 2026-11-30  
-**Target Scope:** `v0.1.0` Public Technical Preview (Phases P1.1–P1.7)
+**Audit Date:** 2026-12-01  
+**Target Scope:** `v0.1.0` — Genesis (Public Technical Preview, Phases P1.1–P1.7)
 
 ---
 
@@ -14,7 +14,7 @@
 | **Static Linting & Rules** | `pnpm lint` | **Pass** (`0` errors, `0` warnings) | `eslint@10.16.0` + `typescript-eslint@8.74.0`; enforces no DOM/network/nondeterministic APIs inside core simulation packages + React Hooks/Refresh rules in Studio. |
 | **Full Production Build** | `pnpm build` | **Pass** | All workspace `dist/` packages + Vite `8.4.0` client & ES module worker production build (`packages/studio/dist/`). |
 | **Unit, Behavioral & Worker Tests** | `pnpm test` | **Pass (`23/23` files, `53/53` tests)** | Engine min-heap/PRNG/determinism/replay, causal trace store, irregular-interval utilization/latency metrics, directional link faults, schema security guards, component saturation/crash/recovery, 100k-event lab benchmark, Node vs `@vitest/web-worker` parity, IndexedDB/Zustand store locks, Worker RPC & watchdog abort. |
-| **Browser E2E & Security Tests** | `pnpm test:e2e` | **Pass (`6/6` tests)** | Real Chromium Headless Shell (`159.0.8154.6` / r1255) against `vite preview` (`127.0.0.1:4173`) enforcing HTTP & `<meta>` CSP. |
+| **Browser E2E & Security Tests** | `pnpm test:e2e` | **Pass (`7/7` tests)** | Real Chromium Headless Shell (`159.0.8154.6` / r1255) against `vite preview` (`127.0.0.1:4173`) enforcing HTTP & `<meta>` CSP, including smooth node drag visibility regression test. |
 
 ---
 
@@ -47,7 +47,7 @@
 | Limit | Cloudflare Pages Free Ceiling | Observed Studio `dist/` | Status |
 | :--- | :--- | :--- | :--- |
 | Max files per deployment | `20,000` files | **`7` files** | **Pass** |
-| Max single asset file size | `25 MiB` | Largest JS chunk: `724.32 kB` (`221.13 kB` gzip); source map: `2.8 MiB`; worker JS: `195.61 kB`; CSS: `31.01 kB`; `_headers`: `399 B`; `index.html`: `832 B` | **Pass** |
+| Max single asset file size | `25 MiB` | Largest JS chunk: `724.87 kB` (`221.29 kB` gzip); source map: `~2.8 MiB`; worker JS: `195.61 kB`; CSS: `31.17 kB`; `_headers`: `399 B`; `index.html`: `832 B` | **Pass** |
 | Functions / Backend endpoints | Prohibited in `v0.1.0` | **0 Functions / 0 backend endpoints** (pure static + `_headers`) | **Pass** |
 
 ---

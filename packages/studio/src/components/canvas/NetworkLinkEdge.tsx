@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { BaseEdge, EdgeLabelRenderer, getStraightPath, type Edge, type EdgeProps } from "@xyflow/react";
 import type { LinkTelemetrySnapshot } from "@paradox/components";
 import type { SimTimeUs } from "@paradox/core";
@@ -18,7 +19,7 @@ function clamp01(v: number): number {
   return v;
 }
 
-export function NetworkLinkEdge({
+export const NetworkLinkEdge = memo(function NetworkLinkEdge({
   id,
   sourceX,
   sourceY,
@@ -123,4 +124,4 @@ export function NetworkLinkEdge({
       </EdgeLabelRenderer>
     </>
   );
-}
+});

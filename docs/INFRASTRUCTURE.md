@@ -31,9 +31,9 @@ All installed packages below are pinned to exact semver versions (zero `^` or `~
 | **`@types/node`** | `26.6.11` | Root config TS types | MIT | Scoped strictly to root `vitest.config.ts`; excluded from `@paradox/core` (`"types": []`). |
 | **`@playwright/test`** | `1.65.1` | Browser E2E tests | Apache-2.0 | Runtime-verified in Phase P1.7 (`playwright@1.65.1`, `playwright-core@1.65.1`, Chromium Headless Shell `159.0.8154.6` / r1255) against production `vite preview` + strict CSP. |
 
-### Transitive License Audit Summary (`node_modules/.pnpm`, `2026-11-29`)
+### Transitive License Audit Summary (`node_modules/.pnpm`, `2026-12-01`)
 - **Runtime browser dependencies (`@paradox/*` transitive closure):** 100% permissive (`MIT`).
-- **Build/dev-only tooling breakdown:** `MIT` (402 entries), `ISC` (48), `Apache-2.0` (46), `BSD-2-Clause` (14), `BSD-3-Clause` (6), `BlueOak-1.0.0` (6), plus two Vite build-time dev-only transitive packages: `lightningcss` / `lightningcss-darwin-x64` (`1.33.0`, `MPL-2.0`) and `caniuse-lite` (`1.0.30001829`, `CC-BY-4.0`). Neither `lightningcss` nor `caniuse-lite` ships in runtime application bundles.
+- **Build/dev-only tooling breakdown:** `MIT` (402 entries), `ISC` (48), `Apache-2.0` (51), `BSD-2-Clause` (14), `BSD-3-Clause` (6), `BlueOak-1.0.0` (6), plus two Vite build-time dev-only transitive packages: `lightningcss` / `lightningcss-darwin-x64` (`1.33.0`, `MPL-2.0`) and `caniuse-lite` (`1.0.30001829`, `CC-BY-4.0`). Neither `lightningcss` nor `caniuse-lite` ships in runtime application bundles.
 
 ---
 

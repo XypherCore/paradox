@@ -44,6 +44,9 @@ export function TopologyCanvas() {
   const dismissWorkerError = useStudioStore((s) => s.dismissWorkerError);
 
   const [dragPositions, setDragPositions] = useState<Record<string, { readonly x: number; readonly y: number }>>({});
+  const [measuredMap, setMeasuredMap] = useState<
+    Record<string, { readonly width?: number; readonly height?: number }>
+  >({});
 
   const isIdle = runStatus === "IDLE";
 
@@ -57,22 +60,37 @@ export function TopologyCanvas() {
     return ids;
   }, [validation.issues]);
 
-  const nodes: InfraFlowNode[] = useMemo(
+  const baseNodes: InfraFlowNode[] = useMemo(
     () =>
-      draftExperiment.nodes.map((nodeDef) => ({
-        id: nodeDef.id,
-        type: "infraNode",
-        position: dragPositions[nodeDef.id] ?? nodeDef.position,
-        selected: selectedNodeId === nodeDef.id,
-        draggable: isIdle,
-        data: {
-          nodeDef,
-          telemetry: nodeTelemetryById[nodeDef.id],
-          hasErrorIssue: errorEntityIds.has(nodeDef.id)
-        }
-      })),
-    [draftExperiment.nodes, dragPositions, selectedNodeId, isIdle, nodeTelemetryById, errorEntityIds]
+      draftExperiment.nodes.map((nodeDef) => {
+        const measured = measuredMap[nodeDef.id];
+        return {
+          id: nodeDef.id,
+          type: "infraNode",
+          position: nodeDef.position,
+          ...(measured !== undefined ? { measured } : {}),
+          selected: selectedNodeId === nodeDef.id,
+          draggable: isIdle,
+          data: {
+            nodeDef,
+            telemetry: nodeTelemetryById[nodeDef.id],
+            hasErrorIssue: errorEntityIds.has(nodeDef.id)
+          }
+        };
+      }),
+    [draftExperiment.nodes, measuredMap, selectedNodeId, isIdle, nodeTelemetryById, errorEntityIds]
   );
+
+  const nodes: InfraFlowNode[] = useMemo(() => {
+    const activeDragIds = Object.keys(dragPositions);
+    if (activeDragIds.length === 0) {
+      return baseNodes;
+    }
+    return baseNodes.map((node) => {
+      const dragPos = dragPositions[node.id];
+      return dragPos ? { ...node, position: dragPos, dragging: true } : node;
+    });
+  }, [baseNodes, dragPositions]);
 
   const edges: NetworkFlowEdge[] = useMemo(
     () =>
@@ -94,6 +112,28 @@ export function TopologyCanvas() {
 
   const handleNodesChange: OnNodesChange<InfraFlowNode> = useCallback(
     (changes) => {
+      const dimChanges = changes.getByType("dimensions");
+      if (dimChanges.length > 0) {
+        setMeasuredMap((prev) => {
+          let updated: Record<string, { readonly width?: number; readonly height?: number }> | null = null;
+          for (const ch of dimChanges) {
+            if (!ch.dimensions) continue;
+            const cur = prev[ch.id];
+            if (cur?.width === ch.dimensions.width && cur?.height === ch.dimensions.height) {
+              continue;
+            }
+            if (!updated) {
+              updated = { ...prev };
+            }
+            updated[ch.id] = {
+              width: ch.dimensions.width,
+              height: ch.dimensions.height
+            };
+          }
+          return updated ?? prev;
+        });
+      }
+
       if (!isIdle) return;
       for (const ch of changes.getByType("position")) {
         if (ch.position) {
@@ -102,6 +142,7 @@ export function TopologyCanvas() {
             setDragPositions((prev) => ({ ...prev, [ch.id]: nextPos }));
           } else {
             setDragPositions((prev) => {
+              if (!(ch.id in prev)) return prev;
               const { [ch.id]: _removed, ...rest } = prev;
               return rest;
             });
@@ -153,6 +194,9 @@ export function TopologyCanvas() {
         fitView
         forceColorMode="dark"
         onNodeClick={(_event, node) => {
+          selectNode(node.id);
+        }}
+        onNodeDragStart={(_event, node) => {
           selectNode(node.id);
         }}
         onEdgeClick={(_event, edge) => {

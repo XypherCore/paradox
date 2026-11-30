@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { NodeTelemetrySnapshot } from "@paradox/components";
 import type { ExperimentNode } from "@paradox/schema";
@@ -23,7 +24,7 @@ function kindLabel(kind: ExperimentNode["kind"]): string {
   }
 }
 
-export function InfrastructureNode({ data, selected }: NodeProps<InfraFlowNode>) {
+export const InfrastructureNode = memo(function InfrastructureNode({ data, selected }: NodeProps<InfraFlowNode>) {
   const { nodeDef, telemetry, hasErrorIssue } = data;
   const availability = telemetry?.availability ?? "HEALTHY";
   const isCrashed = availability === "CRASHED";
@@ -72,4 +73,4 @@ export function InfrastructureNode({ data, selected }: NodeProps<InfraFlowNode>)
       <Handle type="source" position={Position.Right} />
     </div>
   );
-}
+});

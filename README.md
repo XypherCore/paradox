@@ -51,7 +51,7 @@ A deterministic, interactive distributed systems simulation laboratory for model
 
 ## Target Local Environment (`v0.1.0`)
 
-Verified in Phase P1.1:
+Verified across Phases P1.1–P1.7 (`v0.1.0`):
 - **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
 - **Package Manager:** `pnpm@12.23.0` (via Corepack `0.34.5`, using local `.pnpm-store`)
 - **Language Baseline:** TypeScript `6.0.2` (strict mode, zero `baseUrl`, explicit `"types"` arrays)

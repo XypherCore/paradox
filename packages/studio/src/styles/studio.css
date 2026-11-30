@@ -404,6 +404,15 @@ textarea {
   padding: 8px 10px;
   color: var(--text-primary);
   font-size: 12px;
+  user-select: none;
+}
+
+.react-flow__node.draggable .rf-infra-node {
+  cursor: grab;
+}
+
+.react-flow__node.dragging .rf-infra-node {
+  cursor: grabbing;
 }
 
 .rf-infra-node-selected {
