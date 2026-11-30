@@ -13,9 +13,10 @@ export function FaultInjectionPanel() {
   const addScheduledFault = useStudioStore((s) => s.addScheduledFault);
   const removeScheduledFault = useStudioStore((s) => s.removeScheduledFault);
   const injectLiveFault = useStudioStore((s) => s.injectLiveFault);
+  const selectNode = useStudioStore((s) => s.selectNode);
+  const selectLink = useStudioStore((s) => s.selectLink);
 
-  const [targetMode, setTargetMode] = useState<"node" | "link">(selectedLinkId ? "link" : "node");
-  const [explicitTargetId, setExplicitTargetId] = useState<string>("");
+  const [fallbackMode, setFallbackMode] = useState<"node" | "link">(selectedLinkId ? "link" : "node");
   const [nodeAction, setNodeAction] = useState<"NODE_CRASH" | "NODE_RECOVER">("NODE_CRASH");
   const [linkAction, setLinkAction] = useState<
     "LINK_DISCONNECT" | "LINK_RECONNECT" | "LINK_LATENCY_SPIKE" | "LINK_PACKET_LOSS"
@@ -26,17 +27,15 @@ export function FaultInjectionPanel() {
   const [durationMs, setDurationMs] = useState<string>("");
   const [scheduledAtTimeMs, setScheduledAtTimeMs] = useState<number>(2000);
 
-  const effectiveTargetMode = selectedLinkId ? "link" : selectedNodeId ? "node" : targetMode;
+  const effectiveTargetMode = selectedLinkId ? "link" : selectedNodeId ? "node" : fallbackMode;
   const effectiveNodeId =
-    selectedNodeId ??
-    (draftExperiment.nodes.some((n) => n.id === explicitTargetId)
-      ? explicitTargetId
-      : draftExperiment.nodes[0]?.id ?? "");
+    selectedNodeId && draftExperiment.nodes.some((n) => n.id === selectedNodeId)
+      ? selectedNodeId
+      : (draftExperiment.nodes[0]?.id ?? "");
   const effectiveLinkId =
-    selectedLinkId ??
-    (draftExperiment.links.some((l) => l.id === explicitTargetId)
-      ? explicitTargetId
-      : draftExperiment.links[0]?.id ?? "");
+    selectedLinkId && draftExperiment.links.some((l) => l.id === selectedLinkId)
+      ? selectedLinkId
+      : (draftExperiment.links[0]?.id ?? "");
 
   const isIdle = runStatus === "IDLE";
   const isLive = runStatus === "RUNNING" || runStatus === "PAUSED";
@@ -114,12 +113,13 @@ export function FaultInjectionPanel() {
             : "Live commands record exact (atTimeUs, afterSeq) boundaries for replay."}
         </p>
 
-        <div className="form-row-2col" style={{ marginTop: "6px" }}>
+        <div className="form-row-2col mt-6">
           <button
             type="button"
             className={effectiveTargetMode === "node" ? "btn btn-sm btn-primary" : "btn btn-sm"}
             onClick={() => {
-              setTargetMode("node");
+              setFallbackMode("node");
+              selectNode(effectiveNodeId || null);
             }}
           >
             Target: Node
@@ -129,7 +129,8 @@ export function FaultInjectionPanel() {
             className={effectiveTargetMode === "link" ? "btn btn-sm btn-primary" : "btn btn-sm"}
             disabled={draftExperiment.links.length === 0}
             onClick={() => {
-              setTargetMode("link");
+              setFallbackMode("link");
+              selectLink(effectiveLinkId || null);
             }}
           >
             Target: Link
@@ -147,7 +148,7 @@ export function FaultInjectionPanel() {
                 className="select-field mono"
                 value={effectiveNodeId}
                 onChange={(e) => {
-                  setExplicitTargetId(e.target.value);
+                  selectNode(e.target.value);
                 }}
               >
                 {draftExperiment.nodes.map((n) => (
@@ -186,7 +187,7 @@ export function FaultInjectionPanel() {
                 className="select-field mono"
                 value={effectiveLinkId}
                 onChange={(e) => {
-                  setExplicitTargetId(e.target.value);
+                  selectLink(e.target.value);
                 }}
               >
                 {draftExperiment.links.map((l) => (

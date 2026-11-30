@@ -37,10 +37,10 @@ export function BottomWorkbench() {
         </div>
 
         {metrics && (
-          <div className="topbar-group mono" style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
+          <div className="topbar-group mono workbench-stats">
             <span>gen:{metrics.generatedRequests}</span>
-            <span style={{ color: "var(--status-healthy)" }}>ok:{metrics.completedRequests}</span>
-            <span style={{ color: metrics.failedRequests > 0 ? "#fca5a5" : "var(--text-secondary)" }}>
+            <span className="text-healthy">ok:{metrics.completedRequests}</span>
+            <span className={metrics.failedRequests > 0 ? "text-error-soft" : "text-secondary"}>
               fail:{metrics.failedRequests}
             </span>
             <span>pend:{metrics.pendingRequests}</span>

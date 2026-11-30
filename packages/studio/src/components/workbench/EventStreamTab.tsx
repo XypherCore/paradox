@@ -134,7 +134,7 @@ export function EventStreamTab() {
           Clear Filters
         </button>
 
-        <span className="item-card-meta mono" style={{ marginLeft: "auto" }}>
+        <span className="item-card-meta mono trace-count-meta">
           Showing {filteredEvents.length} / {traceEvents.length}
           {traceTruncated ? ` (Ring buffer evicted ${String(traceEvictedCount)})` : ""}
         </span>
@@ -142,7 +142,7 @@ export function EventStreamTab() {
 
       <div ref={scrollContainerRef} className="virtual-scroll-container" role="region" aria-label="Trace event list">
         {filteredEvents.length === 0 ? (
-          <p className="item-card-meta" style={{ padding: "12px" }}>
+          <p className="item-card-meta pad-12">
             {traceEvents.length === 0
               ? "No trace events recorded yet. Press Run or Step to inspect deterministic execution events."
               : "No trace events match current filters."}

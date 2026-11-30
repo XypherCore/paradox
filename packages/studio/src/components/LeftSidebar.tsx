@@ -76,8 +76,7 @@ export function LeftSidebar() {
           <input
             id="palette-search-input"
             type="search"
-            className="input-field"
-            style={{ width: "100%", marginBottom: "8px" }}
+            className="input-field w-full mb-8"
             placeholder="Filter components..."
             value={searchQuery}
             onChange={(e) => {
@@ -104,7 +103,7 @@ export function LeftSidebar() {
         </div>
 
         {!isIdle && (
-          <p className="item-card-meta" style={{ marginTop: "8px" }}>
+          <p className="item-card-meta mt-8">
             Reset simulation to add components or links.
           </p>
         )}
@@ -150,13 +149,13 @@ export function LeftSidebar() {
         </h2>
 
         {storageQuota?.supported && (
-          <p className="item-card-meta mono" style={{ marginBottom: "6px" }}>
+          <p className="item-card-meta mono mb-6">
             Storage: {formatBytes(storageQuota.usageBytes)} / {formatBytes(storageQuota.quotaBytes)}
           </p>
         )}
 
         {storageStatusMessage && (
-          <p className="notice-box" style={{ marginBottom: "8px", padding: "5px 8px" }}>
+          <p className="notice-box mb-8">
             {storageStatusMessage}
           </p>
         )}

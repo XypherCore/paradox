@@ -9,6 +9,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [Unreleased]
 
 ### Added (`v0.1.0` on `release/v0.1.0`)
+- **Phase P1.7 (E2E Browser Verification, Security Audit & Preview Readiness):**
+  - Security & Hosting: Added Cloudflare Pages [`_headers`](packages/studio/public/_headers) (`connect-src 'none'`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`) and build-only CSP `<meta>` fallback + `vite preview` CSP enforcement in [`vite.config.ts`](packages/studio/vite.config.ts).
+  - Eliminated Zod v4 `Function("")` JIT feature probes via `z.config({ jitless: true })` in `@paradox/schema`, replaced static component inline styles with CSS classes in `studio.css`, and fixed `FaultInjectionPanel` target selection sync with canvas selection.
+  - Added `@playwright/test@1.65.1` (`Apache-2.0`) E2E suite ([`packages/studio/e2e/studio.spec.ts`](packages/studio/e2e/studio.spec.ts)) covering strict CSP (`0` violations / `0` outbound requests), Node vs Chromium Worker canonical hash parity, failure lifecycle, `IDLE`-only structural locks, IndexedDB persistence across reloads, JSON round-trip validation, keyboard controls, and `1024x768` layout.
+  - Published [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md), [docs/VERIFICATION_REPORT_v0.1.0.md](./docs/VERIFICATION_REPORT_v0.1.0.md), updated [docs/INFRASTRUCTURE.md](./docs/INFRASTRUCTURE.md), [README.md](./README.md), and [docs/PROGRESS.md](./docs/PROGRESS.md).
 - **Phase P1.6 (PARADOX Studio UI, Cooperative Worker Runtime & IndexedDB):**
   - `@paradox/studio`: Implemented defense-in-depth worker network lockdown (`network-lockdown.ts`), cooperative `8 ms` sliced `simulation.worker.ts` (`<= 30 Hz` snapshot throttling, visual-only playback pacing, incremental trace deltas, trace/causal queries), and watchdog-supervised `SimulationWorkerClient`.
   - `@paradox/studio`: Implemented `IndexedDbExperimentRepository` (`paradox-studio-db` v1) persisting validated declarative `ExperimentDefinitionV1` configs only, plus Zustand `studio-store.ts` enforcing `IDLE`-only structural editing.

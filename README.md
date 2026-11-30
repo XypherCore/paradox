@@ -4,7 +4,7 @@
 
 A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, reproducing experiments, and evaluating architectural behavior.
 
-> **Repository Status:** `v0.1.0` in progress on `release/v0.1.0` (Phase P1.1 workspace scaffold & toolchain verified). `v0.0.1` foundation docs merged and tagged (`v0.0.1`, `docs-v1`).
+> **Repository Status:** `v0.1.0` (Public Technical Preview, Phases P1.1–P1.7) verified on `release/v0.1.0` awaiting final maintainer review before merge to `main`. `v0.0.1` foundation docs merged and tagged (`v0.0.1`, `docs-v1`).
 >
 > **Proprietary / Unlicensed Notice:** This repository is private and currently unlicensed. No open-source license has been granted; do not redistribute, publish, or relicense without explicit written approval from XypherCore.
 
@@ -39,6 +39,8 @@ A deterministic, interactive distributed systems simulation laboratory for model
 - [docs/INFRASTRUCTURE.md](./docs/INFRASTRUCTURE.md) — Provisional pinned dependency baselines, license audit, and Cloudflare Pages Free hosting analysis.
 - [docs/DECISIONS.md](./docs/DECISIONS.md) — Architecture Decision Records distinguishing confirmed requirements, recommendations, assumptions, and unresolved questions.
 - [docs/PROGRESS.md](./docs/PROGRESS.md) — Cross-session milestone and phase tracking ledger.
+- [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md) — Intentional `v0.1.0` abstractions, safety bounds, and preview caveats.
+- [docs/VERIFICATION_REPORT_v0.1.0.md](./docs/VERIFICATION_REPORT_v0.1.0.md) — Automated determinism, CSP security, E2E, and Cloudflare Pages bundle readiness report.
 
 ### Repository Standards
 - [AGENTS.md](./AGENTS.md) — Persistent AI agent engineering instructions.
@@ -53,4 +55,4 @@ Verified in Phase P1.1:
 - **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
 - **Package Manager:** `pnpm@12.23.0` (via Corepack `0.34.5`, using local `.pnpm-store`)
 - **Language Baseline:** TypeScript `6.0.2` (strict mode, zero `baseUrl`, explicit `"types"` arrays)
-- **Verification Commands:** `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`
+- **Verification Commands:** `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`

@@ -88,7 +88,7 @@ function SvgMetricChart(props: {
         role="img"
         aria-label={`${title} time series chart (${unit})`}
         viewBox={`0 0 ${String(CHART_WIDTH)} ${String(CHART_HEIGHT)}`}
-        style={{ width: "100%", height: "96px", display: "block", backgroundColor: "var(--bg-input)", borderRadius: "4px" }}
+        className="chart-svg"
       >
         <title>{title}</title>
         <line x1={PAD_X} y1={CHART_HEIGHT - PAD_Y} x2={CHART_WIDTH - PAD_X} y2={CHART_HEIGHT - PAD_Y} stroke="#262d38" strokeWidth={1} />
@@ -118,7 +118,7 @@ function SvgMetricChart(props: {
         })}
       </svg>
 
-      <div className="item-actions mono" style={{ marginTop: "4px", fontSize: "10px" }}>
+      <div className="item-actions mono mt-6">
         {series.map((s) => {
           const lastVal = s.accessor(points[points.length - 1]!);
           return (
@@ -190,11 +190,11 @@ export function MetricsTimelineTab() {
         />
       </div>
 
-      <details style={{ marginTop: "10px" }}>
-        <summary className="form-label" style={{ cursor: "pointer" }}>
+      <details className="mt-10">
+        <summary className="form-label summary-pointer">
           Metric Definitions & Accounting Policy
         </summary>
-        <table className="kv-table" style={{ marginTop: "6px" }}>
+        <table className="kv-table mt-6">
           <thead>
             <tr>
               <th scope="col">Metric</th>

@@ -124,7 +124,7 @@ export function ModelDocsModal() {
 
             <div>
               <h3 className="form-label">What Is Modeled</h3>
-              <ul style={{ margin: "4px 0 8px 18px", padding: 0 }}>
+              <ul className="doc-list">
                 {doc.whatIsModeled.map((line) => (
                   <li key={line}>{line}</li>
                 ))}
@@ -133,7 +133,7 @@ export function ModelDocsModal() {
 
             <div>
               <h3 className="form-label">Intentional Abstractions / Not Modeled</h3>
-              <ul style={{ margin: "4px 0 8px 18px", padding: 0 }}>
+              <ul className="doc-list">
                 {doc.intentionalAbstractions.map((line) => (
                   <li key={line}>{line}</li>
                 ))}
@@ -142,7 +142,7 @@ export function ModelDocsModal() {
 
             <div>
               <h3 className="form-label">Failure Semantics</h3>
-              <ul style={{ margin: "4px 0 0 18px", padding: 0 }}>
+              <ul className="doc-list m-0">
                 {doc.failureSemantics.map((line) => (
                   <li key={line}>{line}</li>
                 ))}

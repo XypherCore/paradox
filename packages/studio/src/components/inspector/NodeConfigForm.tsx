@@ -230,7 +230,7 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
 
       {node.kind === "load_balancer" && (
         <>
-          <fieldset style={{ border: "1px solid var(--border-subtle)", borderRadius: "4px", padding: "8px" }}>
+          <fieldset className="fieldset-panel">
             <legend className="form-label">Round-Robin Backends</legend>
             {appServerNodes.length === 0 ? (
               <p className="item-card-meta">Add ApplicationServer nodes first.</p>

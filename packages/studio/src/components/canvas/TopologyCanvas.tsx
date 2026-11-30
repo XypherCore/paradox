@@ -168,18 +168,10 @@ export function TopologyCanvas() {
       </ReactFlow>
 
       <div
-        className="mono"
-        style={{
-          position: "absolute",
-          bottom: "8px",
-          right: "10px",
-          fontSize: "10px",
-          color: "var(--text-muted)",
-          backgroundColor: "rgba(11, 13, 16, 0.85)",
-          padding: "3px 7px",
-          borderRadius: "4px",
-          border: "1px solid var(--border-subtle)"
-        }}
+        className="mono canvas-worker-status"
+        data-testid="worker-status-pill"
+        data-canonical-hash={canonicalStateHash ?? ""}
+        data-run-status={runStatus}
       >
         {canonicalStateHash ? `hash:${canonicalStateHash.slice(0, 12)} · ` : ""}
         {networkLockdownActive ? "worker:offline-locked" : "worker:ready"}

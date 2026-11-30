@@ -1,9 +1,9 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2022"],
+    "lib": ["ES2022", "DOM"],
     "types": ["node"],
     "noEmit": true
   },
-  "files": ["vitest.config.ts"]
+  "include": ["vitest.config.ts", "playwright.config.ts", "packages/studio/e2e/**/*.ts"]
 }

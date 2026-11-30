@@ -69,7 +69,7 @@ export function RightInspector() {
                     void resetSimulation();
                   }}
                 >
-                  Reset
+                  Reset Simulation
                 </button>
               </div>
             )}

@@ -187,7 +187,7 @@ export function ImportExportModal() {
           {importIssues.length > 0 && (
             <div className="notice-box notice-box-error" role="alert">
               <p className="item-card-title">Import validation failed:</p>
-              <ul style={{ margin: "4px 0 0 18px", padding: 0 }}>
+              <ul className="doc-list m-0">
                 {importIssues.map((issue, i) => (
                   <li key={`${issue.code}-${String(i)}`} className="mono">
                     {issue.code}: {issue.message}
@@ -215,7 +215,7 @@ export function ImportExportModal() {
       <div className="dialog-footer">
         <form method="dialog">
           <button value="close" className="btn">
-            Close
+            Close Window
           </button>
         </form>
       </div>

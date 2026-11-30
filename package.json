@@ -8,14 +8,16 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "tsc --noEmit -p tsconfig.json && pnpm -r typecheck",
     "lint": "eslint .",
     "build": "pnpm -r build",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "verify:p1": "pnpm typecheck && pnpm lint && pnpm build && pnpm test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.1",
     "@types/node": "26.6.11",
     "@vitest/web-worker": "5.1.2",
     "eslint": "10.16.0",

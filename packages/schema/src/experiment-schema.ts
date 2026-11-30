@@ -1,6 +1,9 @@
 import { HARD_RESOURCE_CEILINGS, usToMs } from "@paradox/core";
 import { z } from "zod";
 
+// Disable Zod v4 JIT Function("") probing so strict script-src 'self' CSP triggers zero violations.
+z.config({ jitless: true });
+
 export const EXPERIMENT_SCHEMA_VERSION = "1.0.0" as const;
 export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.2.0" as const;
 

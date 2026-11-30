@@ -17,7 +17,7 @@ export function CausalTraceTab() {
 
   if (!targetEvent) {
     return (
-      <div className="workbench-body" style={{ padding: "12px" }}>
+      <div className="workbench-body pad-12">
         <p className="item-card-meta">
           Select any event in the Event Stream tab to inspect its causal ancestor chain, downstream descendants,
           and deterministic state diff.
@@ -41,8 +41,7 @@ export function CausalTraceTab() {
               <li key={ev.traceId}>
                 <button
                   type="button"
-                  className="item-card"
-                  style={{ width: "100%", textAlign: "left", cursor: "pointer" }}
+                  className="item-card causal-event-btn"
                   onClick={() => {
                     void selectTraceEvent(ev.traceId, false);
                   }}
@@ -69,7 +68,7 @@ export function CausalTraceTab() {
           <span className="mono">{loading ? "Loading..." : targetEvent.traceId}</span>
         </h3>
 
-        <table className="kv-table mono" style={{ marginBottom: "8px" }}>
+        <table className="kv-table mono mb-8">
           <tbody>
             <tr>
               <th scope="row">Type</th>
@@ -101,14 +100,14 @@ export function CausalTraceTab() {
             {targetEvent.failureReason && (
               <tr>
                 <th scope="row">Failure Reason</th>
-                <td style={{ color: "#fca5a5" }}>{targetEvent.failureReason}</td>
+                <td className="text-error-soft">{targetEvent.failureReason}</td>
               </tr>
             )}
           </tbody>
         </table>
 
         {targetEvent.stateBefore !== undefined && (
-          <figure style={{ margin: "0 0 8px 0" }}>
+          <figure className="mb-8 m-0">
             <figcaption id="state-before-cap" className="form-label">
               stateBefore
             </figcaption>
@@ -119,7 +118,7 @@ export function CausalTraceTab() {
         )}
 
         {targetEvent.stateAfter !== undefined && (
-          <figure style={{ margin: "0 0 8px 0" }}>
+          <figure className="mb-8 m-0">
             <figcaption id="state-after-cap" className="form-label">
               stateAfter
             </figcaption>
@@ -130,7 +129,7 @@ export function CausalTraceTab() {
         )}
 
         {targetEvent.details && (
-          <figure style={{ margin: 0 }}>
+          <figure className="m-0">
             <figcaption id="state-details-cap" className="form-label">
               details
             </figcaption>
@@ -154,8 +153,7 @@ export function CausalTraceTab() {
               <li key={ev.traceId}>
                 <button
                   type="button"
-                  className="item-card"
-                  style={{ width: "100%", textAlign: "left", cursor: "pointer" }}
+                  className="item-card causal-event-btn"
                   onClick={() => {
                     void selectTraceEvent(ev.traceId, false);
                   }}

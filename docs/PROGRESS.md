@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-11-30  
-**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.6 Complete)  
+**Active Version:** `v0.1.0` (Public Technical Preview — Phases P1.1–P1.7 Complete, Awaiting Merge Approval)  
 **Active Branch:** `release/v0.1.0`  
 **Repository Baseline:** `v0.0.1` merged to `main` and tagged `v0.0.1` / `docs-v1`; `release/v0.1.0` branched from `main`.
 
@@ -12,7 +12,7 @@
 | Version | Branch | Target Nature | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main`. |
-| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.6 Complete)** | P1.1–P1.6 complete; awaiting approval for P1.7 (E2E, CSP `_headers`, accessibility & release audit). |
+| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Ready for Review (P1.1–P1.7 Complete)** | All `v0.1.0` phases, Playwright E2E, CSP `_headers`, and release audit complete; awaiting maintainer approval before merge to `main` / tag. |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Planned** | Depends on `v0.1.0`. |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
@@ -59,8 +59,16 @@
 - [x] Verification: `pnpm build`, `pnpm typecheck` (including `src/worker/tsconfig.json`), `pnpm lint` (0 errors, 0 warnings), and `pnpm test` (`23/23` test files, `53/53` tests including 5 `@vitest/web-worker` simulation worker tests & 4 store/IndexedDB tests) all passed cleanly. Production Vite build sizes (`dist/index.html` 0.49 kB, `simulation.worker` 195.60 kB, `index.css` 30.03 kB, `index.js` 725.08 kB / 221.32 kB gzip).
 - [x] **Known limitations / deviations at P1.6:** Browser-rendered `@playwright/test` E2E verification, HTTP `_headers` production CSP configuration (`connect-src 'none'`), and Cloudflare Pages Free deployment packaging checks are deferred to Phase P1.7; manual Vite chunk splitting was not added in P1.6 (single main JS chunk 725 kB / 221 kB gzip, well within Cloudflare's 25 MiB limit).
 
+### Phase P1.7 — E2E Browser Verification, Security Audit & Preview Readiness (Complete)
+- [x] Added pinned `@playwright/test@1.65.1` (`Apache-2.0`) and Chromium Headless Shell (`159.0.8154.6` / r1255), configured [playwright.config.ts](../playwright.config.ts), and wired `"test:e2e"` + root typecheck coverage (`tsconfig.json` including `packages/studio/e2e/**/*.ts`).
+- [x] Configured production HTTP security headers ([`packages/studio/public/_headers`](../packages/studio/public/_headers)) and Vite build-only `<meta http-equiv="Content-Security-Policy">` injection + preview headers ([`vite.config.ts`](../packages/studio/vite.config.ts)) enforcing `connect-src 'none'`, `script-src 'self'`, `style-src 'self'`, `worker-src 'self' blob:`, and `frame-ancestors 'none'`.
+- [x] **CSP & UI Defect Fixes:** Added `z.config({ jitless: true })` in `@paradox/schema/src/experiment-schema.ts` to eliminate two Zod v4 `Function("")` probes flagged under strict CSP (`script-src:eval`), wired `FaultInjectionPanel` node/link toggles to store selection, refactored static component inline styles into `studio.css`, and disambiguated modal/lock-banner button labels.
+- [x] Executed full Chromium E2E suite ([`packages/studio/e2e/studio.spec.ts`](../packages/studio/e2e/studio.spec.ts)): verified `6/6` journeys passing (`0` CSP violations, `0` outbound network calls, `0` console/page errors, Node vs Chromium Worker digest parity, fault lifecycle + causal DAG + SVG charts, `IDLE`-only structural locks, IndexedDB persistence across reload, Export/Import JSON round-trip + confidentiality warning, `Space`/`.`/`R`/`Escape` keyboard shortcuts, and `1024x768` responsive layout).
+- [x] Audited `packages/studio/dist/` (`7` files, largest JS chunk `724.32 kB` / `221.13 kB` gzip) against Cloudflare Pages Free limits (`25 MiB` file max, `20,000` files max) and authored [docs/KNOWN_LIMITATIONS.md](./KNOWN_LIMITATIONS.md) + [docs/VERIFICATION_REPORT_v0.1.0.md](./VERIFICATION_REPORT_v0.1.0.md).
+- [x] **Known limitations / deviations at P1.7:** None blocking release; primary UI bundle uses a single JS chunk (`724.32 kB` / `221.13 kB` gzip), well within Cloudflare's `25 MiB` file limit.
+
 ### Next Gate
-- Maintainer review of Phase P1.6 (`@paradox/studio` UI, cooperative Worker & IndexedDB) before starting Phase P1.7 (`v0.1.0` E2E, CSP `_headers`, accessibility & release readiness audit).
+- Maintainer review and explicit approval of `release/v0.1.0` (Phases P1.1–P1.7) before merging to `main` or tagging `v0.1.0`.
 
 ---
 

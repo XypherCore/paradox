@@ -118,7 +118,7 @@ export function TopToolbar() {
           {validation.issues.length === 0 ? (
             <p className="item-card-meta">Experiment definition passes structural & semantic checks.</p>
           ) : (
-            <ul className="list-stack" style={{ marginTop: "8px" }}>
+            <ul className="list-stack mt-8">
               {validation.issues.map((issue, idx) => (
                 <li key={`${issue.code}-${String(idx)}`} className="item-card">
                   <span className={issue.severity === "error" ? "badge badge-error" : "badge badge-paused"}>

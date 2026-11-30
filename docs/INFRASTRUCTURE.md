@@ -1,7 +1,7 @@
 # PARADOX — Infrastructure, Toolchain, Dependencies & Hosting Analysis
 
-**Last Updated:** 2026-11-29  
-**Verification Basis:** Verified in `v0.1.0` Phase P1.1 (`2026-11-29`) via clean `corepack pnpm install` (`+200` packages, `strict-peer-dependencies=true`), `pnpm -r build`, `pnpm -r typecheck`, `pnpm lint`, `pnpm test` (`9/9` smoke tests including `@vitest/web-worker`), and local `node_modules/.pnpm` license scan. *(Playwright `@playwright/test@1.65.1` will be installed and runtime-verified in Phase P1.7.)*
+**Last Updated:** 2026-11-30  
+**Verification Basis:** Verified in `v0.1.0` Phases P1.1–P1.7 (`2026-11-30`) via `corepack pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e` (Chromium Headless Shell `159.0.8154.6` / r1255), and local `node_modules/.pnpm` license scan.
 
 ---
 
@@ -29,7 +29,7 @@ All installed packages below are pinned to exact semver versions (zero `^` or `~
 | **`vitest`** | `5.1.2` | Unit & integration tests | MIT | Verified `9/9` smoke tests passing. |
 | **`@vitest/web-worker`** | `5.1.2` | Worker testing in Node | MIT | Verified Vite `?worker` module worker execution in `packages/studio/tests/worker-smoke.test.ts`. |
 | **`@types/node`** | `26.6.11` | Root config TS types | MIT | Scoped strictly to root `vitest.config.ts`; excluded from `@paradox/core` (`"types": []`). |
-| **`@playwright/test`** *(P1.7)* | `1.65.1` *(planned)* | Browser E2E tests | Apache-2.0 | Deferred to Phase P1.7 (`E2E Verification`) to avoid premature browser binary fetch. |
+| **`@playwright/test`** | `1.65.1` | Browser E2E tests | Apache-2.0 | Runtime-verified in Phase P1.7 (`playwright@1.65.1`, `playwright-core@1.65.1`, Chromium Headless Shell `159.0.8154.6` / r1255) against production `vite preview` + strict CSP. |
 
 ### Transitive License Audit Summary (`node_modules/.pnpm`, `2026-11-29`)
 - **Runtime browser dependencies (`@paradox/*` transitive closure):** 100% permissive (`MIT`).

@@ -23,7 +23,7 @@ function DirectionEditor(props: {
   const { title, idPrefix, config, disabled, onChange } = props;
 
   return (
-    <fieldset style={{ border: "1px solid var(--border-subtle)", borderRadius: "4px", padding: "8px" }}>
+    <fieldset className="fieldset-panel">
       <legend className="form-label">{title}</legend>
 
       <div className="form-row-2col">
@@ -68,7 +68,7 @@ function DirectionEditor(props: {
         </div>
       </div>
 
-      <div className="form-row-2col" style={{ marginTop: "6px" }}>
+      <div className="form-row-2col mt-6">
         <div className="form-row">
           <label htmlFor={`${idPrefix}-loss`} className="form-label">
             Loss Rate (0..1)
@@ -113,7 +113,7 @@ function DirectionEditor(props: {
         </div>
       </div>
 
-      <label className="checkbox-row" style={{ marginTop: "6px" }}>
+      <label className="checkbox-row mt-6">
         <input
           type="checkbox"
           disabled={disabled}
