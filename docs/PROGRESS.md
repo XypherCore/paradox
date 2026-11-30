@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-11-30  
-**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.5 Complete)  
+**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.6 Complete)  
 **Active Branch:** `release/v0.1.0`  
 **Repository Baseline:** `v0.0.1` merged to `main` and tagged `v0.0.1` / `docs-v1`; `release/v0.1.0` branched from `main`.
 
@@ -12,7 +12,7 @@
 | Version | Branch | Target Nature | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main`. |
-| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.5 Complete)** | P1.1–P1.5 complete; awaiting approval for P1.6 (`@paradox/studio` UI, Worker & IndexedDB). |
+| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.6 Complete)** | P1.1–P1.6 complete; awaiting approval for P1.7 (E2E, CSP `_headers`, accessibility & release audit). |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Planned** | Depends on `v0.1.0`. |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
@@ -51,8 +51,16 @@
 - [x] `@paradox/studio` worker parity test (`lab-runner.worker.ts` + `worker-parity.test.ts`): Proved identical `canonicalStateHash`, `computeTraceDigest`, and metrics summaries between Node.js and `@vitest/web-worker` across all 4 reference labs.
 - [x] **Known limitations / deviations at P1.5:** Added `@paradox/trace` and `@paradox/metrics` to `@paradox/labs` dependencies so lab scenario tests can inspect causal trace digests and metrics; interactive Studio UI, IndexedDB, and sliced simulation worker arrive in Phase P1.6.
 
+### Phase P1.6 — PARADOX Studio UI, Cooperative Worker Runtime & IndexedDB (Complete)
+- [x] `@paradox/studio/src/worker/`: Implemented `network-lockdown.ts` (defense-in-depth locking `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator.sendBeacon`), `simulation.worker.ts` (cooperative `8 ms` slicing, visual-only playback speed pacing `0.25x`–`5x`/`MAX`, `<= 30 Hz` snapshot throttling with immediate snapshots on pause/step/fault/completion/abort, incremental trace delta transfer, `QUERY_TRACE`, `GET_CAUSAL_CHAIN`), and `worker-client.ts` (typed RPC + watchdog abort recovery).
+- [x] `@paradox/studio/src/storage/indexeddb.ts`: Implemented `IndexedDbExperimentRepository` (`paradox-studio-db` v1, store `experiments` keyed by `id`) storing declarative `ExperimentDefinitionV1` payloads only, handling `QuotaExceededError` and `navigator.storage.estimate()`.
+- [x] `@paradox/studio/src/state/`: Implemented `studio-store.ts` (Zustand) enforcing `IDLE`-only structural mutations, live directional fault injection (`BOTH` default, `FORWARD`, `REVERSE`), trace filtering/causal navigation, and `topology-templates.ts`.
+- [x] `@paradox/studio/src/components/` & `src/styles/`: Built 5-zone graphite/charcoal engineering UI (TopToolbar, LeftSidebar, React Flow `@xyflow/react@13.0.3` TopologyCanvas with custom `InfrastructureNode` + `NetworkLinkEdge` rendering real interpolated `inFlightMessages`, RightInspector + FaultInjectionPanel, BottomWorkbench with `@tanstack/react-virtual` EventStream + CausalTrace Diff + deterministic SVG charts with fault markers & `METRIC_DEFINITIONS` disclosure), native `<dialog>` `ModelDocsModal` & `ImportExportModal`, and keyboard shortcuts (`Space`, `.`, `R`, `Delete`/`Backspace` in `IDLE`, `Escape`).
+- [x] Verification: `pnpm build`, `pnpm typecheck` (including `src/worker/tsconfig.json`), `pnpm lint` (0 errors, 0 warnings), and `pnpm test` (`23/23` test files, `53/53` tests including 5 `@vitest/web-worker` simulation worker tests & 4 store/IndexedDB tests) all passed cleanly. Production Vite build sizes (`dist/index.html` 0.49 kB, `simulation.worker` 195.60 kB, `index.css` 30.03 kB, `index.js` 725.08 kB / 221.32 kB gzip).
+- [x] **Known limitations / deviations at P1.6:** Browser-rendered `@playwright/test` E2E verification, HTTP `_headers` production CSP configuration (`connect-src 'none'`), and Cloudflare Pages Free deployment packaging checks are deferred to Phase P1.7; manual Vite chunk splitting was not added in P1.6 (single main JS chunk 725 kB / 221 kB gzip, well within Cloudflare's 25 MiB limit).
+
 ### Next Gate
-- Maintainer review of Phase P1.5 (`@paradox/labs` + Node/Worker parity) before starting Phase P1.6 (`@paradox/studio`).
+- Maintainer review of Phase P1.6 (`@paradox/studio` UI, cooperative Worker & IndexedDB) before starting Phase P1.7 (`v0.1.0` E2E, CSP `_headers`, accessibility & release readiness audit).
 
 ---
 

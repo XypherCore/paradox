@@ -9,6 +9,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [Unreleased]
 
 ### Added (`v0.1.0` on `release/v0.1.0`)
+- **Phase P1.6 (PARADOX Studio UI, Cooperative Worker Runtime & IndexedDB):**
+  - `@paradox/studio`: Implemented defense-in-depth worker network lockdown (`network-lockdown.ts`), cooperative `8 ms` sliced `simulation.worker.ts` (`<= 30 Hz` snapshot throttling, visual-only playback pacing, incremental trace deltas, trace/causal queries), and watchdog-supervised `SimulationWorkerClient`.
+  - `@paradox/studio`: Implemented `IndexedDbExperimentRepository` (`paradox-studio-db` v1) persisting validated declarative `ExperimentDefinitionV1` configs only, plus Zustand `studio-store.ts` enforcing `IDLE`-only structural editing.
+  - `@paradox/studio`: Built complete 5-zone graphite/charcoal engineering Studio interface (`TopToolbar`, `LeftSidebar`, React Flow `TopologyCanvas` with authentic interpolated edge in-flight packets, `RightInspector` & directional `BOTH`-default `FaultInjectionPanel`, virtualized `EventStreamTab`, `CausalTraceTab`, deterministic SVG `MetricsTimelineTab`, and accessible native `<dialog>` `ModelDocsModal` + `ImportExportModal`).
+  - Verified full workspace `build`, `typecheck`, `lint`, and `test` (`23/23` files, `53/53` tests including `@vitest/web-worker` worker runtime & IndexedDB/store unit suites).
 - **Phase P1.5 (Reference Preview Labs & Node/Worker Determinism Parity):**
   - `@paradox/labs`: Added 4 validated reference experiments (`01-healthy-three-tier`, `02-db-saturation-cascade`, `03-node-crash-failover`, `04-network-partition-directional`), behavioral assertion suites, and a 100k+ simulation-event benchmark (`1155ms`).
   - `@paradox/studio` (`lab-runner.worker.ts` + `worker-parity.test.ts`): Verified byte-identical `canonicalStateHash` and SHA-256 `computeTraceDigest` parity between Node.js and `@vitest/web-worker` across all 4 labs.
