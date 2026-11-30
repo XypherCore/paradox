@@ -1,31 +1,39 @@
 # PARADOX — Infrastructure, Toolchain, Dependencies & Hosting Analysis
 
-**Last Updated:** 2026-11-29  
-**Verification Basis:** Documentation & npm registry metadata surveyed `2026-11-29`. **Runtime compatibility is NOT verified until `v0.1.0` Phase P1.1 executes clean install, typecheck, lint, build, and tests.**
+**Last Updated:** 2026-11-30  
+**Verification Basis:** Verified in `v0.1.0` Phases P1.1–P1.7 (`2026-11-30`) via `corepack pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e` (Chromium Headless Shell `159.0.8154.6` / r1255), and local `node_modules/.pnpm` license scan.
 
 ---
 
-## 1. Provisional Pinned Toolchain & Dependency Baseline
+## 1. Runtime-Verified Toolchain & Dependency Baseline
 
-All versions below are **provisional pinned baselines** (exact semver, zero `^` or `~`). No third-party dependency may introduce copyleft (`GPL`/`AGPL`) or paid/Pro licensing.
+All installed packages below are pinned to exact semver versions (zero `^` or `~`). No runtime browser dependency uses copyleft or paid/Pro licensing.
 
-| Package | Provisional Pinned Version | Role | License | Compatibility & Technical Notes (Verified `2026-11-29`) |
+| Package | Verified Pinned Version | Role | License | Compatibility & Technical Notes (`2026-11-29`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Node.js** | `>=22.12.0` (`24.12.0` local) | Runtime / tooling | MIT | Satisfies Vitest 5 (`>=22.12.0`) and ESLint 10 (`>=24` / `22.13` / `20.19`). Includes Corepack `0.34.5`. |
-| **`pnpm`** | `12.24.0` | Monorepo package manager | MIT | Pinned via root `"packageManager": "pnpm@12.24.0"`. Strict workspace isolation prevents phantom imports. |
-| **`typescript`** | `6.0.2` | Language & compiler | Apache-2.0 | **Avoid `baseUrl`** (deprecated in TS 6.0 with changed resolution behavior; removed in TS 7.0). Use explicit `"types"` arrays. TS 7.0 (`7.0.2` Go-native) deferred because it drops Node Compiler API required by `typescript-eslint`. |
-| **`eslint`** | `10.11.0` *(fallback: `9.x`)* | Static linting | MIT | ESLint 10 uses flat config (`eslint.config.mjs`) exclusively. Requires Node `>=24` (matches local `24.12.0`). **Documented fallback:** pin `eslint@9.x` if React/Vitest ESLint plugins block clean peer resolution in Phase P1.1. |
-| **`typescript-eslint`** | `8.71.2` | TS ESLint integration | MIT | Supports ESLint `8.57/9/10` and TypeScript `<6.1.0` (compatible with `6.0.2`). |
-| **`zod`** | `4.6.7` | Schema validation (`@paradox/schema`) | MIT | Requires TS `>=5.5`. Zero external dependencies; clean structured validation error paths. |
-| **`react`** / **`react-dom`** | `19.3.1` | Studio UI framework | MIT | Compatible with `@xyflow/react@13.0.2` and `@tanstack/react-virtual@3.14.28`. |
-| **`@xyflow/react`** | `13.0.2` | Topology canvas | MIT | Full React 19 support. **Strict boundary:** use MIT core only; never include xyflow Pro examples/add-ons (separate Pro License). |
-| **`zustand`** | `5.1.0` | Studio UI state | MIT | Minimal React state store; simulation state remains isolated in Web Worker. |
-| **`@tanstack/react-virtual`** | `3.14.28` | Event log virtualization | MIT | Prevents DOM stalls for 50k–100k trace rows. |
-| **`vite`** | `8.4.0` | Studio bundler / preview | MIT | Rolldown-based bundler. Supports `?worker` module workers; required as explicit peer dependency by Vitest 5. |
-| **`@vitejs/plugin-react`** | `6.3.0` | Vite React integration | MIT | Fast Refresh + automatic JSX runtime. |
-| **`vitest`** | `5.1.2` | Unit & integration tests | MIT | Requires Node `>=22.12.0` and `vite` peer dependency. |
-| **`@vitest/web-worker`** | `5.1.1` | Worker testing in Node | MIT | Executes Vite `?worker` modules inside Vitest Node tests for fast CI parity checks. |
-| **`playwright`** | `1.65.1` | Browser E2E tests | Apache-2.0 | Verifies real Chromium Web Workers, IndexedDB persistence, and zero outbound network requests. |
+| **Node.js** | `>=22.12.0` (`24.12.0` local) | Runtime / tooling | MIT | Satisfies Vitest 5 (`>=22.12.0`) and ESLint 10 (`>=24`). Includes Corepack `0.34.5`. |
+| **`pnpm`** | `12.23.0` | Monorepo package manager | MIT | Pinned via `"packageManager": "pnpm@12.23.0"` (updated from provisional `12.24.0` to actual published latest). Uses local `.pnpm-store` and `verifyDepsBeforeRun: false` for offline sandbox script reliability. |
+| **`typescript`** | `6.0.2` | Language & compiler | Apache-2.0 | Verified clean compilation across all 8 packages + `src/worker/tsconfig.json`. Avoids `baseUrl` (deprecated in TS 6.0, removed in TS 7.0); explicit `"types"` arrays enforced. |
+| **`eslint`** | `10.16.0` | Static linting | MIT | Verified compatible with `typescript-eslint@8.74.0`, `eslint-plugin-react-hooks@7.1.1`, `eslint-plugin-react-refresh@0.5.8`, and `typescript@6.0.2`. Fallback to `9.x` not needed. |
+| **`@eslint/js`** | `10.0.1` | ESLint core rules | MIT | Flat config (`eslint.config.mjs`). |
+| **`typescript-eslint`** | `8.74.0` | TS ESLint integration | MIT | Peer-verified (`eslint ^8.57 \|\| ^9 \|\| ^10`, `typescript >=4.8.4 <6.1.0`). |
+| **`eslint-plugin-react-hooks`** | `7.1.1` | React hooks linting | MIT | Peer-verified with ESLint `10.16.0`. |
+| **`eslint-plugin-react-refresh`** | `0.5.8` | React Fast Refresh lint | MIT | Peer-verified with ESLint `10.16.0`. |
+| **`zod`** | `4.6.7` | Schema validation (`@paradox/schema`) | MIT | Verified in `@paradox/schema` smoke tests under TS `6.0.2`. |
+| **`react`** / **`react-dom`** | `19.3.1` | Studio UI framework | MIT | Verified with `@types/react@19.3.3`, `@types/react-dom@19.3.0`. |
+| **`@xyflow/react`** | `13.0.3` | Topology canvas | MIT | MIT core only; never include xyflow Pro add-ons (separate Pro License). |
+| **`zustand`** | `5.1.0` | Studio UI state | MIT | UI state only; simulation state isolated in Web Worker. |
+| **`@tanstack/react-virtual`** | `3.14.29` | Event log virtualization | MIT | `minimumReleaseAgeExclude` entry logged in `pnpm-workspace.yaml`. |
+| **`vite`** | `8.4.0` | Studio bundler / preview | MIT | Verified production build (`dist/assets/index-*.js` ~219 kB, well within Cloudflare 25 MiB limit). |
+| **`@vitejs/plugin-react`** | `6.3.0` | Vite React integration | MIT | Peer-verified with Vite `8.4.0`. |
+| **`vitest`** | `5.1.2` | Unit & integration tests | MIT | Verified `9/9` smoke tests passing. |
+| **`@vitest/web-worker`** | `5.1.2` | Worker testing in Node | MIT | Verified Vite `?worker` module worker execution in `packages/studio/tests/worker-smoke.test.ts`. |
+| **`@types/node`** | `26.6.11` | Root config TS types | MIT | Scoped strictly to root `vitest.config.ts`; excluded from `@paradox/core` (`"types": []`). |
+| **`@playwright/test`** | `1.65.1` | Browser E2E tests | Apache-2.0 | Runtime-verified in Phase P1.7 (`playwright@1.65.1`, `playwright-core@1.65.1`, Chromium Headless Shell `159.0.8154.6` / r1255) against production `vite preview` + strict CSP. |
+
+### Transitive License Audit Summary (`node_modules/.pnpm`, `2026-12-01`)
+- **Runtime browser dependencies (`@paradox/*` transitive closure):** 100% permissive (`MIT`).
+- **Build/dev-only tooling breakdown:** `MIT` (402 entries), `ISC` (48), `Apache-2.0` (51), `BSD-2-Clause` (14), `BSD-3-Clause` (6), `BlueOak-1.0.0` (6), plus two Vite build-time dev-only transitive packages: `lightningcss` / `lightningcss-darwin-x64` (`1.33.0`, `MPL-2.0`) and `caniuse-lite` (`1.0.30001829`, `CC-BY-4.0`). Neither `lightningcss` nor `caniuse-lite` ships in runtime application bundles.
 
 ---
 

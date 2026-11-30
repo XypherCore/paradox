@@ -1,0 +1,650 @@
+import {
+  DEFAULT_RESOURCE_LIMITS,
+  HARD_RESOURCE_CEILINGS,
+  ParadoxError,
+  msToUs,
+  type ResourceLimits
+} from "@paradox/core";
+import {
+  EXPERIMENT_SCHEMA_VERSION,
+  ExperimentDefinitionV1Schema,
+  type ExperimentDefinitionV1,
+  type ExperimentLink,
+  type ExperimentNode
+} from "./experiment-schema.js";
+import { safeParseExperimentJson } from "./security.js";
+
+export type ValidationSeverity = "error" | "warning";
+
+export interface ValidationIssue {
+  readonly code: string;
+  readonly severity: ValidationSeverity;
+  readonly message: string;
+  readonly entityId?: string;
+  readonly fieldPath?: string;
+}
+
+export interface ValidationResult {
+  readonly valid: boolean;
+  readonly issues: readonly ValidationIssue[];
+  readonly experiment?: ExperimentDefinitionV1;
+}
+
+function undirectedPairKey(a: string, b: string): string {
+  return a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
+}
+
+function resolveEffectiveLimits(def: ExperimentDefinitionV1): ResourceLimits {
+  const maxVirtualTimeUs =
+    def.limits?.maxVirtualTimeMs !== undefined
+      ? msToUs(def.limits.maxVirtualTimeMs)
+      : DEFAULT_RESOURCE_LIMITS.maxVirtualTimeUs;
+
+  return {
+    maxNodes: def.limits?.maxNodes ?? DEFAULT_RESOURCE_LIMITS.maxNodes,
+    maxLinks: def.limits?.maxLinks ?? DEFAULT_RESOURCE_LIMITS.maxLinks,
+    maxVirtualTimeUs,
+    maxPendingEvents: def.limits?.maxPendingEvents ?? DEFAULT_RESOURCE_LIMITS.maxPendingEvents,
+    maxSimulationEvents: def.limits?.maxSimulationEvents ?? DEFAULT_RESOURCE_LIMITS.maxSimulationEvents,
+    maxSameTimestampEvents:
+      def.limits?.maxSameTimestampEvents ?? DEFAULT_RESOURCE_LIMITS.maxSameTimestampEvents,
+    maxQueueDepthPerComponent:
+      def.limits?.maxQueueDepthPerComponent ?? DEFAULT_RESOURCE_LIMITS.maxQueueDepthPerComponent,
+    maxTraceEvents: def.limits?.maxTraceEvents ?? DEFAULT_RESOURCE_LIMITS.maxTraceEvents,
+    maxTrackedRequestLatencies:
+      def.limits?.maxTrackedRequestLatencies ?? DEFAULT_RESOURCE_LIMITS.maxTrackedRequestLatencies
+  };
+}
+
+function checkQuantizableMs(
+  ms: number | undefined,
+  maxUs: number,
+  fieldPath: string,
+  entityId: string | undefined,
+  issues: ValidationIssue[]
+): void {
+  if (ms === undefined) return;
+  try {
+    const us = msToUs(ms);
+    if (us > maxUs) {
+      issues.push({
+        code: "TIME_EXCEEDS_LIMIT",
+        severity: "error",
+        message: `${fieldPath} (${String(ms)} ms) exceeds configured maxVirtualTimeUs (${String(maxUs / 1000)} ms)`,
+        ...(entityId !== undefined ? { entityId } : {}),
+        fieldPath
+      });
+    }
+  } catch (error) {
+    issues.push({
+      code: "INVALID_TIME_VALUE",
+      severity: "error",
+      message: error instanceof Error ? error.message : String(error),
+      ...(entityId !== undefined ? { entityId } : {}),
+      fieldPath
+    });
+  }
+}
+
+/**
+ * Performs structural Zod validation plus semantic distributed-topology verification.
+ */
+export function validateExperiment(input: unknown): ValidationResult {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return {
+      valid: false,
+      issues: [
+        {
+          code: "INVALID_EXPERIMENT_SCHEMA",
+          severity: "error",
+          message: "Experiment payload must be a JSON object"
+        }
+      ]
+    };
+  }
+
+  const maybeRecord = input as Record<string, unknown>;
+  if (maybeRecord.schemaVersion !== EXPERIMENT_SCHEMA_VERSION) {
+    return {
+      valid: false,
+      issues: [
+        {
+          code: "UNSUPPORTED_SCHEMA_VERSION",
+          severity: "error",
+          message: `Unsupported schemaVersion "${String(maybeRecord.schemaVersion)}". Expected "${EXPERIMENT_SCHEMA_VERSION}".`,
+          fieldPath: "schemaVersion"
+        }
+      ]
+    };
+  }
+
+  const parsed = ExperimentDefinitionV1Schema.safeParse(input);
+  if (!parsed.success) {
+    const issues: ValidationIssue[] = parsed.error.issues.map((issue) => ({
+      code: "INVALID_EXPERIMENT_SCHEMA",
+      severity: "error",
+      message: issue.message,
+      fieldPath: issue.path.join(".")
+    }));
+    return { valid: false, issues };
+  }
+
+  const def = parsed.data;
+  const issues: ValidationIssue[] = [];
+  const limits = resolveEffectiveLimits(def);
+
+  if (
+    def.termination.maxVirtualTimeMs === undefined &&
+    def.termination.maxEventsProcessed === undefined &&
+    def.termination.maxGeneratedRequests === undefined &&
+    def.termination.stopWhenIdle !== true
+  ) {
+    issues.push({
+      code: "MISSING_TERMINATION_CONDITION",
+      severity: "error",
+      message: "Experiment must specify at least one termination condition",
+      fieldPath: "termination"
+    });
+  }
+
+  checkQuantizableMs(
+    def.termination.maxVirtualTimeMs,
+    limits.maxVirtualTimeUs,
+    "termination.maxVirtualTimeMs",
+    undefined,
+    issues
+  );
+
+  if (def.nodes.length > limits.maxNodes) {
+    issues.push({
+      code: "NODE_LIMIT_EXCEEDED",
+      severity: "error",
+      message: `Node count (${String(def.nodes.length)}) exceeds limit (${String(limits.maxNodes)})`,
+      fieldPath: "nodes"
+    });
+  }
+  if (def.links.length > limits.maxLinks) {
+    issues.push({
+      code: "LINK_LIMIT_EXCEEDED",
+      severity: "error",
+      message: `Link count (${String(def.links.length)}) exceeds limit (${String(limits.maxLinks)})`,
+      fieldPath: "links"
+    });
+  }
+
+  const nodeMap = new Map<string, ExperimentNode>();
+  const allEntityIds = new Set<string>();
+  let clientCount = 0;
+
+  for (let i = 0; i < def.nodes.length; i++) {
+    const node = def.nodes[i]!;
+    if (allEntityIds.has(node.id)) {
+      issues.push({
+        code: "DUPLICATE_ID",
+        severity: "error",
+        message: `Duplicate node/entity id "${node.id}"`,
+        entityId: node.id,
+        fieldPath: `nodes.${String(i)}.id`
+      });
+      continue;
+    }
+    allEntityIds.add(node.id);
+    nodeMap.set(node.id, node);
+    if (node.kind === "client") {
+      clientCount += 1;
+    }
+  }
+
+  if (clientCount === 0) {
+    issues.push({
+      code: "NO_CLIENT_NODE",
+      severity: "error",
+      message: "Topology must contain at least one Client workload generator node",
+      fieldPath: "nodes"
+    });
+  }
+
+  const linkMap = new Map<string, ExperimentLink>();
+  const pairSet = new Set<string>();
+
+  for (let i = 0; i < def.links.length; i++) {
+    const link = def.links[i]!;
+    if (allEntityIds.has(link.id)) {
+      issues.push({
+        code: "DUPLICATE_ID",
+        severity: "error",
+        message: `Link id "${link.id}" collides with an existing node or link id`,
+        entityId: link.id,
+        fieldPath: `links.${String(i)}.id`
+      });
+    } else {
+      allEntityIds.add(link.id);
+      linkMap.set(link.id, link);
+    }
+
+    if (link.sourceId === link.targetId) {
+      issues.push({
+        code: "SELF_LOOP_LINK",
+        severity: "error",
+        message: `Link "${link.id}" cannot connect node "${link.sourceId}" to itself`,
+        entityId: link.id,
+        fieldPath: `links.${String(i)}`
+      });
+    }
+    if (!nodeMap.has(link.sourceId)) {
+      issues.push({
+        code: "DANGLING_LINK_ENDPOINT",
+        severity: "error",
+        message: `Link "${link.id}" references missing sourceId "${link.sourceId}"`,
+        entityId: link.id,
+        fieldPath: `links.${String(i)}.sourceId`
+      });
+    }
+    if (!nodeMap.has(link.targetId)) {
+      issues.push({
+        code: "DANGLING_LINK_ENDPOINT",
+        severity: "error",
+        message: `Link "${link.id}" references missing targetId "${link.targetId}"`,
+        entityId: link.id,
+        fieldPath: `links.${String(i)}.targetId`
+      });
+    }
+
+    const pair = undirectedPairKey(link.sourceId, link.targetId);
+    if (pairSet.has(pair)) {
+      issues.push({
+        code: "DUPLICATE_LINK_PAIR",
+        severity: "error",
+        message: `Multiple links connect "${link.sourceId}" and "${link.targetId}". Use one bidirectional link per node pair.`,
+        entityId: link.id,
+        fieldPath: `links.${String(i)}`
+      });
+    } else {
+      pairSet.add(pair);
+    }
+
+    checkQuantizableMs(
+      link.forward.baseLatencyMs,
+      limits.maxVirtualTimeUs,
+      `links.${String(i)}.forward.baseLatencyMs`,
+      link.id,
+      issues
+    );
+    checkQuantizableMs(
+      link.forward.jitterMs,
+      limits.maxVirtualTimeUs,
+      `links.${String(i)}.forward.jitterMs`,
+      link.id,
+      issues
+    );
+    checkQuantizableMs(
+      link.reverse.baseLatencyMs,
+      limits.maxVirtualTimeUs,
+      `links.${String(i)}.reverse.baseLatencyMs`,
+      link.id,
+      issues
+    );
+    checkQuantizableMs(
+      link.reverse.jitterMs,
+      limits.maxVirtualTimeUs,
+      `links.${String(i)}.reverse.jitterMs`,
+      link.id,
+      issues
+    );
+  }
+
+  for (let i = 0; i < def.nodes.length; i++) {
+    const node = def.nodes[i]!;
+    if (node.kind === "client") {
+      checkQuantizableMs(
+        node.config.requestTimeoutMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.requestTimeoutMs`,
+        node.id,
+        issues
+      );
+      if (node.config.arrivalPattern === "burst" && !node.config.burstConfig) {
+        issues.push({
+          code: "MISSING_BURST_CONFIG",
+          severity: "error",
+          message: `Client "${node.id}" uses burst arrivalPattern without burstConfig`,
+          entityId: node.id,
+          fieldPath: `nodes.${String(i)}.config.burstConfig`
+        });
+      }
+      if (node.config.arrivalPattern === "finite_batch" && node.config.maxRequests === undefined) {
+        issues.push({
+          code: "MISSING_MAX_REQUESTS",
+          severity: "error",
+          message: `Client "${node.id}" uses finite_batch arrivalPattern without maxRequests`,
+          entityId: node.id,
+          fieldPath: `nodes.${String(i)}.config.maxRequests`
+        });
+      }
+      const target = nodeMap.get(node.config.targetId);
+      if (!target) {
+        issues.push({
+          code: "MISSING_TARGET_NODE",
+          severity: "error",
+          message: `Client "${node.id}" targets missing node "${node.config.targetId}"`,
+          entityId: node.id,
+          fieldPath: `nodes.${String(i)}.config.targetId`
+        });
+      } else {
+        if (target.kind !== "load_balancer" && target.kind !== "app_server") {
+          issues.push({
+            code: "INVALID_CLIENT_TARGET_KIND",
+            severity: "error",
+            message: `Client "${node.id}" cannot target "${target.kind}" node "${target.id}" directly`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.targetId`
+          });
+        }
+        if (!pairSet.has(undirectedPairKey(node.id, target.id))) {
+          issues.push({
+            code: "MISSING_LINK_FOR_ROUTE",
+            severity: "error",
+            message: `No bidirectional network link connects Client "${node.id}" to "${target.id}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.targetId`
+          });
+        }
+      }
+    } else if (node.kind === "load_balancer") {
+      checkQuantizableMs(
+        node.config.healthCheck.intervalMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.healthCheck.intervalMs`,
+        node.id,
+        issues
+      );
+      checkQuantizableMs(
+        node.config.healthCheck.timeoutMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.healthCheck.timeoutMs`,
+        node.id,
+        issues
+      );
+      const seenTargets = new Set<string>();
+      for (let t = 0; t < node.config.targets.length; t++) {
+        const targetId = node.config.targets[t]!;
+        if (seenTargets.has(targetId)) {
+          issues.push({
+            code: "DUPLICATE_LB_TARGET",
+            severity: "error",
+            message: `LoadBalancer "${node.id}" lists duplicate target "${targetId}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.targets.${String(t)}`
+          });
+          continue;
+        }
+        seenTargets.add(targetId);
+        const target = nodeMap.get(targetId);
+        if (!target) {
+          issues.push({
+            code: "MISSING_TARGET_NODE",
+            severity: "error",
+            message: `LoadBalancer "${node.id}" targets missing backend "${targetId}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.targets.${String(t)}`
+          });
+        } else {
+          if (target.kind !== "app_server") {
+            issues.push({
+              code: "INVALID_LB_TARGET_KIND",
+              severity: "error",
+              message: `LoadBalancer "${node.id}" backend "${targetId}" must be app_server, got "${target.kind}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.targets.${String(t)}`
+            });
+          }
+          if (!pairSet.has(undirectedPairKey(node.id, targetId))) {
+            issues.push({
+              code: "MISSING_LINK_FOR_ROUTE",
+              severity: "error",
+              message: `No bidirectional network link connects LoadBalancer "${node.id}" to "${targetId}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.targets.${String(t)}`
+            });
+          }
+        }
+      }
+    } else if (node.kind === "app_server") {
+      checkQuantizableMs(
+        node.config.serviceTimeMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.serviceTimeMs`,
+        node.id,
+        issues
+      );
+      checkQuantizableMs(
+        node.config.serviceJitterMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.serviceJitterMs`,
+        node.id,
+        issues
+      );
+      checkQuantizableMs(
+        node.config.downstreamTimeoutMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.downstreamTimeoutMs`,
+        node.id,
+        issues
+      );
+      if (node.config.maxQueueDepth > limits.maxQueueDepthPerComponent) {
+        issues.push({
+          code: "QUEUE_LIMIT_EXCEEDED",
+          severity: "error",
+          message: `ApplicationServer "${node.id}" maxQueueDepth (${String(node.config.maxQueueDepth)}) exceeds limit (${String(limits.maxQueueDepthPerComponent)})`,
+          entityId: node.id,
+          fieldPath: `nodes.${String(i)}.config.maxQueueDepth`
+        });
+      }
+      if (node.config.downstreamTargetId !== undefined) {
+        const db = nodeMap.get(node.config.downstreamTargetId);
+        if (!db) {
+          issues.push({
+            code: "MISSING_TARGET_NODE",
+            severity: "error",
+            message: `ApplicationServer "${node.id}" downstreamTargetId "${node.config.downstreamTargetId}" not found`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.downstreamTargetId`
+          });
+        } else {
+          if (db.kind !== "database") {
+            issues.push({
+              code: "INVALID_DOWNSTREAM_TARGET_KIND",
+              severity: "error",
+              message: `ApplicationServer "${node.id}" downstream target "${db.id}" must be database, got "${db.kind}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.downstreamTargetId`
+            });
+          }
+          if (!pairSet.has(undirectedPairKey(node.id, db.id))) {
+            issues.push({
+              code: "MISSING_LINK_FOR_ROUTE",
+              severity: "error",
+              message: `No bidirectional network link connects "${node.id}" to Database "${db.id}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.downstreamTargetId`
+            });
+          }
+        }
+      }
+    } else if (node.kind === "database") {
+      checkQuantizableMs(
+        node.config.readLatencyMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.readLatencyMs`,
+        node.id,
+        issues
+      );
+      checkQuantizableMs(
+        node.config.writeLatencyMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.writeLatencyMs`,
+        node.id,
+        issues
+      );
+      if (node.config.maxQueueDepth > limits.maxQueueDepthPerComponent) {
+        issues.push({
+          code: "QUEUE_LIMIT_EXCEEDED",
+          severity: "error",
+          message: `Database "${node.id}" maxQueueDepth (${String(node.config.maxQueueDepth)}) exceeds limit (${String(limits.maxQueueDepthPerComponent)})`,
+          entityId: node.id,
+          fieldPath: `nodes.${String(i)}.config.maxQueueDepth`
+        });
+      }
+    }
+  }
+
+  const faultIds = new Set<string>();
+  for (let i = 0; i < def.faults.length; i++) {
+    const fault = def.faults[i]!;
+    if (faultIds.has(fault.id)) {
+      issues.push({
+        code: "DUPLICATE_FAULT_ID",
+        severity: "error",
+        message: `Duplicate fault id "${fault.id}"`,
+        entityId: fault.id,
+        fieldPath: `faults.${String(i)}.id`
+      });
+    } else {
+      faultIds.add(fault.id);
+    }
+
+    checkQuantizableMs(fault.atTimeMs, limits.maxVirtualTimeUs, `faults.${String(i)}.atTimeMs`, fault.id, issues);
+    if (
+      def.termination.maxVirtualTimeMs !== undefined &&
+      fault.atTimeMs > def.termination.maxVirtualTimeMs
+    ) {
+      issues.push({
+        code: "FAULT_AFTER_TERMINATION",
+        severity: "warning",
+        message: `Fault "${fault.id}" at ${String(fault.atTimeMs)} ms is scheduled after termination maxVirtualTimeMs (${String(def.termination.maxVirtualTimeMs)} ms)`,
+        entityId: fault.id,
+        fieldPath: `faults.${String(i)}.atTimeMs`
+      });
+    }
+
+    const isNodeFault = fault.type === "NODE_CRASH" || fault.type === "NODE_RECOVER";
+    if (isNodeFault) {
+      const targetNode = nodeMap.get(fault.targetId);
+      if (!targetNode) {
+        issues.push({
+          code: "UNKNOWN_FAULT_TARGET",
+          severity: "error",
+          message: `Node fault "${fault.id}" references missing node "${fault.targetId}"`,
+          entityId: fault.id,
+          fieldPath: `faults.${String(i)}.targetId`
+        });
+      } else if (targetNode.kind === "client") {
+        issues.push({
+          code: "INVALID_FAULT_TARGET_KIND",
+          severity: "error",
+          message: `Fault "${fault.type}" cannot target Client generator "${targetNode.id}"`,
+          entityId: fault.id,
+          fieldPath: `faults.${String(i)}.targetId`
+        });
+      }
+    } else {
+      if (!linkMap.has(fault.targetId)) {
+        issues.push({
+          code: "UNKNOWN_FAULT_TARGET",
+          severity: "error",
+          message: `Link fault "${fault.id}" references missing link "${fault.targetId}"`,
+          entityId: fault.id,
+          fieldPath: `faults.${String(i)}.targetId`
+        });
+      }
+      if (fault.type === "LINK_LATENCY_SPIKE" || fault.type === "LINK_PACKET_LOSS") {
+        checkQuantizableMs(
+          fault.durationMs,
+          HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+          `faults.${String(i)}.durationMs`,
+          fault.id,
+          issues
+        );
+      }
+    }
+  }
+
+  let prevCmdSeq = 0;
+  let prevAfterSeq = 0;
+  for (let i = 0; i < def.recordedCommands.length; i++) {
+    const cmd = def.recordedCommands[i]!;
+    if (cmd.commandSeq <= prevCmdSeq) {
+      issues.push({
+        code: "NON_MONOTONIC_COMMAND_SEQ",
+        severity: "error",
+        message: `recordedCommands[${String(i)}].commandSeq must be strictly increasing`,
+        fieldPath: `recordedCommands.${String(i)}.commandSeq`
+      });
+    }
+    if (cmd.afterSeq < prevAfterSeq) {
+      issues.push({
+        code: "NON_MONOTONIC_AFTER_SEQ",
+        severity: "error",
+        message: `recordedCommands[${String(i)}].afterSeq must be non-decreasing`,
+        fieldPath: `recordedCommands.${String(i)}.afterSeq`
+      });
+    }
+    prevCmdSeq = cmd.commandSeq;
+    prevAfterSeq = cmd.afterSeq;
+
+    const isNodeCmd = cmd.action.kind === "NODE_CRASH" || cmd.action.kind === "NODE_RECOVER";
+    if (isNodeCmd ? !nodeMap.has(cmd.action.targetId) : !linkMap.has(cmd.action.targetId)) {
+      issues.push({
+        code: "UNKNOWN_COMMAND_TARGET",
+        severity: "error",
+        message: `Recorded command ${String(cmd.commandSeq)} references missing target "${cmd.action.targetId}"`,
+        fieldPath: `recordedCommands.${String(i)}.action.targetId`
+      });
+    }
+  }
+
+  const hasErrors = issues.some((issue) => issue.severity === "error");
+  return {
+    valid: !hasErrors,
+    issues,
+    ...(!hasErrors ? { experiment: def } : {})
+  };
+}
+
+/**
+ * Parses, sanitizes, and validates a declarative JSON experiment payload.
+ */
+export function parseAndValidateExperimentJson(rawJson: string): ValidationResult {
+  try {
+    const parsed = safeParseExperimentJson(rawJson);
+    return validateExperiment(parsed);
+  } catch (error) {
+    if (error instanceof ParadoxError) {
+      return {
+        valid: false,
+        issues: [
+          {
+            code: error.code,
+            severity: "error",
+            message: error.message
+          }
+        ]
+      };
+    }
+    throw error;
+  }
+}
+
+/**
+ * Validates and serializes a portable declarative ExperimentDefinitionV1 (excluding traces).
+ */
+export function serializeExperiment(def: ExperimentDefinitionV1): string {
+  const result = validateExperiment(def);
+  if (!result.valid || !result.experiment) {
+    const first = result.issues[0]?.message ?? "Invalid experiment definition";
+    throw new ParadoxError("INVALID_EXPERIMENT_SCHEMA", `Cannot serialize invalid experiment: ${first}`, {
+      issues: result.issues
+    });
+  }
+  return `${JSON.stringify(result.experiment, null, 2)}\n`;
+}

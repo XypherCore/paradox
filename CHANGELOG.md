@@ -8,8 +8,36 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-### Planned Next
-- `v0.1.0` — Public Technical Preview (`release/v0.1.0`, awaiting `release/v0.0.1` review and merge).
+### Added (`v0.1.0` on `release/v0.1.0`)
+- **Phase P1.7 (E2E Browser Verification, Security Audit & Preview Readiness):**
+  - Security & Hosting: Added Cloudflare Pages [`_headers`](packages/studio/public/_headers) (`connect-src 'none'`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`) and build-only CSP `<meta>` fallback + `vite preview` CSP enforcement in [`vite.config.ts`](packages/studio/vite.config.ts).
+  - Eliminated Zod v4 `Function("")` JIT feature probes via `z.config({ jitless: true })` in `@paradox/schema`, replaced static component inline styles with CSS classes in `studio.css`, fixed `FaultInjectionPanel` target selection sync with canvas selection, and preserved React Flow `measured` dimensions & object identity in `TopologyCanvas.tsx` (fixing canvas blanking during node drags).
+  - Added `@playwright/test@1.65.1` (`Apache-2.0`) E2E suite ([`packages/studio/e2e/studio.spec.ts`](packages/studio/e2e/studio.spec.ts)) verifying `7/7` Chromium journeys: strict CSP (`0` violations / `0` outbound requests), Node vs Chromium Worker canonical hash parity, failure lifecycle, `IDLE`-only structural locks, IndexedDB persistence across reloads, JSON round-trip validation, keyboard controls, `1024x768` layout, and smooth node dragging.
+  - Published [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md), [docs/VERIFICATION_REPORT_v0.1.0.md](./docs/VERIFICATION_REPORT_v0.1.0.md), updated [docs/INFRASTRUCTURE.md](./docs/INFRASTRUCTURE.md), [README.md](./README.md), and [docs/PROGRESS.md](./docs/PROGRESS.md).
+- **Phase P1.6 (PARADOX Studio UI, Cooperative Worker Runtime & IndexedDB):**
+  - `@paradox/studio`: Implemented defense-in-depth worker network lockdown (`network-lockdown.ts`), cooperative `8 ms` sliced `simulation.worker.ts` (`<= 30 Hz` snapshot throttling, visual-only playback pacing, incremental trace deltas, trace/causal queries), and watchdog-supervised `SimulationWorkerClient`.
+  - `@paradox/studio`: Implemented `IndexedDbExperimentRepository` (`paradox-studio-db` v1) persisting validated declarative `ExperimentDefinitionV1` configs only, plus Zustand `studio-store.ts` enforcing `IDLE`-only structural editing.
+  - `@paradox/studio`: Built complete 5-zone graphite/charcoal engineering Studio interface (`TopToolbar`, `LeftSidebar`, React Flow `TopologyCanvas` with authentic interpolated edge in-flight packets, `RightInspector` & directional `BOTH`-default `FaultInjectionPanel`, virtualized `EventStreamTab`, `CausalTraceTab`, deterministic SVG `MetricsTimelineTab`, and accessible native `<dialog>` `ModelDocsModal` + `ImportExportModal`).
+  - Verified full workspace `build`, `typecheck`, `lint`, and `test` (`23/23` files, `53/53` tests including `@vitest/web-worker` worker runtime & IndexedDB/store unit suites).
+- **Phase P1.5 (Reference Preview Labs & Node/Worker Determinism Parity):**
+  - `@paradox/labs`: Added 4 validated reference experiments (`01-healthy-three-tier`, `02-db-saturation-cascade`, `03-node-crash-failover`, `04-network-partition-directional`), behavioral assertion suites, and a 100k+ simulation-event benchmark (`1155ms`).
+  - `@paradox/studio` (`lab-runner.worker.ts` + `worker-parity.test.ts`): Verified byte-identical `canonicalStateHash` and SHA-256 `computeTraceDigest` parity between Node.js and `@vitest/web-worker` across all 4 labs.
+- **Phase P1.4 (Core Infrastructure Components & Schema Hydration):**
+  - `@paradox/components`: Implemented `ClientWorkloadComponent`, `LoadBalancerComponent`, `ApplicationServerComponent`, `DatabaseComponent`, `BidirectionalNetworkLinkComponent`, `LinkDirectory`, and `COMPONENT_MODEL_DOCS`.
+  - `@paradox/core`: Exposed `currentCausalParentEventId` on `SimulationContext` for clean multi-hop causal ancestry across dispatched messages.
+  - `@paradox/schema`: Added `hydrateExperiment()` and optional `downstreamTimeoutMs` on `ApplicationServerConfigSchema`.
+- **Phase P1.3 (Deterministic Faults & Versioned Experiment Schema):**
+  - `@paradox/faults`: `FaultSchedulerComponent` with `EventPriority.SYSTEM_FAULT (0)` dispatch, bounded `durationMs` auto-restore, `BOTH | FORWARD | REVERSE` directional link fault targeting, and live command adapters.
+  - `@paradox/schema`: `safeParseExperimentJson` (2 MiB cap, depth `<= 32`, prototype-pollution key rejection), strict Zod v4 `ExperimentDefinitionV1Schema`, semantic topology validator (`ValidationIssue[]`), and `serializeExperiment()`.
+- **Phase P1.2 (Deterministic DES Core, Trace & Metrics):**
+  - `@paradox/core` (zero deps): `SimTimeUs` clock, `IndexedEventMinHeap` (`(timestampUs, priority, seq)` ordering and `O(log N)` cancellation), `SFC32`+`SplitMix32` derived per-stream PRNGs, pure ES2022 `sha256Hex` + `canonicalStringify`, `SimulationEngine` (`step`, `stepBatch`, `runToCompletion`, zero-time cycle guard, live `(atTimeUs, afterSeq, commandSeq)` command recording/replay, `snapshot`/`restore` version checks, and deterministic vs nondeterministic safety aborts).
+  - `@paradox/trace`: `TraceStore` (ring-buffer & halt overflow policies, causal ancestor/descendant traversal, query filters) and `computeTraceDigest`.
+  - `@paradox/metrics`: `MetricsCollector` (`METRIC_DEFINITIONS`, terminal latency percentiles, rolling throughput window, irregular-interval time-weighted component utilization, time-series sampling, `snapshot`/`restore`).
+- **Phase P1.1 (Workspace Scaffold & Toolchain Verification):**
+  - Configured `pnpm@12.23.0` monorepo with strict `typescript@6.0.2` (zero `baseUrl`, explicit `"types"` arrays), `eslint@10.16.0` + `typescript-eslint@8.74.0` (including non-determinism/DOM import restrictions in simulation packages), `vite@8.4.0`, `vitest@5.1.2`, and `@vitest/web-worker@5.1.2`.
+  - Created package skeletons for `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema`, `@paradox/labs`, and `@paradox/studio`.
+  - Verified clean install (`+200` packages), `build`, `typecheck`, `lint`, `test` (`9/9` smoke tests), and transitive dependency license audit.
+- **Documentation adjustments:** Updated `docs/INFRASTRUCTURE.md`, `docs/DECISIONS.md`, and `README.md` with empirically verified published versions (`pnpm@12.23.0`, `eslint@10.16.0`, `@xyflow/react@13.0.3`, `@tanstack/react-virtual@3.14.29`, `@vitest/web-worker@5.1.2`).
 
 ---
 

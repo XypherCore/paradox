@@ -1,0 +1,9 @@
+import { describe, expect, it } from "vitest";
+import { LABS_PACKAGE_INFO, REFERENCE_LABS } from "../src/index.js";
+
+describe("@paradox/labs scaffold", () => {
+  it("exports all 4 reference labs", () => {
+    expect(LABS_PACKAGE_INFO.version).toBe("0.1.0");
+    expect(REFERENCE_LABS).toHaveLength(4);
+  });
+});
