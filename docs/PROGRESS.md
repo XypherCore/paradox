@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-11-29  
-**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.4 Complete)  
+**Last Updated:** 2026-11-30  
+**Active Version:** `v0.1.0` (Public Technical Preview — Phase P1.5 Complete)  
 **Active Branch:** `release/v0.1.0`  
 **Repository Baseline:** `v0.0.1` merged to `main` and tagged `v0.0.1` / `docs-v1`; `release/v0.1.0` branched from `main`.
 
@@ -12,7 +12,7 @@
 | Version | Branch | Target Nature | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main`. |
-| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.4 Complete)** | P1.1–P1.4 complete; awaiting approval for P1.5 (`@paradox/labs` + Node/Worker parity). |
+| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **In Progress (P1.5 Complete)** | P1.1–P1.5 complete; awaiting approval for P1.6 (`@paradox/studio` UI, Worker & IndexedDB). |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Planned** | Depends on `v0.1.0`. |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
@@ -45,8 +45,14 @@
 - [x] `@paradox/schema`: Implemented `hydrateExperiment()` compiling validated `ExperimentDefinitionV1` into a wired `SimulationEngine` + `TraceStore` + `MetricsCollector` + components/links/fault-scheduler bundle.
 - [x] **Known limitations / deviations at P1.4:** Added `@paradox/trace` and `@paradox/metrics` to `@paradox/schema` dependencies so `hydrateExperiment()` returns a self-contained simulation bundle; added optional `downstreamTimeoutMs` on `ApplicationServerConfigSchema` (documented in `COMPONENT_MODELS.md`).
 
+### Phase P1.5 — Reference Preview Labs & Headless Parity (Complete)
+- [x] `@paradox/labs`: Implemented 4 curated deterministic reference experiments (`01-healthy-three-tier`, `02-db-saturation-cascade`, `03-node-crash-failover`, `04-network-partition-directional`) with `learningObjectives`, `expectedObservations`, and `getReferenceLabById()`.
+- [x] Verified behavioral assertions, zero-error schema validation, and 100k+ simulation-event scale execution (`1155ms`).
+- [x] `@paradox/studio` worker parity test (`lab-runner.worker.ts` + `worker-parity.test.ts`): Proved identical `canonicalStateHash`, `computeTraceDigest`, and metrics summaries between Node.js and `@vitest/web-worker` across all 4 reference labs.
+- [x] **Known limitations / deviations at P1.5:** Added `@paradox/trace` and `@paradox/metrics` to `@paradox/labs` dependencies so lab scenario tests can inspect causal trace digests and metrics; interactive Studio UI, IndexedDB, and sliced simulation worker arrive in Phase P1.6.
+
 ### Next Gate
-- Maintainer review of Phase P1.4 (`@paradox/components` + `hydrateExperiment`) before starting Phase P1.5 (`@paradox/labs` + Node/Worker parity suite).
+- Maintainer review of Phase P1.5 (`@paradox/labs` + Node/Worker parity) before starting Phase P1.6 (`@paradox/studio`).
 
 ---
 

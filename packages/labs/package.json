@@ -19,6 +19,8 @@
     "@paradox/components": "workspace:*",
     "@paradox/core": "workspace:*",
     "@paradox/faults": "workspace:*",
-    "@paradox/schema": "workspace:*"
+    "@paradox/metrics": "workspace:*",
+    "@paradox/schema": "workspace:*",
+    "@paradox/trace": "workspace:*"
   }
 }

@@ -247,9 +247,15 @@ importers:
       '@paradox/faults':
         specifier: workspace:*
         version: link:../faults
+      '@paradox/metrics':
+        specifier: workspace:*
+        version: link:../metrics
       '@paradox/schema':
         specifier: workspace:*
         version: link:../schema
+      '@paradox/trace':
+        specifier: workspace:*
+        version: link:../trace
 
   packages/metrics:
     dependencies:

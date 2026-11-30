@@ -9,6 +9,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ## [Unreleased]
 
 ### Added (`v0.1.0` on `release/v0.1.0`)
+- **Phase P1.5 (Reference Preview Labs & Node/Worker Determinism Parity):**
+  - `@paradox/labs`: Added 4 validated reference experiments (`01-healthy-three-tier`, `02-db-saturation-cascade`, `03-node-crash-failover`, `04-network-partition-directional`), behavioral assertion suites, and a 100k+ simulation-event benchmark (`1155ms`).
+  - `@paradox/studio` (`lab-runner.worker.ts` + `worker-parity.test.ts`): Verified byte-identical `canonicalStateHash` and SHA-256 `computeTraceDigest` parity between Node.js and `@vitest/web-worker` across all 4 labs.
 - **Phase P1.4 (Core Infrastructure Components & Schema Hydration):**
   - `@paradox/components`: Implemented `ClientWorkloadComponent`, `LoadBalancerComponent`, `ApplicationServerComponent`, `DatabaseComponent`, `BidirectionalNetworkLinkComponent`, `LinkDirectory`, and `COMPONENT_MODEL_DOCS`.
   - `@paradox/core`: Exposed `currentCausalParentEventId` on `SimulationContext` for clean multi-hop causal ancestry across dispatched messages.
