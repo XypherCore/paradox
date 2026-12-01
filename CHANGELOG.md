@@ -15,6 +15,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
   - `@paradox/trace`: Added O(1) incremental anchor fingerprinting (`getAnchor`/`restoreAnchor`), `exportEvents()`, `computeStitchedTraceDigest`, deep-cloned restore, and overflow enforcement on restore.
   - `@paradox/metrics`: Added deterministic component `downtimeUs` / `availabilityPct` / `REMOVED` integration tracking and strict restore validation.
   - `@paradox/faults` & `@paradox/components`: Tracked fault dispatch/restore timer IDs (`FaultSchedulerComponent`), live link command restore IDs, `getPendingTimerEventIds()`, `cloneAndValidateEnvelope()`, availability reporting, and strict snapshot checks across all 5 component models.
+- **Phase P2.2 (`@paradox/branching` Core, Trace Lineage & Schema Compatibility):**
+  - `@paradox/schema`: Expanded `SUPPORTED_ENGINE_COMPATIBILITY` (`">=0.1.0 <0.3.0"`), added `assessExperimentEngineCompatibility` / `migrateLegacyExperimentToCurrentEngine`, explicit `maxBytes` override in `safeParseExperimentJson`, `SCHEMA_PACKAGE_INFO.version = "0.2.0"`, and Genesis `v0.1.0` compatibility regression tests.
+  - `@paradox/branching`: Introduced ninth workspace package with `captureSnapshotV2` / `verifyAndRestoreSnapshotV2`, `TraceLineageStore` (sealed immutable `TraceSegment` ancestry, stitched trace materialization, reference-safe GC), `CheckpointManager` (`OFF` default auto-checkpoints, `ON_FAULT_INJECTION`/interval triggers, `maxAuto = 20` FIFO eviction protecting `MANUAL`/`pinned`/fork parents, cascade delete protection), `BranchManager` (isolated forks, abort-state checkpoint/fork blocks), and SHA-256 `ExperimentWorkspaceBundleV2` JSON serialization/validation (`26/26` files, `63/63` Vitest passing).
 
 ---
 

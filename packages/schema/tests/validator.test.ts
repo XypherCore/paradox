@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   EXPERIMENT_SCHEMA_VERSION,
   MAX_IMPORT_BYTES,
+  SUPPORTED_ENGINE_COMPATIBILITY,
+  assessExperimentEngineCompatibility,
+  migrateLegacyExperimentToCurrentEngine,
   parseAndValidateExperimentJson,
   serializeExperiment,
   validateExperiment,
@@ -186,5 +189,24 @@ describe("@paradox/schema validation & security guards", () => {
     expect(codes).toContain("MISSING_LINK_FOR_ROUTE");
     expect(codes).toContain("INVALID_FAULT_TARGET_KIND");
     expect(codes).toContain("FAULT_AFTER_TERMINATION");
+  });
+
+  it("supports Genesis v0.1.0 compatibility assessment & migration while rejecting incompatible engine ranges", () => {
+    const legacy = createValidExperiment(); // declares ">=0.1.0 <0.2.0"
+    expect(validateExperiment(legacy).valid).toBe(true);
+    const assessment = assessExperimentEngineCompatibility(legacy);
+    expect(assessment.compatible).toBe(true);
+    expect(assessment.legacyGenesisRange).toBe(true);
+    expect(assessment.exactRuntimeMatch).toBe(false);
+    expect(assessment.advisoryNotice).toContain("without guaranteeing identical cross-version digests");
+
+    const migrated = migrateLegacyExperimentToCurrentEngine(legacy);
+    expect(migrated.engineCompatibility).toBe(SUPPORTED_ENGINE_COMPATIBILITY);
+    expect(assessExperimentEngineCompatibility(migrated).exactRuntimeMatch).toBe(true);
+
+    const futureExp = { ...legacy, engineCompatibility: ">=0.3.0 <0.4.0" };
+    const futureRes = validateExperiment(futureExp);
+    expect(futureRes.valid).toBe(false);
+    expect(futureRes.issues.map((i) => i.code)).toContain("UNSUPPORTED_ENGINE_COMPATIBILITY");
   });
 });

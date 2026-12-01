@@ -29,10 +29,13 @@
 - [x] Verification: `pnpm build`, `pnpm typecheck`, `pnpm lint` (0 errors, 0 warnings), and `pnpm test` (`23/23` files, `57/57` tests including 100k+ event benchmark at `1278ms`, 3x repeat restore non-aliasing, tamper rejection, same-timestamp mid-burst restore, and referential checks) all passed cleanly.
 - [x] **Known limitations / deviations at P2.1:** Schema `SUPPORTED_ENGINE_COMPATIBILITY`, `@paradox/branching` checkpoint/branch managers, mutation batch engine, IndexedDB `v2`, and Studio branching UI belong to Phases P2.2–P2.5; workspace `package.json` `"version"` fields stay `"0.1.0"` until `P2.2` lockfile sync.
 
-### Phase P2.2 — Schema Compatibility, Checkpoints & Branching Core (`Pending`)
-- [ ] `@paradox/branching` checkpoint/branch managers, immutable frozen parent checkpoints, ancestry-shared trace segments, LRU auto-checkpoint eviction, and schema compatibility (`>=0.1.0 <0.3.0`).
+### Phase P2.2 — Schema Compatibility, Checkpoints & Branching Core (`Complete`)
+- [x] Upgraded `@paradox/schema` compatibility (`SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.3.0"`, `assessExperimentEngineCompatibility`, `migrateLegacyExperimentToCurrentEngine`, `safeParseExperimentJson` `maxBytes`, `SCHEMA_PACKAGE_INFO.version = "0.2.0"`), plus Genesis `v0.1.0` compatibility test coverage (`packages/schema/tests/validator.test.ts`).
+- [x] Added the ninth workspace package `@paradox/branching` (`packages/branching`, pure simulation ESLint isolation enforced) with `TraceLineageStore` (sealed immutable `TraceSegment` ancestry, stitched multi-branch trace materialization, reference-safe GC), `CheckpointManager` (immutable `SimulationSnapshotV2` capture/restore, `OFF` default auto-checkpointing, `ON_FAULT_INJECTION` / `INTERVAL_TIME` / `INTERVAL_EVENTS` triggers, `maxAuto = 20` FIFO eviction protecting `MANUAL`, `pinned`, and fork-parent checkpoints, `CHECKPOINT_HAS_CHILDREN` / `cascade` delete protection), `BranchManager` (isolated fork execution, `ABORTED_SAFETY_TIMEOUT` / `ABORTED_USER_CANCEL` checkpoint/fork guards), and `ExperimentWorkspaceBundleV2` SHA-256 serialization/tamper verification.
+- [x] Linked workspace offline via `pnpm install --offline` and verified `pnpm build`, `pnpm typecheck`, `pnpm lint` (0 errors/warnings), and `pnpm test` (`26/26` test files, `63/63` tests including 100k+ event benchmark at `1451ms` and uninterrupted vs restored/forked canonical parity) all passed cleanly.
+- [x] **Known limitations / deviations at P2.2:** Explicit 12-kind `BranchMutation` application (`applyBranchMutationBatch`), entity/link removal causal drain handlers, `compareBranches` analytics, and `@paradox/labs` branching tests belong to Phase P2.3; Studio IndexedDB `v2` and worker/UI branching workbench belong to Phases P2.4–P2.5.
 
-### Phase P2.3 — Explicit Branch Mutation Engine & Comparative Analytics (`Pending`)
+### Phase P2.3 — Explicit Branch Mutation Engine & Comparative Analytics (`In Progress`)
 - [ ] Allowlisted `BranchMutationBatch` handlers with causal drain/cleanup and deterministic `compareBranches` analytics + first-divergence inspector.
 
 ### Phase P2.4 — Worker Protocol Extension & IndexedDB `v2` Workspace Persistence (`Pending`)

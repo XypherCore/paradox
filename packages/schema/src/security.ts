@@ -68,16 +68,16 @@ export function assertSafeParsedJson(value: unknown, depth = 0): void {
 /**
  * Safely parses raw JSON experiment input enforcing byte ceiling, nesting depth, and prototype safety.
  */
-export function safeParseExperimentJson(raw: string): unknown {
+export function safeParseExperimentJson(raw: string, maxBytes: number = MAX_IMPORT_BYTES): unknown {
   if (typeof raw !== "string") {
     throw new ParadoxError("INVALID_EXPERIMENT_SCHEMA", "Experiment JSON input must be a string");
   }
   const byteSize = utf8ByteLength(raw);
-  if (byteSize > MAX_IMPORT_BYTES) {
+  if (byteSize > maxBytes) {
     throw new ParadoxError(
       "INVALID_EXPERIMENT_SCHEMA",
-      `Experiment JSON size (${String(byteSize)} bytes) exceeds ${String(MAX_IMPORT_BYTES)} byte limit`,
-      { byteSize, maxImportBytes: MAX_IMPORT_BYTES }
+      `Experiment JSON size (${String(byteSize)} bytes) exceeds ${String(maxBytes)} byte limit`,
+      { byteSize, maxImportBytes: maxBytes }
     );
   }
   let parsed: unknown;
