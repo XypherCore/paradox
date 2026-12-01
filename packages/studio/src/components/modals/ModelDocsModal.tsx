@@ -152,14 +152,6 @@ export function ModelDocsModal() {
           </article>
         ))}
       </div>
-
-      <div className="dialog-footer">
-        <form method="dialog">
-          <button value="close" className="btn">
-            Close Documentation
-          </button>
-        </form>
-      </div>
     </dialog>
   );
 }

@@ -206,6 +206,7 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
 
     await page.getByRole("button", { name: "Import / Export" }).click();
     await expect(page.getByRole("heading", { name: /Import & Export Experiment JSON/i })).toBeVisible();
+    await expect(page.locator("dialog[open]").getByRole("button", { name: /Close/i })).toHaveCount(1);
     await expect(page.getByText(/never enter confidential production topologies/i)).toBeVisible();
 
     const exportedJson = await page.getByRole("region", { name: "Exported experiment JSON" }).innerText();
@@ -266,10 +267,11 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await page.keyboard.press("r");
     await expect(page.getByTestId("worker-status-pill")).toHaveAttribute("data-run-status", "IDLE");
 
-    // Native Model Docs <dialog> opens modal and closes via Escape
+    // Native Model Docs <dialog> opens modal, renders single close button, and closes via Escape
     await page.getByRole("button", { name: "Model Docs", exact: true }).click();
     const docsHeading = page.getByRole("heading", { name: /PARADOX Simulation Model Boundaries/i });
     await expect(docsHeading).toBeVisible();
+    await expect(page.locator("dialog[open]").getByRole("button", { name: /Close/i })).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(docsHeading).toBeHidden();
 

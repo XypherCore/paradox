@@ -1,5 +1,6 @@
 # Versioning, Branching & Release Policy
 
+**Last Updated:** 2026-12-01  
 PARADOX follows **Semantic Versioning (`MAJOR.MINOR.PATCH`)** combined with a strict **version-driven branch workflow**.
 
 ---

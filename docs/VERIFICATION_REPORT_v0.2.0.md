@@ -46,7 +46,7 @@ Measured locally on Node `v24.12.0` against compiled `packages/*/dist/` modules 
 | Ancestry-Shared Lineage (`20` checkpoints on `Lab 01`) | **`2,184,116 B` (~`2.08 MiB`)** total vs **`37,842,740 B` (~`36.09 MiB`)** monolithic duplication (**`17.33x` savings**) | Eliminates redundant full trace copies across checkpoints (`DEC-016` / `BRANCHING_COMPARISON_SPEC.md`). |
 | Max Default Topology (`32` nodes, `36` links) mid-run snapshot | **`53,681 B` (~`52.4 KiB`)** · Capture **`70.44 ms`** · Restore **`8.60 ms`** | Within `4 MiB` per-snapshot budget (`4,194,304 B`). |
 | `100k+` Event Scale Benchmark (`12,000` reqs @ `400 rps`) | **`108,150` events** (`COMPLETED_BY_CONDITION`) in **`788.03 ms`** (`~137,240 events/sec`) | Exceeds `v0.1.0`/`v0.2.0` local interactive throughput budget. |
-| Sliced `BranchComparison` (`SHARED_HORIZON`, 1,000 reqs vs forked rate) | Total compare: **`1,457.53 ms`** (`< 8 ms` simulation cutoff replay + synchronous `computeTraceEventsDigest` hashing once at report assembly) | Replay loop respects `<= 8 ms` worker slice budget; final stitched trace SHA-256 digest runs once at report finalization. |
+| Sliced `BranchComparison` (`SHARED_HORIZON`, 1,000 reqs vs forked rate) | Total compare: **`1,457.53 ms`** (`< 8 ms` simulation cutoff replay + synchronous `computeTraceEventsDigest` hashing once at report assembly) | Replay loop respects `<= 8 ms` worker slice budget; final stitched trace SHA-256 digest runs once synchronously (tracked as scheduled post-`v0.2.0` incremental-digest optimization task in [`ROADMAP.md`](./ROADMAP.md)). |
 
 ---
 
@@ -61,14 +61,14 @@ Measured locally on Node `v24.12.0` against compiled `packages/*/dist/` modules 
    - `MIT` (`130`), `Apache-2.0` (`18`, including `@playwright/test@1.65.1` and `typescript@6.0.2`), `ISC` (`9`), `BSD-2-Clause` (`6`), `BSD-3-Clause` (`2`), `BlueOak-1.0.0` (`2`), plus dev/build-only `MPL-2.0` (`2`: `lightningcss` / `lightningcss-darwin-x64`) and `CC-BY-4.0` (`1`: `caniuse-lite`) which do not ship inside runtime browser bundles.
    - Zero new third-party dependencies were added for `v0.2.0`. All workspace packages remain `"private": true` without a `LICENSE` file (`AGENTS.md` §3).
 3. **Cloudflare Pages Free Static Hosting Check (`packages/studio/dist/`):**
-   - **Total files:** `7` files (`<= 20,000` limit).
+   - **Total files:** `5` files (`<= 20,000` limit).
+   - **Production Source Maps Excluded (`sourcemap: false`):** Zero `.js.map` files emitted in `packages/studio/dist/`, keeping raw TypeScript sources out of public deployment artifacts while the Git repository remains private.
    - **Bundle asset sizes (`<= 25 MiB` per file):**
      - `index.html`: `832 B` (`0.44 kB` gzip)
      - `_headers`: `399 B`
      - `assets/index-*.css`: `33.60 kB` (`6.38 kB` gzip)
-     - `assets/simulation.worker-*.js`: `296.58 kB`
-     - `assets/index-*.js`: `938.66 kB` (`268.20 kB` gzip)
-     - Source maps: `~1.1 MiB` (worker) and `~3.5 MiB` (main app)
+     - `assets/simulation.worker-*.js`: `296.53 kB`
+     - `assets/index-*.js`: `938.17 kB` (`268.13 kB` gzip)
    - **Backend endpoints / Functions:** `0` (pure offline static client + Web Worker + IndexedDB `v2`).
 
 ---

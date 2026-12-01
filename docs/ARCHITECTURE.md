@@ -1,7 +1,7 @@
 # PARADOX — System Architecture Specification
 
-**Last Updated:** 2026-11-29  
-**Baseline Status:** Approved Architecture (`v0.0.1`)
+**Last Updated:** 2026-12-01  
+**Baseline Status:** `v0.2.0` Divergence Complete (`release/v0.2.0`)
 
 ---
 
@@ -29,14 +29,17 @@ flowchart TD
         METRICS["@paradox/metrics (Window & Percentiles)"]
         FAULTS["@paradox/faults (Command & Fault Scheduler)"]
         COMPS["@paradox/components (5 Core Models)"]
+        BRANCHING["@paradox/branching (v0.2.0 Checkpoints & Diff)"]
         PROTOS["@paradox/protocols (v0.3.0+)"]
     end
 
     UI --> STORE
     STORE --> IDB
     STORE --> CLIENT
-    CLIENT -- "Commands (INIT, RUN, PAUSE, STEP, FAULT, RESET)" --> WORKER
+    CLIENT -- "Commands (INIT, RUN, PAUSE, STEP, FAULT, CKPT, FORK, COMPARE)" --> WORKER
     WORKER -- "Throttled Snapshots <=30Hz & Errors" --> CLIENT
+    WORKER --> BRANCHING
+    BRANCHING --> SCHEMA
     WORKER --> SCHEMA
     SCHEMA --> CORE
     SCHEMA --> COMPS
@@ -83,8 +86,8 @@ flowchart TD
 
 ### Run Lifecycle & Structural Mutability Rule
 - **`IDLE` (Reset State):** Structural topology editing (adding/removing nodes or links, changing concurrency, latencies, workload rate, or seed) is permitted. Every edit re-runs `@paradox/schema` validation synchronously or via lightweight validation call.
-- **`RUNNING` / `PAUSED`:** Structural topology and capacity mutations are **locked** in `v0.1.0`. Live **Fault Injection** commands (`NODE_CRASH`, `NODE_RECOVER`, `LINK_DISCONNECT`, `LINK_RECONNECT`, `LINK_LATENCY_SPIKE`, `LINK_PACKET_LOSS`) remain available and are recorded deterministically into `recordedCommands[]` so full experiment replay reproduces them identically.
-- **Rationale:** Preventing mid-run structural edits in `v0.1.0` avoids ambiguous partial-state mutations prior to `v0.2.0` checkpoint-based branch mutations.
+- **`RUNNING` / `PAUSED`:** Live topology edits on `trunk` are **locked** after `IDLE`. Live **Fault Injection** commands (`NODE_CRASH`, `NODE_RECOVER`, `LINK_DISCONNECT`, `LINK_RECONNECT`, `LINK_LATENCY_SPIKE`, `LINK_PACKET_LOSS`) remain available on `recordedCommands[]`, and as of `v0.2.0`, engineers can capture immutable checkpoints (`SimulationSnapshotV2`) and apply allowlisted `BranchMutation` edits into isolated child branches (`@paradox/branching`).
+- **Rationale:** Preventing implicit mid-run trunk edits preserves exact baseline determinism while `v0.2.0` checkpoint-anchored branching makes counterfactual architecture/parameter experiments explicit and comparable.
 
 ### Worker-to-UI Data Contract
 - Worker runs cooperative CPU slices (`8 ms` default budget) and yields to the event loop between slices so `PAUSE`, `STEP`, `INJECT_FAULT`, and `RESET` messages process promptly.

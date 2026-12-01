@@ -1,5 +1,6 @@
 # PARADOX — Product Release Charters
 
+**Last Updated:** 2026-12-01  
 This document defines the authoritative release charters across PARADOX's planned version sequence. No version begins implementation until the preceding release gate is approved and its explicit scope, non-goals, dependencies, phases, and release criteria are locked.
 
 ---
@@ -10,7 +11,7 @@ This document defines the authoritative release charters across PARADOX's planne
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.0.1`** | `release/v0.0.1` | Internal Milestone | Architecture, specifications, governance, verified dependency/hosting research | Merged & Tagged (`v0.0.1`, `docs-v1`) |
 | **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | Deterministic DES core, 5 core components, directional faults, Studio, local persistence, labs | Merged & Tagged (`v0.1.0` @ `3d284eb`) |
-| **`v0.2.0`** | `release/v0.2.0` | Feature Release | Checkpoints (`v2`), state restoration, experiment branching (`@paradox/branching`), mutations, comparison | Active |
+| **`v0.2.0`** | `release/v0.2.0` | Pre-Release / Feature Release | Checkpoints (`v2`), state restoration, experiment branching (`@paradox/branching`), mutations, comparison | Release Candidate Pushed / PR Ready |
 | **`v0.3.0`** | `release/v0.3.0` | Feature Release | Primary-replica replication, eventual & stronger consistency models, replication invariants | Planned |
 | **`v0.4.0`** | `release/v0.4.0` | Feature Release | Message queues, retry/backoff, circuit breakers, rate limiting, clock skew & disk faults | Planned |
 | **`v0.5.0`** | `release/v0.5.0` | Provisional Release | Leader election and verifiable consensus algorithms (Raft/Paxos) | Provisional |

@@ -333,9 +333,6 @@ function ForkMutateDialogForm({
         <h1 id="fork-modal-title" className="dialog-title">
           Fork & Mutate Experiment Branch
         </h1>
-        <button type="button" className="btn btn-sm" onClick={handleClose}>
-          Close
-        </button>
       </div>
 
       <div className="dialog-body">

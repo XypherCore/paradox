@@ -84,7 +84,7 @@ All implementation phases are organized strictly under their parent **product ve
 
 ---
 
-## Version `v0.2.0` — Checkpoints and Timeline Branching (`release/v0.2.0` — Active)
+## Version `v0.2.0` — Checkpoints and Timeline Branching (`release/v0.2.0` — Complete)
 
 ### Phase P2.1 — Kernel Snapshot v2 Hardening, Integrity & Determinism Foundation
 1. **Objective:** Fix all audited `v0.1.0` shallow-copy, restoration validation, fault dispatch ID tracking, and component downtime gaps while delivering integrity-checked `SimulationSnapshotV2` (`snapshotFormatVersion: 2`).
@@ -134,6 +134,9 @@ All implementation phases are organized strictly under their parent **product ve
 ---
 
 ## Version `v0.3.0` — Replication and Consistency (`release/v0.3.0`)
+
+### Scheduled Pre-Phase Optimization Task (Carried from `v0.2.0` Audit)
+- **Incremental / Sliced Comparison Trace Digest:** Refactor `createBranchComparisonSession`'s final report assembly so `computeTraceEventsDigest` hashes stitched traces cooperatively across `<= 8 ms` worker slices instead of executing a single synchronous pure-JS SHA-256 pass at completion (`~1.46s` observed on dual ~1,000-request traces).
 
 ### Phase P3.1 — `@paradox/protocols` Package Foundation & Primary-Replica Model
 1. **Objective:** Introduce `@paradox/protocols` with formal protocol documentation/invariant contracts and implement Primary-Replica replication (`ASYNC` and `SEMI_SYNC`) over real bidirectional network links.

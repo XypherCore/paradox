@@ -1,7 +1,7 @@
 # PARADOX — Discrete-Event Simulation Engine Specification (`@paradox/core`)
 
-**Last Updated:** 2026-11-29  
-**Target Package:** `@paradox/core` (Zero external or internal dependencies)
+**Last Updated:** 2026-12-01  
+**Target Package:** `@paradox/core` (Zero external or internal dependencies; engine `0.2.0`)
 
 ---
 

@@ -340,14 +340,6 @@ export function ImportExportModal() {
           </div>
         </section>
       </div>
-
-      <div className="dialog-footer">
-        <form method="dialog">
-          <button value="close" className="btn">
-            Close Window
-          </button>
-        </form>
-      </div>
     </dialog>
   );
 }

@@ -1,5 +1,6 @@
 # PARADOX — Checkpoints, Branching & Comparative Analytics Specification (`v0.2.0` — Divergence)
 
+**Last Updated:** 2026-12-01  
 **Version Target:** `v0.2.0` (`release/v0.2.0`)  
 **Engine & Snapshot Contract:** `engineVersion: "0.2.0"`, `snapshotFormatVersion: 2`  
 **Owner Packages:** `@paradox/core`, `@paradox/branching`, `@paradox/schema`, `@paradox/studio`
@@ -132,5 +133,5 @@ Mutations execute deterministically at `(forkTimeUs = checkpoint.virtualTimeUs, 
   - Latency quantiles (`min`, `mean`, `p50`, `p95`, `p99`, `max` ms) strictly over terminal `COMPLETED` requests (latency truncation flagged explicitly).
   - Component Availability (`1 - downtimeUs / activeSpanUs`) integrated from `HEALTHY <-> CRASHED` intervals in `MetricsCollector`.
   - **First Divergence Locator:** Scans canonical post-fork trace tuples `(relativeSeq, virtualTimeUs - forkTimeUs, type, componentId, requestId, failureReason)` to isolate the exact first diverging event.
-- **Worker Concurrency Model:** Single active worker maintains one hydrated `SimulationEngine` (`hydrated`) and executes `COMPARE_BRANCHES` sequentially in `<= 8 ms` slices emitting progress updates inside the existing `5,000 ms` watchdog ceiling.
+- **Worker Concurrency Model:** Single active worker maintains one hydrated `SimulationEngine` (`hydrated`) and executes `COMPARE_BRANCHES` sequentially in `<= 8 ms` simulation cutoff slices emitting progress updates inside the existing `5,000 ms` watchdog ceiling. *Planned post-`v0.2.0` optimization:* move `buildFinalReport()`'s synchronous full-trace `computeTraceEventsDigest` hashing into incremental `<= 8 ms` digest slices so multi-thousand-event comparison finalization never introduces a `~1.46s` single-slice hashing tail inside the Web Worker.
 - **Disclosures:** UI explicitly states that post-fork PRNG draws can diverge organically when timing or call order changes, and that simulated deltas are **never production performance predictions**.

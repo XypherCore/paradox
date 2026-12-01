@@ -1,10 +1,11 @@
 # PARADOX
 
+**Last Updated:** 2026-12-01  
 **PARADOX — Engineered by XypherCore**
 
-A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, reproducing experiments, and evaluating architectural behavior.
+A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, checkpointing/forking counterfactual timelines, reproducing experiments, and comparing architectural behavior.
 
-> **Repository Status:** `v0.1.0` (Genesis) is merged & tagged on `main` (`3d284eb`). **`v0.2.0` — Divergence** (Phases P2.1–P2.5) is release-ready on branch `release/v0.2.0`, awaiting maintainer review before merge/tag. `v0.0.1` foundation docs remain tagged (`v0.0.1`, `docs-v1`).
+> **Repository Status:** `v0.1.0` (Genesis) is merged & tagged on `main` (`3d284eb`). **`v0.2.0` — Divergence** (Phases P2.1–P2.5) is finalized on `release/v0.2.0` and staged as a technical pre-release candidate targeting `main` (awaiting maintainer merge & tag approval). `v0.0.1` foundation docs remain tagged (`v0.0.1`, `docs-v1`).
 >
 > **Proprietary / Unlicensed Notice:** This repository is private and currently unlicensed. No open-source license has been granted; do not redistribute, publish, or relicense without explicit written approval from XypherCore.
 
