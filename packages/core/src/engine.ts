@@ -179,6 +179,26 @@ export class SimulationEngine {
     return this.heap.peekMin()?.timestampUs;
   }
 
+  public peekNextEventSummary():
+    | {
+        readonly timestampUs: SimTimeUs;
+        readonly kind: string;
+        readonly priority: EventPriority;
+        readonly targetComponentId: string;
+      }
+    | undefined {
+    const next = this.heap.peekMin();
+    if (!next) {
+      return undefined;
+    }
+    return {
+      timestampUs: next.timestampUs,
+      kind: next.kind,
+      priority: next.priority,
+      targetComponentId: next.targetComponentId
+    };
+  }
+
   public registerDynamicComponent(component: SimulationComponent): void {
     if (this.currentEventId !== null) {
       throw new ParadoxError("INVALID_STATE", "Cannot register dynamic component mid-event execution");

@@ -1,7 +1,16 @@
+import type {
+  AutoCheckpointPolicy,
+  BranchComparisonReport,
+  BranchMutation,
+  ComparisonObservationWindow,
+  ExperimentBranch,
+  ExperimentWorkspaceBundleV2
+} from "@paradox/branching";
 import type { LiveFaultInput } from "@paradox/faults";
 import type { ExperimentDefinitionV1 } from "@paradox/schema";
 import type { TraceEvent, TraceFilter } from "@paradox/trace";
 import type {
+  CheckpointSummary,
   PlaybackSpeed,
   SimulationTelemetrySnapshot,
   WorkerCommand,
@@ -33,9 +42,11 @@ export interface TraceQueryResult {
 }
 
 interface PendingRequest {
+  readonly command: WorkerCommand;
   readonly resolve: (msg: WorkerOutboundMessage) => void;
   readonly reject: (err: Error) => void;
-  readonly timerId: ReturnType<typeof setTimeout>;
+  readonly onProgress?: ((fraction: number) => void) | undefined;
+  timerId: ReturnType<typeof setTimeout>;
 }
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
@@ -158,6 +169,163 @@ export class SimulationWorkerClient {
     throw new Error(`Unexpected response to GET_CAUSAL_CHAIN: ${res.type}`);
   }
 
+  public setAutoCheckpointPolicy(policy: AutoCheckpointPolicy): Promise<void> {
+    return this.sendAckCommand({
+      type: "SET_AUTO_CHECKPOINT_POLICY",
+      requestId: this.nextId(),
+      policy
+    });
+  }
+
+  public async captureCheckpoint(options?: {
+    readonly label?: string | undefined;
+    readonly pinned?: boolean | undefined;
+    readonly createdAtIso?: string | undefined;
+  }): Promise<CheckpointSummary> {
+    this.lastKnownRunning = false;
+    this.stopHeartbeat();
+    const res = await this.sendCommand({
+      type: "CAPTURE_CHECKPOINT",
+      requestId: this.nextId(),
+      label: options?.label,
+      pinned: options?.pinned,
+      createdAtIso: options?.createdAtIso
+    });
+    if (res.type === "CHECKPOINT_CAPTURED") {
+      return res.checkpoint;
+    }
+    throw new Error(`Unexpected response to CAPTURE_CHECKPOINT: ${res.type}`);
+  }
+
+  public setCheckpointPinned(checkpointId: string, pinned: boolean): Promise<void> {
+    return this.sendAckCommand({
+      type: "SET_CHECKPOINT_PINNED",
+      requestId: this.nextId(),
+      checkpointId,
+      pinned
+    });
+  }
+
+  public deleteCheckpoint(checkpointId: string, cascade?: boolean): Promise<void> {
+    return this.sendAckCommand({
+      type: "DELETE_CHECKPOINT",
+      requestId: this.nextId(),
+      checkpointId,
+      cascade
+    });
+  }
+
+  public restoreCheckpoint(checkpointId: string): Promise<void> {
+    this.lastKnownRunning = false;
+    this.stopHeartbeat();
+    return this.sendAckCommand({
+      type: "RESTORE_CHECKPOINT",
+      requestId: this.nextId(),
+      checkpointId
+    });
+  }
+
+  public async forkAndMutateBranch(input: {
+    readonly parentCheckpointId: string;
+    readonly name: string;
+    readonly mutations: readonly BranchMutation[];
+    readonly nowIso?: string | undefined;
+  }): Promise<{ readonly branch: ExperimentBranch; readonly baseCheckpoint: CheckpointSummary }> {
+    this.lastKnownRunning = false;
+    this.stopHeartbeat();
+    const res = await this.sendCommand({
+      type: "FORK_AND_MUTATE_BRANCH",
+      requestId: this.nextId(),
+      parentCheckpointId: input.parentCheckpointId,
+      name: input.name,
+      mutations: input.mutations,
+      nowIso: input.nowIso
+    });
+    if (res.type === "BRANCH_FORKED") {
+      return {
+        branch: res.branch,
+        baseCheckpoint: res.baseCheckpoint
+      };
+    }
+    throw new Error(`Unexpected response to FORK_AND_MUTATE_BRANCH: ${res.type}`);
+  }
+
+  public switchBranch(branchId: string): Promise<void> {
+    this.lastKnownRunning = false;
+    this.stopHeartbeat();
+    return this.sendAckCommand({
+      type: "SWITCH_BRANCH",
+      requestId: this.nextId(),
+      branchId
+    });
+  }
+
+  public deleteBranch(branchId: string, cascade?: boolean): Promise<void> {
+    return this.sendAckCommand({
+      type: "DELETE_BRANCH",
+      requestId: this.nextId(),
+      branchId,
+      cascade
+    });
+  }
+
+  public async compareBranches(input: {
+    readonly branchIdA: string;
+    readonly branchIdB: string;
+    readonly windowMode: ComparisonObservationWindow;
+    readonly onProgress?: (fraction: number) => void;
+  }): Promise<BranchComparisonReport> {
+    const res = await this.sendCommand(
+      {
+        type: "COMPARE_BRANCHES",
+        requestId: this.nextId(),
+        branchIdA: input.branchIdA,
+        branchIdB: input.branchIdB,
+        windowMode: input.windowMode
+      },
+      input.onProgress
+    );
+    if (res.type === "COMPARE_RESULT") {
+      return res.report;
+    }
+    throw new Error(`Unexpected response to COMPARE_BRANCHES: ${res.type}`);
+  }
+
+  public async exportWorkspaceBundle(exportedAtIso?: string): Promise<ExperimentWorkspaceBundleV2> {
+    const res = await this.sendCommand({
+      type: "EXPORT_WORKSPACE_BUNDLE",
+      requestId: this.nextId(),
+      exportedAtIso
+    });
+    if (res.type === "WORKSPACE_BUNDLE_EXPORTED") {
+      return res.bundle;
+    }
+    throw new Error(`Unexpected response to EXPORT_WORKSPACE_BUNDLE: ${res.type}`);
+  }
+
+  public loadWorkspaceBundle(bundle: ExperimentWorkspaceBundleV2, activeBranchId?: string): Promise<void> {
+    this.lastKnownRunning = false;
+    this.stopHeartbeat();
+    return this.sendAckCommand({
+      type: "LOAD_WORKSPACE_BUNDLE",
+      requestId: this.nextId(),
+      bundle,
+      activeBranchId
+    });
+  }
+
+  public async exportBranchExperiment(branchId: string): Promise<ExperimentDefinitionV1> {
+    const res = await this.sendCommand({
+      type: "EXPORT_BRANCH_EXPERIMENT",
+      requestId: this.nextId(),
+      branchId
+    });
+    if (res.type === "BRANCH_EXPERIMENT_EXPORTED") {
+      return res.experiment;
+    }
+    throw new Error(`Unexpected response to EXPORT_BRANCH_EXPERIMENT: ${res.type}`);
+  }
+
   /**
    * Hard-terminates a stalled/frozen worker and spins up a fresh idle instance on next command.
    */
@@ -216,17 +384,23 @@ export class SimulationWorkerClient {
     }
   }
 
-  private sendCommand(command: WorkerCommand): Promise<WorkerOutboundMessage> {
+  private createTimeoutForRequest(requestId: string, commandType: string, reject: (err: Error) => void): ReturnType<typeof setTimeout> {
+    return setTimeout(() => {
+      this.pending.delete(requestId);
+      const msg = `Worker watchdog expired after ${String(this.commandTimeoutMs)} ms on ${commandType}`;
+      this.abortAndRestart(msg);
+      reject(new Error(msg));
+    }, this.commandTimeoutMs);
+  }
+
+  private sendCommand(
+    command: WorkerCommand,
+    onProgress?: (fraction: number) => void
+  ): Promise<WorkerOutboundMessage> {
     const worker = this.ensureWorker();
     return new Promise((resolve, reject) => {
-      const timerId = setTimeout(() => {
-        this.pending.delete(command.requestId);
-        const msg = `Worker watchdog expired after ${String(this.commandTimeoutMs)} ms on ${command.type}`;
-        this.abortAndRestart(msg);
-        reject(new Error(msg));
-      }, this.commandTimeoutMs);
-
-      this.pending.set(command.requestId, { resolve, reject, timerId });
+      const timerId = this.createTimeoutForRequest(command.requestId, command.type, reject);
+      this.pending.set(command.requestId, { command, resolve, reject, onProgress, timerId });
       worker.postMessage(command);
     });
   }
@@ -239,6 +413,16 @@ export class SimulationWorkerClient {
         this.stopHeartbeat();
       }
       this.onTelemetry?.(msg.snapshot, msg.immediate);
+      return;
+    }
+
+    if (msg.type === "COMPARE_PROGRESS") {
+      const req = this.pending.get(msg.requestId);
+      if (req) {
+        clearTimeout(req.timerId);
+        req.timerId = this.createTimeoutForRequest(req.command.requestId, req.command.type, req.reject);
+        req.onProgress?.(msg.progressFraction);
+      }
       return;
     }
 
@@ -271,22 +455,15 @@ export class SimulationWorkerClient {
 
   private startHeartbeat(): void {
     this.stopHeartbeat();
-    if (this.heartbeatIntervalMs <= 0) return;
-
     this.heartbeatTimerId = setInterval(() => {
-      if (!this.lastKnownRunning || !this.worker || this.disposed) {
-        this.stopHeartbeat();
+      if (!this.lastKnownRunning || !this.worker) {
         return;
       }
-      if (this.heartbeatTimeoutId !== null) {
-        return;
+      if (this.heartbeatTimeoutId === null) {
+        this.heartbeatTimeoutId = setTimeout(() => {
+          this.abortAndRestart("ABORTED_SAFETY_TIMEOUT: Simulation worker missed heartbeat timeout.");
+        }, this.heartbeatTimeoutMs);
       }
-      this.heartbeatTimeoutId = setTimeout(() => {
-        this.abortAndRestart(
-          `Worker unresponsive for ${String(this.heartbeatTimeoutMs)} ms; terminated for UI safety.`
-        );
-      }, this.heartbeatTimeoutMs);
-
       this.worker.postMessage({ type: "PING", requestId: this.nextId() } satisfies WorkerCommand);
     }, this.heartbeatIntervalMs);
   }
@@ -307,10 +484,10 @@ export class SimulationWorkerClient {
   }
 
   private rejectAllPending(err: Error): void {
-    for (const [id, req] of this.pending.entries()) {
+    for (const req of this.pending.values()) {
       clearTimeout(req.timerId);
-      this.pending.delete(id);
       req.reject(err);
     }
+    this.pending.clear();
   }
 }

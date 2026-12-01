@@ -319,6 +319,9 @@ importers:
 
   packages/studio:
     dependencies:
+      '@paradox/branching':
+        specifier: workspace:*
+        version: link:../branching
       '@paradox/components':
         specifier: workspace:*
         version: link:../components

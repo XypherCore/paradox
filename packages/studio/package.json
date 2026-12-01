@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/worker/tsconfig.json"
   },
   "dependencies": {
+    "@paradox/branching": "workspace:*",
     "@paradox/components": "workspace:*",
     "@paradox/core": "workspace:*",
     "@paradox/faults": "workspace:*",

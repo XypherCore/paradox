@@ -288,6 +288,9 @@ export class BranchManager {
     }
 
     const sim = verifyAndRestoreSnapshotV2(parentCkpt.snapshot, input.hydrateOptions);
+    if (sim.engine.getRunStatus() === "RUNNING") {
+      sim.engine.pause();
+    }
     let effectiveConfig = deepCloneJson(parentCkpt.snapshot.effectiveConfig);
     let appliedRecords: readonly BranchMutationRecord[] = [];
 

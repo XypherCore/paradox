@@ -21,6 +21,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - **Phase P2.3 (Allowlisted Branch Mutations, Causal Removal Drain & Comparative Analytics):**
   - `@paradox/components`, `@paradox/core` & `@paradox/schema`: Added non-destructive scale-down capacity guards & FIFO scale-up backfill, dynamic LB/workload/link reconfiguration handlers, `onRemoved` causal drain/metric freeze cleanup, `sendOverLink` post-removal packet drop tracing (`BRANCH_MUTATION_PACKET_DROPPED`), and `peekNextEventTimestampUs()`.
   - `@paradox/branching` & `@paradox/labs`: Added transactional 12-kind `applyBranchMutationBatch`, `exportBranchAsExperimentV1`, `compareBranches` / sliced `createBranchComparisonSession` (`FULL_RUN` vs deterministic `SHARED_HORIZON` replay cutoff, explicit failure-rate/throughput denominators, LCA baseline subtraction, `findFirstTraceDivergence`, `WINDOW_MISMATCH_WARNING`, `PRNG_PATH_DIVERGENCE`, `NON_PRODUCTION_ESTIMATE`), and counterfactual lab tests (`28/28` files, `69/69` Vitest passing).
+- **Phase P2.4 (Worker Branching/Comparison Runtime, IndexedDB `v2` Storage & Store Integration):**
+  - `@paradox/core` & `@paradox/studio`: Added `peekNextEventSummary()`, upgraded `paradox-studio-db` to IndexedDB `v2` (`experiments`, `checkpoints`, `branches`, `traceSegments` with synchronous multi-store atomic transactions, `v1 -> v2` migration preservation, `QuotaExceededError` rollback, SHA-256 load verification, and startup orphan sweeps), extended `simulation.worker.ts` & `worker-client.ts` with pre-fault/interval auto-checkpoints, `CAPTURE`/`RESTORE`/`FORK`/`SWITCH`/`COMPARE` (`<= 8 ms` slices), bundle IO, stitched cross-fork trace queries, and updated `studio-store.ts` (`28/28` files, `71/71` Vitest passing).
 
 ---
 
