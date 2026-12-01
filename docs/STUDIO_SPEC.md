@@ -1,7 +1,7 @@
 # PARADOX Studio — Workspace & Interface Specification
 
-**Last Updated:** 2026-11-29  
-**Target Package:** `@paradox/studio` (`PARADOX — Engineered by XypherCore`)
+**Last Updated:** 2026-12-01  
+**Target Packages:** `@paradox/studio`, `@paradox/branching` (`PARADOX — Engineered by XypherCore`)
 
 ---
 
@@ -22,26 +22,24 @@
 
 ### Zone 1: Top Toolbar
 - Brand signature: `PARADOX — Engineered by XypherCore`
-- Editable Experiment Name (in `IDLE`), Validation status pill (clickable for full issue list)
-- Transport controls: `Run` / `Pause` / `Resume`, `Step (1 Event)`, `Reset`
-- Playback speed selector (`0.25x`, `0.5x`, `1x`, `2x`, `5x`, `Max`)
-- Live monospaced Virtual Clock (`00:00.000.000` or `ms`/`s` toggle) + Run Status (`IDLE`, `RUNNING`, `PAUSED`, `COMPLETED`, `ABORTED_LIMIT`, `ABORTED_SAFETY`)
+- Editable Experiment Name (on `trunk` in `IDLE`), Validation status pill (clickable for full issue list)
+- Transport controls: `Run` / `Pause` / `Resume`, `Step (1 Event)`, `Reset`, plus manual `Checkpoint` (`C` shortcut) and `Auto` policy selector (`OFF` default, `ON_FAULT_INJECTION`, `1000ms`, `250ev`)
+- Playback speed selector (`0.25x`, `0.5x`, `1x`, `2x`, `5x`, `MAX`)
+- Live monospaced Virtual Clock + active branch indicator pill (`active-branch-pill`, clicking opens the Branch/Checkpoint Tree) + Run Status (`IDLE`, `RUNNING`, `PAUSED`, `COMPLETED_BY_CONDITION`, `ABORTED_LIMIT_EXCEEDED`, `ABORTED_SAFETY_TIMEOUT`, `ABORTED_USER_CANCEL`)
 - Seed input/display (locked during active run until `Reset`)
-- Actions: `Save`, `Import JSON`, `Export JSON`, `Model Docs`, Confidentiality notice indicator
+- Actions: `Save`, `Import / Export` (supports `Experiment JSON v1.0.0`, `Workspace Bundle v2.0.0`, and `Active Branch as v1.0.0`), `Model Docs`, Confidentiality notice indicator
 
 ### Zone 2: Left Sidebar
-- Searchable Infrastructure Component Library (`Client`, `LoadBalancer`, `ApplicationServer`, `Database` — drag or click-to-add onto canvas when `IDLE`)
-- Curated Reference Experiments (`@paradox/labs`)
-- Local Saved Experiments (from IndexedDB with delete/duplicate/load)
+- **Catalog & Labs Tab:** Searchable Infrastructure Component Library (`Client`, `LoadBalancer`, `ApplicationServer`, `Database` — click-to-add on `trunk` in `IDLE`), Curated Reference Experiments (`@paradox/labs`), and Local Saved Experiments/Workspaces (IndexedDB with branch/checkpoint counts, load, duplicate, delete).
+- **Branches Tab:** Interactive SVG Timeline & Fork Tree, active branch management (`Switch`, `Compare vs Trunk`, `Export` as `v1.0.0`, `Delete` with cascade), and Checkpoint list (`Restore`, `Fork & Mutate`, `Pin`/`Unpin`, and `Delete` with dependent-branch cascade confirmation).
 
 ### Zone 3: Central React Flow Canvas
-- Interactive nodes (`InfrastructureNode`) showing live health badge, active concurrency/connection bar (`busy / max`), queue depth (`queued / maxQueue`), and crash indicator.
-- Directed bidirectional links (`NetworkLinkEdge`):
-  - Displays independent directional summary (`→ 5ms | ← 5ms`, loss/disconnect badges per direction).
-  - **Authentic In-Flight Packet Indicators:** Active markers positioned strictly by deterministic interpolation `(virtualTimeUs - msg.sentAtUs) / (msg.deliverAtUs - msg.sentAtUs)` along `forward` or `reverse` tracks from the latest worker snapshot! When paused, markers freeze at their exact virtual-time positions; when idle, zero markers appear.
+- Interactive nodes (`InfrastructureNode`) and edges (`NetworkLinkEdge`) rendered from active branch `activeEffectiveConfig` with `MOD` indicators on mutated branch entities.
+- Smooth drag state preserves React Flow `measured` dimensions and object identity during node repositioning.
+- **Authentic In-Flight Packet Indicators:** Active markers positioned strictly by deterministic interpolation `(virtualTimeUs - msg.sentAtUs) / (msg.deliverAtUs - msg.sentAtUs)` along `forward` or `reverse` tracks from the latest worker snapshot! When paused, markers freeze at their exact virtual-time positions; when idle, zero markers appear.
 
 ### Zone 4: Right Inspector & Fault Panel
-- **Configuration Tab:** Edits selected node or link (`forward` / `reverse` config). Locked cleanly once simulation enters `RUNNING`/`PAUSED` with an explicit *"Reset simulation to edit topology/capacity"* banner.
+- **Configuration Tab:** Edits selected node or link (`forward` / `reverse` config). Locked cleanly once simulation enters `RUNNING`/`PAUSED`/`COMPLETED` with a `"Fork & Mutate From Here"` action (capturing/opening `ForkMutateModal` from non-aborted runs) beside *"Reset simulation to edit topology/capacity"*.
 - **Live State & Metrics Tab:** Real-time queue depth, utilization, active slots, health-check target statuses.
 - **Fault Injection Tab:**
   - Always accessible during `IDLE` (adds scheduled fault at `t`) and `RUNNING`/`PAUSED` (injects live deterministic recorded command immediately).
@@ -49,9 +47,10 @@
   - Link quick-fault buttons default to **`BOTH`** directions, with an explicit directional selector (**`BOTH` | `FORWARD` | `REVERSE`**) for Disconnect, Reconnect, Latency Spike, and Packet Loss.
 
 ### Zone 5: Bottom Workbench (Resizable & Tabbed)
-1. **Event Stream:** Virtualized list via `@tanstack/react-virtual` (handles 50k–100k trace events at 60fps); search + filters by event type, component ID, request ID, and failures-only.
-2. **Event Details & Causal Trace:** Shows full event JSON state transition (`stateBefore` -> `stateAfter`, `failureReason`) plus clickable ancestor chain (root cause) and descendant chain.
-3. **Simulation Timeline & Metrics Charts:** Deterministic SVG charts (Throughput RPS, Latency p50/p95/p99, Queue Depth, Utilization) annotated with vertical fault markers and explicit *"Simulated values — not measurements of real production infrastructure"* notice.
+1. **Event Stream:** Virtualized list via `@tanstack/react-virtual` (handles 50k–100k trace events stitched across fork boundaries); search + filters by event type, component ID, request ID, and failures-only.
+2. **Event Details & Causal Trace:** Shows full event JSON state transition (`stateBefore` -> `stateAfter`, `failureReason`) plus clickable ancestor chain (crossing fork boundaries seamlessly) and descendant chain.
+3. **Simulation Timeline & Metrics Charts:** Deterministic SVG charts (Throughput RPS, Latency p50/p95, Queue Depth, Utilization) annotated with vertical fault markers (amber dashed) and branch checkpoint markers (cyan/slate dotted) plus explicit *"Simulated values — not measurements of real production infrastructure"* notice.
+4. **Branch Compare (`BranchCompareTab`):** Side-by-side comparison of any two branches under `SHARED_HORIZON` (default) or `FULL_RUN`, computing explicit `Resolved Failure Rate` (`failed / (completed + failed)`), `Generated Failure Rate` (`failed / generated`), latency quantiles (`mean`/`p50`/`p95`/`p99`), component deltas, failure reason deltas, dual-series SVG overlays, `firstDivergence` + `firstOperationalDivergence` inspector, and explicit methodology/window warnings (`NON_PRODUCTION_ESTIMATE`, `PRNG_PATH_DIVERGENCE`, `WINDOW_MISMATCH_WARNING`).
 
 ---
 
@@ -79,7 +78,7 @@ Every metric exposed in Studio publishes its exact mathematical definition:
 
 ## 5. IndexedDB Local Persistence & Keyboard Shortcuts
 
-- **Database:** `paradox-studio-db` (`v1`), object store `experiments` keyed by `metadata.id` storing lightweight `ExperimentDefinitionV1` JSON (never bulky traces).
-- **Quota & Eviction Handling:** Queries `navigator.storage.estimate()` for local storage readout; catches `QuotaExceededError` gracefully with user prompt to delete old local runs or export JSON backups (noting MDN Best-Effort storage LRU eviction risk if browser disk space runs critically low).
-- **Keyboard Controls:** `Space` (Run/Pause), `.` (Single-Event Step), `R` (Reset), `Delete`/`Backspace` (Remove selected node/link in `IDLE`), `Escape` (Deselect / close modal).
-- **Confidentiality Warning:** Persistent subtle warning in Import/Export & Settings reminding engineers never to input confidential production topology details or credentials.
+- **Database:** `paradox-studio-db` (`v2`), four object stores: `experiments` (`v1` compatible metadata/definitions), `checkpoints` (`by_experiment`), `branches` (`by_experiment`), and `traceSegments` (`by_experiment`). Uses synchronous IDB callback chaining across multi-store `readwrite` transactions with SHA-256 verification on workspace load, startup orphan reclamation (`purgeOrphanedWorkspaceRecords`), and `QuotaExceededError` atomic rollback.
+- **Quota & Eviction Handling:** Queries `navigator.storage.estimate()` for local storage readout; catches `QuotaExceededError` gracefully with user prompt to delete old local runs or export Workspace Bundle v2 backups.
+- **Keyboard Controls:** `Space` (Run/Pause), `.` (Single-Event Step), `C` (Capture Checkpoint), `R` (Reset), `Delete`/`Backspace` (Remove selected node/link in `IDLE` on `trunk`), `Escape` (Deselect / close modal).
+- **Confidentiality Warning & Large-Bundle Handling:** Persistent warning in `ImportExportModal` reminding engineers never to enter confidential topologies/credentials, plus `64 KiB` preview truncation and file-buffer uploads (up to `16 MiB`) to prevent DOM freeze on multi-branch workspaces.

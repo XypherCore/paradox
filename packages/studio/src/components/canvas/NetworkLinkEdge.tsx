@@ -8,6 +8,7 @@ export interface NetworkEdgeData extends Record<string, unknown> {
   readonly linkDef: ExperimentLink;
   readonly telemetry: LinkTelemetrySnapshot | undefined;
   readonly virtualTimeUs: SimTimeUs;
+  readonly isMutated?: boolean;
   readonly onSelectLink: (linkId: string) => void;
 }
 
@@ -59,6 +60,7 @@ export const NetworkLinkEdge = memo(function NetworkLinkEdge({
 
   let badgeClass = "rf-edge-badge mono";
   if (selected) badgeClass += " rf-edge-badge-selected";
+  if (data?.isMutated) badgeClass += " rf-edge-badge-mutated";
   if (isFaulted) badgeClass += " rf-edge-badge-faulted";
 
   return (
@@ -115,6 +117,7 @@ export const NetworkLinkEdge = memo(function NetworkLinkEdge({
           >
             <div>
               → {fwdLatency}ms {fwdConn === "DISCONNECTED" ? "DOWN" : fwdLoss > 0 ? `${Math.round(fwdLoss * 100)}%` : "OK"}
+              {data?.isMutated ? " · MOD" : ""}
             </div>
             <div>
               ← {revLatency}ms {revConn === "DISCONNECTED" ? "DOWN" : revLoss > 0 ? `${Math.round(revLoss * 100)}%` : "OK"}

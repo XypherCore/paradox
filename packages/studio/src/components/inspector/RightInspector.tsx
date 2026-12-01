@@ -1,4 +1,4 @@
-import { useStudioStore, type RightInspectorTab } from "../../state/studio-store.js";
+import { selectEffectiveExperiment, useStudioStore, type RightInspectorTab } from "../../state/studio-store.js";
 import { formatPercent, formatSimTimeMs } from "../../state/topology-templates.js";
 import { FaultInjectionPanel } from "./FaultInjectionPanel.js";
 import { LinkConfigForm } from "./LinkConfigForm.js";
@@ -11,7 +11,12 @@ const INSPECTOR_TABS: readonly { readonly id: RightInspectorTab; readonly label:
 ] as const;
 
 export function RightInspector() {
-  const draftExperiment = useStudioStore((s) => s.draftExperiment);
+  const effectiveExperiment = useStudioStore(selectEffectiveExperiment);
+  const activeBranchId = useStudioStore((s) => s.activeBranchId);
+  const virtualTimeUs = useStudioStore((s) => s.virtualTimeUs);
+  const eventsProcessed = useStudioStore((s) => s.eventsProcessed);
+  const checkpoints = useStudioStore((s) => s.checkpoints);
+  const workerBusy = useStudioStore((s) => s.workerBusy);
   const runStatus = useStudioStore((s) => s.runStatus);
   const selectedNodeId = useStudioStore((s) => s.selectedNodeId);
   const selectedLinkId = useStudioStore((s) => s.selectedLinkId);
@@ -24,14 +29,36 @@ export function RightInspector() {
   const setInspectorTab = useStudioStore((s) => s.setInspectorTab);
   const updateTermination = useStudioStore((s) => s.updateTermination);
   const resetSimulation = useStudioStore((s) => s.resetSimulation);
+  const captureCheckpoint = useStudioStore((s) => s.captureCheckpoint);
+  const openForkModal = useStudioStore((s) => s.openForkModal);
 
   const isIdle = runStatus === "IDLE";
+  const isEditable = isIdle && activeBranchId === "trunk";
+  const isNondeterministicAbort =
+    runStatus === "ABORTED_SAFETY_TIMEOUT" || runStatus === "ABORTED_USER_CANCEL";
   const selectedNode = selectedNodeId
-    ? draftExperiment.nodes.find((n) => n.id === selectedNodeId) ?? null
+    ? effectiveExperiment.nodes.find((n) => n.id === selectedNodeId) ?? null
     : null;
   const selectedLink = selectedLinkId
-    ? draftExperiment.links.find((l) => l.id === selectedLinkId) ?? null
+    ? effectiveExperiment.links.find((l) => l.id === selectedLinkId) ?? null
     : null;
+
+  const handleForkFromCurrent = async () => {
+    const existing = checkpoints.find(
+      (c) =>
+        c.branchId === activeBranchId &&
+        c.virtualTimeUs === virtualTimeUs &&
+        c.eventsProcessed === eventsProcessed
+    );
+    if (existing) {
+      openForkModal(existing.checkpointId);
+      return;
+    }
+    const captured = await captureCheckpoint(`Fork point @ ${formatSimTimeMs(virtualTimeUs)}`);
+    if (captured) {
+      openForkModal(captured.checkpointId);
+    }
+  };
 
   const nodeTelemetry = selectedNode ? nodeTelemetryById[selectedNode.id] : undefined;
   const linkTelemetry = selectedLink ? linkTelemetryById[selectedLink.id] : undefined;
@@ -59,25 +86,37 @@ export function RightInspector() {
       <div className="inspector-body">
         {inspectorTab === "config" && (
           <>
-            {!isIdle && (
+            {!isEditable && (
               <div className="lock-banner" role="status">
                 <span>Reset simulation to edit topology/capacity.</span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    void resetSimulation();
-                  }}
-                >
-                  Reset Simulation
-                </button>
+                <div className="item-actions">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    disabled={workerBusy || isNondeterministicAbort}
+                    onClick={() => {
+                      void handleForkFromCurrent();
+                    }}
+                  >
+                    Fork & Mutate From Here
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      void resetSimulation();
+                    }}
+                  >
+                    Reset Simulation
+                  </button>
+                </div>
               </div>
             )}
 
             {selectedNode ? (
-              <NodeConfigForm node={selectedNode} allNodes={draftExperiment.nodes} disabled={!isIdle} />
+              <NodeConfigForm node={selectedNode} allNodes={effectiveExperiment.nodes} disabled={!isEditable} />
             ) : selectedLink ? (
-              <LinkConfigForm link={selectedLink} disabled={!isIdle} />
+              <LinkConfigForm link={selectedLink} disabled={!isEditable} />
             ) : (
               <div className="form-grid">
                 <h2 className="panel-heading">Experiment Termination</h2>
@@ -93,9 +132,9 @@ export function RightInspector() {
                     id="term-max-time-ms"
                     type="number"
                     min={1}
-                    disabled={!isIdle}
+                    disabled={!isEditable}
                     className="input-field mono"
-                    value={draftExperiment.termination.maxVirtualTimeMs ?? ""}
+                    value={effectiveExperiment.termination.maxVirtualTimeMs ?? ""}
                     onChange={(e) => {
                       const raw = e.target.value.trim();
                       if (raw === "") return;
@@ -115,9 +154,9 @@ export function RightInspector() {
                     id="term-max-events"
                     type="number"
                     min={1}
-                    disabled={!isIdle}
+                    disabled={!isEditable}
                     className="input-field mono"
-                    value={draftExperiment.termination.maxEventsProcessed ?? ""}
+                    value={effectiveExperiment.termination.maxEventsProcessed ?? ""}
                     onChange={(e) => {
                       const num = Number(e.target.value);
                       if (Number.isFinite(num) && num >= 1) {
@@ -130,8 +169,8 @@ export function RightInspector() {
                 <label className="checkbox-row">
                   <input
                     type="checkbox"
-                    disabled={!isIdle}
-                    checked={Boolean(draftExperiment.termination.stopWhenIdle)}
+                    disabled={!isEditable}
+                    checked={Boolean(effectiveExperiment.termination.stopWhenIdle)}
                     onChange={(e) => {
                       updateTermination({ stopWhenIdle: e.target.checked });
                     }}

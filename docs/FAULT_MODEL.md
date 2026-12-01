@@ -1,7 +1,7 @@
 # PARADOX — Deterministic Fault Model Specification
 
-**Last Updated:** 2026-11-29  
-**Target Package:** `@paradox/faults`
+**Last Updated:** 2026-12-01  
+**Target Packages:** `@paradox/faults`, `@paradox/branching`
 
 ---
 
@@ -45,7 +45,15 @@ Every link fault accepts `direction?: 'BOTH' | 'FORWARD' | 'REVERSE'` (schema & 
 
 ---
 
-## 4. Deferred Post-Preview Fault Models (`v0.4.0+`)
+## 4. Pre-Fault Auto-Checkpointing & Future Fault Branch Mutations (`v0.2.0`)
+
+1. **Strict Pre-Fault Auto-Checkpointing (`ON_FAULT_INJECTION`):** When enabled (`OFF` by default per `DEC-015`), the worker runtime evaluates `peekNextEventSummary()` / `shouldTriggerAutoCheckpoint()` **strictly before** applying an impending `SYSTEM_FAULT` or live injected command so engineers can fork cleanly immediately prior to impact. Repeatedly resuming from that boundary never duplicates the auto-checkpoint for the same fault event.
+2. **Counterfactual Fault Schedule Mutations (`@paradox/branching`):**
+   - `ADD_SCHEDULED_FAULT` and `REMOVE_SCHEDULED_FAULT` allow forked branches to modify scheduled faults **strictly at or after** the fork checkpoint timestamp (`atTimeUs >= forkTimeUs`); past fault edits are rejected with `PAST_MUTATION_REJECTED`.
+
+---
+
+## 5. Deferred Post-Preview Fault Models (`v0.4.0+`)
 
 - **`CLOCK_SKEW_FAULT` (`v0.4.0`):** Node-local clock offset/drift affecting lease expiration and timestamp-ordering logic while keeping global engine `SimTimeUs` strictly monotonic.
 - **`DISK_FAILURE` / `DISK_SLOW_IO` (`v0.4.0`):** Storage-layer degradation affecting persistent queue/database writes distinctly from volatile process restarts.

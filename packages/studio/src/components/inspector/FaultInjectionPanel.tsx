@@ -1,10 +1,10 @@
 import { useState } from "react";
 import type { FaultDirection, LiveFaultInput } from "@paradox/faults";
-import { useStudioStore } from "../../state/studio-store.js";
+import { selectEffectiveExperiment, useStudioStore } from "../../state/studio-store.js";
 import { formatSimTimeMs } from "../../state/topology-templates.js";
 
 export function FaultInjectionPanel() {
-  const draftExperiment = useStudioStore((s) => s.draftExperiment);
+  const draftExperiment = useStudioStore(selectEffectiveExperiment);
   const runStatus = useStudioStore((s) => s.runStatus);
   const selectedNodeId = useStudioStore((s) => s.selectedNodeId);
   const selectedLinkId = useStudioStore((s) => s.selectedLinkId);

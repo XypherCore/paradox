@@ -1,16 +1,32 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  parseAndValidateWorkspaceBundleJson,
+  serializeWorkspaceBundle
+} from "@paradox/branching";
 import { parseAndValidateExperimentJson, serializeExperiment, type ValidationIssue } from "@paradox/schema";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useStudioStore } from "../../state/studio-store.js";
+
+type ExportFormatMode = "experiment-v1" | "workspace-v2" | "active-branch-v1";
 
 export function ImportExportModal() {
   const importExportOpen = useStudioStore((s) => s.importExportOpen);
   const draftExperiment = useStudioStore((s) => s.draftExperiment);
   const validation = useStudioStore((s) => s.validation);
+  const activeBranchId = useStudioStore((s) => s.activeBranchId);
+  const branches = useStudioStore((s) => s.branches);
+  const checkpoints = useStudioStore((s) => s.checkpoints);
   const closeImportExport = useStudioStore((s) => s.closeImportExport);
   const loadExperimentDefinition = useStudioStore((s) => s.loadExperimentDefinition);
+  const exportWorkspaceBundle = useStudioStore((s) => s.exportWorkspaceBundle);
+  const importWorkspaceBundle = useStudioStore((s) => s.importWorkspaceBundle);
+  const exportBranchAsExperiment = useStudioStore((s) => s.exportBranchAsExperiment);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const [exportMode, setExportMode] = useState<ExportFormatMode>("experiment-v1");
+  const [asyncExportJson, setAsyncExportJson] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [importText, setImportText] = useState("");
+  const [uploadedFile, setUploadedFile] = useState<{ readonly name: string; readonly content: string } | null>(null);
   const [importIssues, setImportIssues] = useState<readonly ValidationIssue[]>([]);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
 
@@ -56,37 +72,107 @@ export function ImportExportModal() {
 
   const exportedJson = useMemo(() => serializeExperiment(draftExperiment), [draftExperiment]);
 
+  const handleExportModeChange = async (nextMode: ExportFormatMode) => {
+    setExportMode(nextMode);
+    setCopyStatus(null);
+    setExportError(null);
+    setAsyncExportJson(null);
+
+    if (nextMode === "experiment-v1") {
+      return;
+    }
+
+    if (nextMode === "workspace-v2") {
+      const bundle = await exportWorkspaceBundle();
+      if (!bundle) {
+        setExportError("Failed to export workspace bundle (validate active experiment first).");
+        return;
+      }
+      setAsyncExportJson(serializeWorkspaceBundle(bundle));
+      return;
+    }
+
+    const exp = await exportBranchAsExperiment(activeBranchId);
+    if (!exp) {
+      setExportError("Failed to export active branch as an experiment.");
+      return;
+    }
+    setAsyncExportJson(serializeExperiment(exp));
+  };
+
+  const activeExportText =
+    exportMode === "experiment-v1" ? exportedJson : (asyncExportJson ?? "");
+
+  const PREVIEW_CHAR_LIMIT = 64_000;
+  const displayedExportText =
+    activeExportText.length > PREVIEW_CHAR_LIMIT
+      ? `${activeExportText.slice(0, PREVIEW_CHAR_LIMIT)}\n\n... [Preview truncated: ${(activeExportText.length / 1024).toFixed(1)} KiB total — use Copy JSON or Download]`
+      : activeExportText;
+
   const handleClose = () => {
     const dialog = dialogRef.current;
     if (dialog) {
       dialog.returnValue = "";
     }
+    setExportMode("experiment-v1");
+    setAsyncExportJson(null);
+    setUploadedFile(null);
     setImportIssues([]);
     setCopyStatus(null);
+    setExportError(null);
     closeImportExport();
   };
 
   const handleCopyExport = async () => {
     try {
-      await navigator.clipboard.writeText(exportedJson);
-      setCopyStatus("Copied experiment JSON to clipboard.");
+      await navigator.clipboard.writeText(activeExportText);
+      setCopyStatus("Copied JSON to clipboard.");
     } catch {
       setCopyStatus("Clipboard access denied; copy manually or use Download.");
     }
   };
 
   const handleDownloadExport = () => {
-    const blob = new Blob([exportedJson], { type: "application/json" });
+    const blob = new Blob([activeExportText], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${draftExperiment.metadata.id || "paradox-experiment"}.paradox.json`;
+    const baseName = draftExperiment.metadata.id || "paradox-experiment";
+    link.download =
+      exportMode === "workspace-v2"
+        ? `${baseName}.workspace.v2.json`
+        : exportMode === "active-branch-v1"
+          ? `${baseName}-${activeBranchId}.paradox.json`
+          : `${baseName}.paradox.json`;
     link.click();
     URL.revokeObjectURL(url);
   };
 
   const handleImportSubmit = async () => {
-    const result = parseAndValidateExperimentJson(importText);
+    const rawPayload = uploadedFile ? uploadedFile.content : importText;
+    const looksLikeBundle = rawPayload.includes('"bundleVersion"');
+    if (looksLikeBundle) {
+      const bundleResult = parseAndValidateWorkspaceBundleJson(rawPayload);
+      if (!bundleResult.valid || !bundleResult.bundle) {
+        setImportIssues(bundleResult.issues);
+        return;
+      }
+      const ok = await importWorkspaceBundle(bundleResult.bundle);
+      if (!ok) {
+        setImportIssues([
+          {
+            code: "INVALID_EXPERIMENT_SCHEMA",
+            severity: "error",
+            message: "Imported workspace bundle baseExperiment failed validation or worker load."
+          }
+        ]);
+        return;
+      }
+      handleClose();
+      return;
+    }
+
+    const result = parseAndValidateExperimentJson(rawPayload);
     if (!result.valid || !result.experiment) {
       setImportIssues(result.issues);
       return;
@@ -98,7 +184,13 @@ export function ImportExportModal() {
   const handleFileChange = (file: File | undefined) => {
     if (!file) return;
     void file.text().then((text) => {
-      setImportText(text);
+      if (text.length > PREVIEW_CHAR_LIMIT) {
+        setUploadedFile({ name: file.name, content: text });
+        setImportText("");
+      } else {
+        setUploadedFile(null);
+        setImportText(text);
+      }
       setImportIssues([]);
     });
   };
@@ -107,7 +199,7 @@ export function ImportExportModal() {
     <dialog ref={dialogRef} className="paradox-dialog" aria-labelledby="import-export-title" onClose={handleClose}>
       <div className="dialog-header">
         <h1 id="import-export-title" className="dialog-title">
-          Import & Export Experiment JSON (Schema v1.0.0)
+          Import & Export Experiment JSON / Workspace Bundle
         </h1>
         <button type="button" className="btn btn-sm" onClick={handleClose}>
           Close
@@ -122,35 +214,64 @@ export function ImportExportModal() {
         </div>
 
         <section className="item-card">
-          <h2 className="item-card-title">Export Current Experiment</h2>
+          <div className="panel-heading">
+            <h2 className="item-card-title">Export Current Workspace / Experiment</h2>
+            <select
+              aria-label="Export Format"
+              className="select-field"
+              value={exportMode}
+              onChange={(e) => {
+                void handleExportModeChange(e.target.value as ExportFormatMode);
+              }}
+              data-testid="export-format-select"
+            >
+              <option value="experiment-v1">Experiment JSON (Schema v1.0.0)</option>
+              <option value="workspace-v2">
+                Workspace Bundle v2.0.0 ({branches.length} branches, {checkpoints.length} ckpts)
+              </option>
+              <option value="active-branch-v1">Active Branch as v1.0.0 ({activeBranchId})</option>
+            </select>
+          </div>
           <p className="item-card-meta">
             Canonical JSON export ({validation.valid ? "Valid" : "Contains validation warnings/errors"}).
           </p>
+          {exportError && (
+            <div className="notice-box notice-box-error" role="alert">
+              {exportError}
+            </div>
+          )}
           <pre role="region" aria-label="Exported experiment JSON" tabIndex={0} className="json-code-block">
-            <code>{exportedJson}</code>
+            <code>{displayedExportText || (exportMode === "experiment-v1" ? "" : "Preparing export...")}</code>
           </pre>
           <div className="item-actions">
             <button
               type="button"
               className="btn btn-sm btn-primary"
+              disabled={activeExportText.length === 0}
               onClick={() => {
                 void handleCopyExport();
               }}
             >
               Copy JSON
             </button>
-            <button type="button" className="btn btn-sm" onClick={handleDownloadExport}>
-              Download .paradox.json
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={activeExportText.length === 0}
+              onClick={handleDownloadExport}
+            >
+              {exportMode === "workspace-v2" ? "Download .workspace.v2.json" : "Download .paradox.json"}
             </button>
             {copyStatus && <span className="item-card-meta">{copyStatus}</span>}
           </div>
         </section>
 
         <section className="item-card">
-          <h2 className="item-card-title">Import Declarative Experiment JSON</h2>
+          <h2 className="item-card-title">Import Declarative Experiment or Workspace Bundle JSON</h2>
           <p className="item-card-meta">
-            Strictly parsed with prototype-pollution checks, depth & 2 MiB size bounds, and Zod v1 schema
-            validation. Never executes arbitrary code.
+            Strictly parsed with prototype-pollution checks, depth &amp; size bounds (2 MiB for Experiment v1,
+            16 MiB for Workspace Bundle v2), SHA-256 snapshot verification, and Zod validation. Never executes
+            arbitrary code.
           </p>
 
           <div className="form-row">
@@ -168,6 +289,13 @@ export function ImportExportModal() {
             />
           </div>
 
+          {uploadedFile && (
+            <div className="notice-box mt-6" data-testid="uploaded-bundle-status">
+              Ready to import file: <code>{uploadedFile.name}</code> (
+              {(uploadedFile.content.length / 1024).toFixed(1)} KiB)
+            </div>
+          )}
+
           <div className="form-row">
             <label htmlFor="import-json-textarea" className="form-label">
               Paste Experiment JSON
@@ -179,6 +307,7 @@ export function ImportExportModal() {
               autoFocus
               value={importText}
               onChange={(e) => {
+                setUploadedFile(null);
                 setImportText(e.target.value);
               }}
             />
@@ -201,7 +330,7 @@ export function ImportExportModal() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={importText.trim().length === 0}
+              disabled={importText.trim().length === 0 && uploadedFile === null}
               onClick={() => {
                 void handleImportSubmit();
               }}

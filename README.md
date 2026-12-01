@@ -4,7 +4,7 @@
 
 A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, reproducing experiments, and evaluating architectural behavior.
 
-> **Repository Status:** `v0.1.0` (Genesis — Public Technical Preview) merged to `main` (`3d284eb`, tag `v0.1.0`). Active development for **`v0.2.0` — Divergence** is underway on branch `release/v0.2.0`. `v0.0.1` foundation docs remain tagged (`v0.0.1`, `docs-v1`).
+> **Repository Status:** `v0.1.0` (Genesis) is merged & tagged on `main` (`3d284eb`). **`v0.2.0` — Divergence** (Phases P2.1–P2.5) is release-ready on branch `release/v0.2.0`, awaiting maintainer review before merge/tag. `v0.0.1` foundation docs remain tagged (`v0.0.1`, `docs-v1`).
 >
 > **Proprietary / Unlicensed Notice:** This repository is private and currently unlicensed. No open-source license has been granted; do not redistribute, publish, or relicense without explicit written approval from XypherCore.
 
@@ -40,8 +40,9 @@ A deterministic, interactive distributed systems simulation laboratory for model
 - [docs/INFRASTRUCTURE.md](./docs/INFRASTRUCTURE.md) — Provisional pinned dependency baselines, license audit, and Cloudflare Pages Free hosting analysis.
 - [docs/DECISIONS.md](./docs/DECISIONS.md) — Architecture Decision Records distinguishing confirmed requirements, recommendations, assumptions, and unresolved questions.
 - [docs/PROGRESS.md](./docs/PROGRESS.md) — Cross-session milestone and phase tracking ledger.
-- [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md) — Intentional `v0.1.0` abstractions, safety bounds, and preview caveats.
-- [docs/VERIFICATION_REPORT_v0.1.0.md](./docs/VERIFICATION_REPORT_v0.1.0.md) — Automated determinism, CSP security, E2E, and Cloudflare Pages bundle readiness report.
+- [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md) — Intentional `v0.2.0` abstractions, safety bounds, and branching/comparison caveats.
+- [docs/VERIFICATION_REPORT_v0.2.0.md](./docs/VERIFICATION_REPORT_v0.2.0.md) — `v0.2.0` Divergence verification, benchmark timings, CSP security, E2E, and Cloudflare Pages readiness report.
+- [docs/VERIFICATION_REPORT_v0.1.0.md](./docs/VERIFICATION_REPORT_v0.1.0.md) — Archived `v0.1.0` Genesis verification report.
 
 ### Repository Standards
 - [AGENTS.md](./AGENTS.md) — Persistent AI agent engineering instructions.
@@ -50,10 +51,11 @@ A deterministic, interactive distributed systems simulation laboratory for model
 
 ---
 
-## Target Local Environment (`v0.1.0`)
+## Target Local Environment (`v0.2.0`)
 
-Verified across Phases P1.1–P1.7 (`v0.1.0`):
+Verified across Phases P2.1–P2.5 (`release/v0.2.0`):
 - **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
 - **Package Manager:** `pnpm@12.23.0` (via Corepack `0.34.5`, using local `.pnpm-store`)
+- **Workspace Packages (`9`):** `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs`, `@paradox/studio` (`version: 0.2.0`)
 - **Language Baseline:** TypeScript `6.0.2` (strict mode, zero `baseUrl`, explicit `"types"` arrays)
 - **Verification Commands:** `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`

@@ -7,6 +7,7 @@ export interface InfraNodeData extends Record<string, unknown> {
   readonly nodeDef: ExperimentNode;
   readonly telemetry: NodeTelemetrySnapshot | undefined;
   readonly hasErrorIssue: boolean;
+  readonly isMutated?: boolean;
 }
 
 export type InfraFlowNode = Node<InfraNodeData, "infraNode">;
@@ -25,7 +26,7 @@ function kindLabel(kind: ExperimentNode["kind"]): string {
 }
 
 export const InfrastructureNode = memo(function InfrastructureNode({ data, selected }: NodeProps<InfraFlowNode>) {
-  const { nodeDef, telemetry, hasErrorIssue } = data;
+  const { nodeDef, telemetry, hasErrorIssue, isMutated } = data;
   const availability = telemetry?.availability ?? "HEALTHY";
   const isCrashed = availability === "CRASHED";
   const activeSlots = telemetry?.activeSlots ?? 0;
@@ -36,6 +37,7 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
 
   let cardClass = "rf-infra-node";
   if (selected) cardClass += " rf-infra-node-selected";
+  if (isMutated) cardClass += " rf-infra-node-mutated";
   if (isCrashed) cardClass += " rf-infra-node-crashed";
 
   let fillClass = "util-fill";
@@ -50,8 +52,11 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
       <Handle type="target" position={Position.Left} />
       <div className="rf-infra-node-header">
         <span className="rf-infra-node-kind">{kindLabel(nodeDef.kind)}</span>
-        <span className={isCrashed ? "badge badge-error" : hasErrorIssue ? "badge badge-warn" : "badge badge-running"}>
-          {isCrashed ? "CRASHED" : telemetry ? "HEALTHY" : "READY"}
+        <span className="topbar-group">
+          {isMutated && <span className="badge-mutated">MOD</span>}
+          <span className={isCrashed ? "badge badge-error" : hasErrorIssue ? "badge badge-warn" : "badge badge-running"}>
+            {isCrashed ? "CRASHED" : telemetry ? "HEALTHY" : "READY"}
+          </span>
         </span>
       </div>
 

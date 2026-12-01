@@ -1,6 +1,6 @@
 # PARADOX — Verification & Testing Strategy
 
-**Last Updated:** 2026-11-29
+**Last Updated:** 2026-12-01
 
 ---
 
@@ -52,14 +52,18 @@ Executed against production Vite static build (`vite preview` / static server en
 2. **Structural Lock Guard:** Verify topology/capacity edits are disabled during `RUNNING`/`PAUSED` until `Reset`.
 3. **IndexedDB Persistence:** Save modified experiment, reload browser page, verify saved experiment restores intact.
 4. **Export / Import Round-Trip:** Export JSON, reset workspace, re-import JSON, rerun, verify identical final metrics and trace summary.
-5. **Network Isolation Audit:** Playwright `page.on('request')` and `page.on('requestfailed')` assert **zero outbound non-origin network requests** and zero CSP violations during app usage and simulation execution.
-6. **Accessibility & Viewport Checks:** Keyboard controls (`Space`, `.`, `R`), zero console errors, layout verified at `1440x900` and `1024x768`.
+5. **Network Isolation Audit:** Playwright `page.on('request')` and `page.on('requestfailed')` assert **zero outbound non-origin network requests** and zero CSP violations during app usage, branching, comparison, and simulation execution.
+6. **Accessibility & Viewport Checks:** Keyboard controls (`Space`, `.`, `C`, `R`, `Escape`), accessible native `<dialog>` modals (`ModelDocsModal`, `ImportExportModal`, `ForkMutateModal`), zero console errors, layout verified at `1440x900` and `1024x768`, plus continuous visibility smooth-drag test.
+7. **`v0.2.0` Checkpointing, Branching & Workspace Bundle E2E (`tests 8–10`):**
+   - Manual + `ON_FAULT_INJECTION` pre-fault auto-checkpoint capture, `Fork & Mutate` DB scale-up counterfactual, live `Branch Compare` deltas + SVG overlays + `firstDivergence`/`firstOperationalDivergence` + `SHARED_HORIZON`/`FULL_RUN` window toggle.
+   - IndexedDB `v2` workspace save/reload restoration + `Resume` deterministic hash match, plus `Workspace Bundle v2.0.0` download/file-upload round-trip verification.
+   - Lock-banner `"Fork & Mutate From Here"` workflow and checkpoint Pin/Unpin + dependent-branch Cascade Delete confirmation flow.
 
 ---
 
-## 3. Future Version Test Additions
+## 3. Version-Specific Verification Additions
 
-- **`v0.2.0`:** Branch deep-clone non-aliasing tests, incompatible `engineVersion` snapshot rejection tests, multi-branch comparison E2E.
+- **`v0.2.0` (Implemented & Passing):** `SimulationSnapshotV2` deep-clone non-aliasing (3x repeat restore), SHA-256 tamper & wrong-`engineVersion` rejection, `ABORTED_SAFETY_TIMEOUT`/`ABORTED_USER_CANCEL` checkpoint/fork rejection, `maxAuto = 20` FIFO eviction & pin/child protection, 12-kind `BranchMutation` suite + causal entity removal drain, sliced `SHARED_HORIZON` / `FULL_RUN` comparison & divergence detection, IndexedDB `v1 -> v2` migration / quota rollback / orphan sweep, and 10 Chromium E2E suites.
 - **`v0.3.0`:** Automated replication invariants (`StaleReadDetector`, `AckedWriteLossChecker`, semi-sync durability checks).
 - **`v0.4.0`:** Circuit breaker open-gating invariant, token-bucket throughput ceiling, DLQ overflow, clock-skew lease tests.
 - **`v0.5.0`:** Multi-seed randomized partition/crash property tests asserting Raft Election Safety, Log Matching, Leader Completeness, and State Machine Safety.

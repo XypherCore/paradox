@@ -79,7 +79,7 @@ export function ModelDocsModal() {
     <dialog ref={dialogRef} className="paradox-dialog" aria-labelledby="model-docs-title" onClose={handleClose}>
       <div className="dialog-header">
         <h1 id="model-docs-title" className="dialog-title">
-          PARADOX Simulation Model Boundaries (v0.1.0)
+          PARADOX Simulation Model Boundaries (v0.2.0)
         </h1>
         <button type="button" className="btn btn-sm" autoFocus onClick={closeModelDocs}>
           Close
@@ -89,8 +89,9 @@ export function ModelDocsModal() {
       <div className="dialog-body">
         <p className="item-card-meta">
           PARADOX models discrete-event request concurrency, bounded FIFO queues, directional network
-          channels, and single-attempt client timeouts. Commercial DBMS internals, replication, and retry
-          loops are intentionally excluded in v0.1.0.
+          channels, single-attempt client timeouts, deterministic checkpoints, and isolated branch
+          mutations. Commercial DBMS internals, replication (v0.3.0), and retry loops (v0.4.0) are
+          intentionally excluded in v0.2.0.
         </p>
 
         <div className="item-actions" role="group" aria-label="Filter component model docs">

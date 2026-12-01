@@ -1278,7 +1278,6 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
           networkLockdownActive: snapshot.networkLockdownActive,
           activeBranchId: snapshot.activeBranchId,
           activeEffectiveConfig: snapshot.activeEffectiveConfig,
-          autoCheckpointPolicy: snapshot.autoCheckpointPolicy,
           checkpoints: snapshot.checkpoints,
           branches: snapshot.branches,
           forkBoundaries: snapshot.forkBoundaries,
@@ -1305,6 +1304,12 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
 
   storeHolder.api = storeApi;
   return storeApi;
+}
+
+export function selectEffectiveExperiment(state: StudioStoreState): ExperimentDefinitionV1 {
+  return state.activeBranchId !== "trunk" && state.activeEffectiveConfig
+    ? state.activeEffectiveConfig
+    : state.draftExperiment;
 }
 
 export const studioStore = createStudioStore();

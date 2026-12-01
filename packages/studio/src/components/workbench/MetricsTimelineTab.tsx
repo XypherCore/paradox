@@ -1,6 +1,6 @@
 import { METRIC_DEFINITIONS, type TimeSeriesPoint } from "@paradox/metrics";
 import { useStudioStore } from "../../state/studio-store.js";
-import type { FaultTimelineMarker } from "../../types/worker-protocol.js";
+import type { CheckpointSummary, FaultTimelineMarker } from "../../types/worker-protocol.js";
 
 interface SeriesConfig {
   readonly label: string;
@@ -42,10 +42,11 @@ function SvgMetricChart(props: {
   readonly unit: string;
   readonly points: readonly TimeSeriesPoint[];
   readonly faultMarkers: readonly FaultTimelineMarker[];
+  readonly checkpointMarkers: readonly CheckpointSummary[];
   readonly series: readonly SeriesConfig[];
   readonly fixedMax?: number;
 }) {
-  const { title, unit, points, faultMarkers, series, fixedMax } = props;
+  const { title, unit, points, faultMarkers, checkpointMarkers, series, fixedMax } = props;
 
   if (points.length === 0) {
     return (
@@ -111,6 +112,28 @@ function SvgMetricChart(props: {
           );
         })}
 
+        {checkpointMarkers.map((ckpt) => {
+          if (ckpt.virtualTimeUs < minTimeUs || ckpt.virtualTimeUs > maxTimeUs) return null;
+          const x = PAD_X + ((ckpt.virtualTimeUs - minTimeUs) / timeSpanUs) * plotW;
+          const strokeColor = ckpt.kind === "AUTO" ? "#94a3b8" : "#38bdf8";
+          return (
+            <line
+              key={ckpt.checkpointId}
+              x1={x}
+              y1={PAD_Y}
+              x2={x}
+              y2={CHART_HEIGHT - PAD_Y}
+              stroke={strokeColor}
+              strokeWidth={1}
+              strokeDasharray="1.5 2"
+            >
+              <title>
+                {ckpt.kind}: {ckpt.label} @ {(ckpt.virtualTimeUs / 1000).toFixed(2)} ms
+              </title>
+            </line>
+          );
+        })}
+
         {series.map((s) => {
           const pts = toSvgPolyline(points, s.accessor, minTimeUs, timeSpanUs, yMax);
           if (!pts) return null;
@@ -135,13 +158,19 @@ function SvgMetricChart(props: {
 export function MetricsTimelineTab() {
   const metrics = useStudioStore((s) => s.metrics);
   const faultMarkers = useStudioStore((s) => s.faultMarkers);
+  const checkpoints = useStudioStore((s) => s.checkpoints);
+  const activeBranchId = useStudioStore((s) => s.activeBranchId);
 
+  const branchCheckpoints = checkpoints.filter((c) => c.branchId === activeBranchId);
   const points = metrics?.timeSeries ?? [];
 
   return (
     <div className="charts-scroll">
       <div className="chart-disclaimer">
-        <span>Simulated values — not measurements of real production infrastructure.</span>
+        <span>
+          Simulated values — not measurements of real production infrastructure. Markers: amber dashed = faults,
+          cyan dotted = checkpoints ({branchCheckpoints.length}).
+        </span>
         {metrics?.completedLatency.sampleTruncated && (
           <span className="badge badge-warn">
             Latency sample cap reached (p50/p95/p99 over bounded window)
@@ -155,6 +184,7 @@ export function MetricsTimelineTab() {
           unit="req/s"
           points={points}
           faultMarkers={faultMarkers}
+          checkpointMarkers={branchCheckpoints}
           series={[
             { label: "Completed RPS", color: "#38bdf8", accessor: (p) => p.completedRps },
             { label: "Failed RPS", color: "#ef4444", accessor: (p) => p.failedRps }
@@ -166,6 +196,7 @@ export function MetricsTimelineTab() {
           unit="ms"
           points={points}
           faultMarkers={faultMarkers}
+          checkpointMarkers={branchCheckpoints}
           series={[
             { label: "p50", color: "#22c55e", accessor: (p) => p.p50Ms },
             { label: "p95", color: "#f59e0b", accessor: (p) => p.p95Ms }
@@ -177,6 +208,7 @@ export function MetricsTimelineTab() {
           unit="reqs"
           points={points}
           faultMarkers={faultMarkers}
+          checkpointMarkers={branchCheckpoints}
           series={[{ label: "Queued", color: "#38bdf8", accessor: (p) => p.totalQueueDepth }]}
         />
 
@@ -185,6 +217,7 @@ export function MetricsTimelineTab() {
           unit="%"
           points={points}
           faultMarkers={faultMarkers}
+          checkpointMarkers={branchCheckpoints}
           fixedMax={100}
           series={[{ label: "Utilization %", color: "#22c55e", accessor: (p) => p.avgUtilization * 100 }]}
         />

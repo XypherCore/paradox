@@ -13,7 +13,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main` (`590e341`). |
 | **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Merged & Tagged (`v0.1.0` @ `3d284eb`)** | PR #1 merged cleanly; verified `23/23` Vitest (`53/53` tests) and `7/7` E2E on `main`. |
-| **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Active (Phases P2.1–P2.5)** | Branched off `3d284eb` (`v0.1.0`); specs locked in [`BRANCHING_COMPARISON_SPEC.md`](./BRANCHING_COMPARISON_SPEC.md). |
+| **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Release Candidate Ready (Phases P2.1–P2.5 Complete)** | Branched off `3d284eb` (`v0.1.0`); verified `28/28` Vitest (`71/71` tests) & `10/10` Chromium E2E; see [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md). |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination & Consensus | **Provisional** | Depends on `v0.4.0` and explicit design approval. |
@@ -49,8 +49,14 @@
 - [x] Verified `pnpm build`, `pnpm typecheck` (including `src/worker/tsconfig.json`), `pnpm lint` (0 errors/warnings), and `pnpm test` (`28/28` test files, `71/71` tests including `@vitest/web-worker` pre-fault auto-checkpoint + fork + sliced comparison + bundle reload parity and IDB `v1->v2` upgrade / orphan sweep / quota rollback / corruption checks) all passed cleanly.
 - [x] **Known limitations / deviations at P2.4:** Visual branching tree sidebar, `Fork & Mutate` accessible dialog, `Branch Compare` workbench tab/charts, `ImportExportModal` bundle v2 UI, Chromium E2E tests, and updated release/verification docs belong to Phase P2.5.
 
-### Phase P2.5 — PARADOX Studio Branching Workbench, Full E2E & Release Docs (`In Progress`)
-- [ ] 5-zone UI extensions, `Branch Compare` workbench, Chromium CSP E2E journeys, performance benchmarks, and synchronized `v0.2.0` documentation.
+### Phase P2.5 — PARADOX Studio Branching Workbench, Full E2E & Release Docs (`Complete`)
+- [x] Implemented complete `v0.2.0` Studio branching workbench: `TopToolbar` checkpoint (`C` shortcut) + auto-checkpoint policy selector (`OFF` default) + `active-branch-pill`, `LeftSidebar` interactive SVG Timeline & Fork Tree + Branch/Checkpoint Pin/Restore/Fork/Cascade-Delete management, `TopologyCanvas` / `InfrastructureNode` / `NetworkLinkEdge` effective-config sync (`MOD` badges) preserving smooth node dragging, lock-banner `"Fork & Mutate From Here"` entry, accessible `<dialog>` `ForkMutateModal`, `BranchCompareTab` (`SHARED_HORIZON`/`FULL_RUN`, explicit failure-rate denominators, dual SVG overlays, `firstDivergence`/`firstOperationalDivergence` inspector, `NON_PRODUCTION_ESTIMATE`/`PRNG_PATH_DIVERGENCE`/`WINDOW_MISMATCH_WARNING`), checkpoint markers on `MetricsTimelineTab`, and `ImportExportModal` (`Experiment v1`, `Workspace Bundle v2`, `Active Branch v1`, 64 KiB preview cap & file-buffer upload).
+- [x] Expanded `packages/studio/e2e/studio.spec.ts` to `10/10` Playwright Chromium E2E tests covering `ON_FAULT_INJECTION` pre-fault auto-checkpoints, `Fork & Mutate` DB scale-up, offline `Branch Compare` deltas/divergence, `IndexedDB v2` reload continuation parity, `Workspace Bundle v2.0.0` download/file-upload round-trip, lock-banner fork entry, Pin/Cascade-Delete protection, strict CSP (`0` violations / `0` external calls), `1024x768` responsive layout, and smooth drag regression.
+- [x] Synchronized workspace versions (`0.2.0`) and release documentation (`EXPERIMENT_SCHEMA.md`, `SECURITY.md`, `STUDIO_SPEC.md`, `FAULT_MODEL.md`, `COMPONENT_MODELS.md`, `TESTING.md`, `KNOWN_LIMITATIONS.md`, `VERSIONING.md`, `README.md`, `CHANGELOG.md`), ran empirical snapshot/lineage/108k-event benchmarks (`17.33x` storage savings across 20 checkpoints; `788.03 ms` for `108,150` events), and published [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md).
+- [x] **Known limitations / deviations at P2.5:** Branch persistence stores explicit/`BRANCH_BASE` checkpoints rather than redundant ephemeral terminal snapshots (reloaded branches deterministically replay from `BRANCH_BASE` to identical terminal hashes); final stitched-trace SHA-256 report digest runs synchronously at comparison completion; `BranchManager` & `TraceLineageStore` remain browser-local cleanly within `v0.2.0` bounds.
+
+### Next Gate (`v0.2.0`)
+- Maintainer review and explicit approval of `release/v0.2.0` (Phases P2.1–P2.5) before merging to `main`, tagging `v0.2.0`, creating a GitHub Release, or deploying publicly (`AGENTS.md` §2).
 
 ---
 

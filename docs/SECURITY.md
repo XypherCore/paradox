@@ -1,6 +1,6 @@
 # PARADOX — Security & Resource Safety Specification
 
-**Last Updated:** 2026-11-29
+**Last Updated:** 2026-12-01
 
 ---
 
@@ -37,9 +37,10 @@ Before initializing `@paradox/core` inside `simulation.worker.ts`, bootstrap cod
 
 ## 3. Input Validation & Safe Parsing
 
-- **Zero Dynamic Code Execution:** Never use `eval()`, `new Function()`, `setTimeout(string)`, or `innerHTML` with unescaped experiment metadata.
-- **2 MiB Payload Ceiling:** Reject files/strings `> 2_097_152` bytes prior to `JSON.parse`.
-- **Prototype Pollution Guard:** Recursively reject keys `__proto__`, `constructor`, and `prototype` up to `maxJsonDepth = 32`.
+- **Zero Dynamic Code Execution:** Never use `eval()`, `new Function()`, `setTimeout(string)`, `z.config({ jitless: true })` disabled probes, or `innerHTML` with unescaped experiment metadata.
+- **Bounded Payload Ceilings:** Reject Experiment v1 JSON exceeding **`2 MiB` (`2_097_152` bytes)** and Workspace Bundle v2 JSON exceeding **`16 MiB` (`16_777_216` bytes)** prior to `JSON.parse`.
+- **Prototype Pollution Guard:** Recursively reject keys `__proto__`, `constructor`, and `prototype` up to `maxJsonDepth = 32` via `assertSafeJsonStructure`.
+- **Snapshot & Segment Integrity Verification:** Verify SHA-256 `snapshotDigest` and `segmentDigest` on bundle import and IndexedDB workspace load (`SNAPSHOT_INTEGRITY_FAILED` / `INVALID_STATE` on tampering).
 - **No External Fetches:** Import supports local `.json` file upload or clipboard paste only—never URL imports.
 
 ---
@@ -48,14 +49,15 @@ Before initializing `@paradox/core` inside `simulation.worker.ts`, bootstrap cod
 
 | Resource | Ceiling | Protection Mechanism |
 | :--- | :--- | :--- |
-| Import JSON Size | `2 MiB` | Checked prior to parsing. |
-| Topology Size | `64` nodes, `128` links | Schema & semantic validator rejection. |
-| Event Heap | `100_000` pending events | Indexed min-heap check (`RESOURCE_LIMIT_EXCEEDED`). |
+| Import JSON Size | `2 MiB` (Experiment v1) / `16 MiB` (Workspace Bundle v2) | Checked prior to parsing (`safeParseExperimentJson`). |
+| Topology Size | `32` nodes, `64` links default (`64` nodes, `128` links max configurable) | `DEFAULT_RESOURCE_LIMITS` / `HARD_RESOURCE_CEILINGS` validator rejection. |
+| Checkpoints & Branches | `100` checkpoints (`maxAuto = 20`/branch), `24` branches/experiment, `4 MiB` warning/ceiling per snapshot | `CheckpointManager` FIFO unpinned eviction + `BranchManager` hard caps. |
+| Event Heap | `50_000` default / `100_000` hard max pending events | Indexed min-heap check (`RESOURCE_LIMIT_EXCEEDED`). |
 | Same-Timestamp Chain | `10_000` consecutive events at identical `virtualTimeUs` | Deterministic `ZERO_TIME_CYCLE_LIMIT_EXCEEDED` halt. |
-| Total Simulation Events | `1_000_000` events | Deterministic `RESOURCE_LIMIT_EXCEEDED` halt. |
-| Component Queue Depth | `10_000` items/node | Bounded FIFO queue + schema validation ceiling. |
-| Trace Buffer | `100_000` events | Bounded buffer + explicit `traceTruncated` indicator. |
-| Worker CPU Slice | `8 ms` per slice + watchdog abort | Yields cleanly for Pause/Cancel; watchdog kills hung worker and recreates fresh instance. |
+| Total Simulation Events | `250_000` default / `1_000_000` hard max | Deterministic `RESOURCE_LIMIT_EXCEEDED` halt. |
+| Component Queue Depth | `1_000` default / `10_000` hard max items/node | Bounded FIFO queue + schema validation ceiling. |
+| Trace Buffer | `50_000` default / `100_000` hard max events | Bounded buffer/segments + explicit `traceTruncated` indicator. |
+| Worker CPU Slice | `8 ms` per slice (execution & comparison) + watchdog abort | Yields cleanly for Pause/Cancel; watchdog kills hung worker and recreates fresh instance. |
 
 ---
 
