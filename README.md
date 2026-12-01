@@ -4,7 +4,7 @@
 
 A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, reproducing experiments, and evaluating architectural behavior.
 
-> **Repository Status:** `v0.1.0` (Public Technical Preview, Phases P1.1–P1.7) verified on `release/v0.1.0` awaiting final maintainer review before merge to `main`. `v0.0.1` foundation docs merged and tagged (`v0.0.1`, `docs-v1`).
+> **Repository Status:** `v0.1.0` (Genesis — Public Technical Preview) merged to `main` (`3d284eb`, tag `v0.1.0`). Active development for **`v0.2.0` — Divergence** is underway on branch `release/v0.2.0`. `v0.0.1` foundation docs remain tagged (`v0.0.1`, `docs-v1`).
 >
 > **Proprietary / Unlicensed Notice:** This repository is private and currently unlicensed. No open-source license has been granted; do not redistribute, publish, or relicense without explicit written approval from XypherCore.
 
@@ -25,6 +25,7 @@ A deterministic, interactive distributed systems simulation laboratory for model
 - [docs/PRODUCT.md](./docs/PRODUCT.md) — Product vision, target audiences, v0.1.0 scope boundaries, visual identity, and success criteria.
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Package dependency DAG, Worker/UI isolation, state ownership, and confirmed vs recommended architecture.
 - [docs/ENGINE_SPEC.md](./docs/ENGINE_SPEC.md) — Discrete-event engine specification: virtual clock, priority queue, same-timestamp cycle guard, PRNG, external command ordering, and snapshot contracts.
+- [docs/BRANCHING_COMPARISON_SPEC.md](./docs/BRANCHING_COMPARISON_SPEC.md) — `v0.2.0` specification: `SimulationSnapshotV2`, immutable checkpoints, ancestry-shared trace segments, allowlisted branch mutations, and comparative analytics.
 - [docs/COMPONENT_MODELS.md](./docs/COMPONENT_MODELS.md) — Behavioral models, concurrency semantics, modeled mechanics, and intentional abstractions for infrastructure components and future protocol waves.
 - [docs/FAULT_MODEL.md](./docs/FAULT_MODEL.md) — Deterministic fault catalog (`BOTH`/`FORWARD`/`REVERSE` link targeting, node crash/recovery, latency spikes, packet loss) and recovery semantics.
 - [docs/EXPERIMENT_SCHEMA.md](./docs/EXPERIMENT_SCHEMA.md) — Versioned declarative JSON format (`ExperimentDefinitionV1`), validation rules, and definition/trace separation.

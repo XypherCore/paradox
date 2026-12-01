@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-11-30  
-**Active Version:** `v0.1.0` (Public Technical Preview — Phases P1.1–P1.7 Complete, Awaiting Merge Approval)  
-**Active Branch:** `release/v0.1.0`  
-**Repository Baseline:** `v0.0.1` merged to `main` and tagged `v0.0.1` / `docs-v1`; `release/v0.1.0` branched from `main`.
+**Last Updated:** 2026-12-01  
+**Active Version:** `v0.2.0` — Divergence (`release/v0.2.0` — Active)  
+**Active Branch:** `release/v0.2.0`  
+**Repository Baseline:** `v0.1.0` (Genesis) merged to `main` (`3d284eb`, tag `v0.1.0`); `release/v0.2.0` created from `main`.
 
 ---
 
@@ -11,16 +11,35 @@
 
 | Version | Branch | Target Nature | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main`. |
-| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Ready for Review (P1.1–P1.7 Complete)** | All `v0.1.0` phases, Playwright E2E, CSP `_headers`, and release audit complete; awaiting maintainer approval before merge to `main` / tag. |
-| **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Planned** | Depends on `v0.1.0`. |
+| **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main` (`590e341`). |
+| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Merged & Tagged (`v0.1.0` @ `3d284eb`)** | PR #1 merged cleanly; verified `23/23` Vitest (`53/53` tests) and `7/7` E2E on `main`. |
+| **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Active (Phases P2.1–P2.5)** | Branched off `3d284eb` (`v0.1.0`); specs locked in [`BRANCHING_COMPARISON_SPEC.md`](./BRANCHING_COMPARISON_SPEC.md). |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination & Consensus | **Provisional** | Depends on `v0.4.0` and explicit design approval. |
 
 ---
 
-## Current Milestone Log: `v0.1.0` (`release/v0.1.0`)
+## Active Milestone Log: `v0.2.0` (`release/v0.2.0` — Divergence)
+
+### Phase P2.1 — Kernel Snapshot v2 Hardening, Integrity & Determinism Foundation (`Pending`)
+- [ ] Hardened deep-clone & validation across `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `SimulationSnapshotV2`, `snapshotDigest`, `cancelWhere`, and node `downtimeUs` accounting.
+
+### Phase P2.2 — Schema Compatibility, Checkpoints & Branching Core (`Pending`)
+- [ ] `@paradox/branching` checkpoint/branch managers, immutable frozen parent checkpoints, ancestry-shared trace segments, LRU auto-checkpoint eviction, and schema compatibility (`>=0.1.0 <0.3.0`).
+
+### Phase P2.3 — Explicit Branch Mutation Engine & Comparative Analytics (`Pending`)
+- [ ] Allowlisted `BranchMutationBatch` handlers with causal drain/cleanup and deterministic `compareBranches` analytics + first-divergence inspector.
+
+### Phase P2.4 — Worker Protocol Extension & IndexedDB `v2` Workspace Persistence (`Pending`)
+- [ ] Cooperative worker branching/comparison commands, `paradox-studio-db` `v2` atomic multi-store persistence, and `ExperimentWorkspaceBundleV2` JSON IO.
+
+### Phase P2.5 — PARADOX Studio Branching Workbench, Full E2E & Release Docs (`Pending`)
+- [ ] 5-zone UI extensions, `Branch Compare` workbench, Chromium CSP E2E journeys, performance benchmarks, and synchronized `v0.2.0` documentation.
+
+---
+
+## Completed Milestone Archive: `v0.1.0` (`release/v0.1.0`)
 
 ### Phase P1.1 — Workspace Scaffold & Runtime Toolchain Verification (Complete)
 - [x] Root workspace configured: `package.json`, `pnpm-workspace.yaml` (local `.pnpm-store`, `verifyDepsBeforeRun: false`), `.npmrc`, `pnpm-lock.yaml`, `tsconfig.base.json` (no `baseUrl`, explicit `types`), `tsconfig.json`, `eslint.config.mjs` (forbidding non-deterministic/DOM APIs in simulation packages), `vitest.config.ts`.

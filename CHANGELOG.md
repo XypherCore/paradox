@@ -8,7 +8,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-### Added (`v0.1.0` on `release/v0.1.0`)
+### Planned / In Progress (`v0.2.0` — Divergence on `release/v0.2.0`)
+- Established [`docs/BRANCHING_COMPARISON_SPEC.md`](./docs/BRANCHING_COMPARISON_SPEC.md), synchronized architectural documentation discrepancies, and recorded decisions `DEC-012`–`DEC-019` in [`docs/DECISIONS.md`](./docs/DECISIONS.md).
+
+---
+
+## [0.1.0] — 2026-12-01 (Genesis — Public Technical Preview)
+
+### Added (`v0.1.0` merged to `main` @ `3d284eb`, tag `v0.1.0`)
 - **Phase P1.7 (E2E Browser Verification, Security Audit & Preview Readiness):**
   - Security & Hosting: Added Cloudflare Pages [`_headers`](packages/studio/public/_headers) (`connect-src 'none'`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`) and build-only CSP `<meta>` fallback + `vite preview` CSP enforcement in [`vite.config.ts`](packages/studio/vite.config.ts).
   - Eliminated Zod v4 `Function("")` JIT feature probes via `z.config({ jitless: true })` in `@paradox/schema`, replaced static component inline styles with CSS classes in `studio.css`, fixed `FaultInjectionPanel` target selection sync with canvas selection, and preserved React Flow `measured` dimensions & object identity in `TopologyCanvas.tsx` (fixing canvas blanking during node drags).

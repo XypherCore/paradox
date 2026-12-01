@@ -110,26 +110,34 @@ PARADOX strictly separates **deterministic simulation outcomes** from **nondeter
 
 ## 7. Checkpoint State Contract (`SimulationSnapshot`)
 
-Although timeline branching UI arrives in `v0.2.0`, `@paradox/core` designs full serializable state into `v0.1.0` from Day 1 (tested via mid-run snapshot/restore equivalence):
+Although timeline branching arrives in `v0.2.0` ([`BRANCHING_COMPARISON_SPEC.md`](./BRANCHING_COMPARISON_SPEC.md)), `@paradox/core` designed full serializable state into `v0.1.0` from Day 1 (`snapshotFormatVersion: 1`, capturing links inside `componentsState`):
 
 ```ts
+// v0.1.0 baseline (snapshotFormatVersion: 1); superseded in v0.2.0 by SimulationSnapshotV2
 export interface SimulationSnapshot {
   readonly snapshotFormatVersion: 1;
   readonly engineVersion: string;
   readonly experimentSchemaVersion: string;
+  readonly masterSeed: string | number;
   readonly virtualTimeUs: SimTimeUs;
   readonly lastProcessedSeq: number;
   readonly nextEventSeq: number;
   readonly nextEntitySeq: number;
+  readonly nextCommandSeq: number;
+  readonly eventsProcessed: number;
   readonly sameTimestampEventCount: number;
-  readonly prngStates: Record<string, readonly [number, number, number, number]>;
-  readonly pendingEvents: readonly SerializedScheduledEvent[];
-  readonly componentsState: Record<string, unknown>;
-  readonly linksState: Record<string, unknown>;
-  readonly metricsState: unknown;
+  readonly runStatus: RunStatus;
+  readonly prngStates: Readonly<Record<string, readonly [number, number, number, number]>>;
+  readonly pendingEvents: readonly SimulationEvent[];
+  readonly componentsState: Readonly<Record<string, unknown>>; // includes BidirectionalNetworkLink components
   readonly recordedCommands: readonly RecordedCommand[];
+  readonly replayCursor: number;
+  readonly traceState: unknown;
+  readonly metricsState: unknown;
 }
 ```
+
+> **Note (`v0.2.0` — Divergence):** `v0.2.0` upgrades snapshots to `SimulationSnapshotV2` (`snapshotFormatVersion: 2`, `engineVersion: "0.2.0"`), adding SHA-256 `snapshotDigest` integrity verification, self-contained `effectiveConfig`, `branchMutationsApplied`, and decoupled `traceAnchor` metadata while excluding bulk trace logs; see [`docs/BRANCHING_COMPARISON_SPEC.md`](./BRANCHING_COMPARISON_SPEC.md).
 
 ### Cross-Version Snapshot Compatibility Policy
 - **Explicit Non-Promise:** `SimulationSnapshot` instances are strictly bound to exact matching `engineVersion` and `snapshotFormatVersion`. **No cross-version snapshot compatibility is promised** across different engine releases (`v0.1.0` -> `v0.2.0` -> `v0.3.0`). Restoring an incompatible snapshot throws `ParadoxError('INCOMPATIBLE_SNAPSHOT_VERSION')`.
@@ -145,7 +153,7 @@ export interface SimulationSnapshot {
 - `@paradox/trace` maintains bidirectional indices enabling instant root-cause ancestor walks and downstream impact trees.
 
 ### Canonical Trace & State Digest
-- Serializes keys sorted lexicographically (`canonicalStringify`) and hashes via SHA-256 (`crypto.subtle.digest` in browser/Node 24 or deterministic pure-TS SHA-256 fallback inside zero-dep `@paradox/trace` so Node and browser workers share identical hashing code!).
+- Serializes keys sorted lexicographically (`canonicalStringify`) and hashes via deterministic pure-TS FIPS 180-4 SHA-256 (`sha256Hex` in zero-dep [`@paradox/core/src/canonical.ts`](../packages/core/src/canonical.ts), reused by `@paradox/trace/src/digest.ts`) so Node and browser workers execute identical synchronous hashing code.
 
 ### Concrete Resource Limits & Engineering Justifications
 
