@@ -23,5 +23,6 @@ export interface TraceStoreSnapshot {
   readonly nextTraceSeq: number;
   readonly traceTruncated: boolean;
   readonly truncatedCount: number;
+  readonly tracePrefixDigest?: string;
   readonly events: readonly TraceEvent[];
 }

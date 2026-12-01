@@ -2,6 +2,8 @@ import {
   EventPriority,
   ParadoxError,
   addSimTimeUs,
+  assertSafeJsonStructure,
+  deepCloneJson,
   msToUs,
   usToMs,
   type RecordedCommand,
@@ -19,6 +21,7 @@ import {
 } from "@paradox/faults";
 import {
   NODE_DELIVERY_EVENT_KIND,
+  cloneAndValidateEnvelope,
   type InFlightMessageTelemetry,
   type LinkDirectionTelemetry,
   type LinkTelemetrySnapshot,
@@ -75,6 +78,35 @@ interface LinkSerializedSnapshot {
   forward: DirectionRuntimeState;
   reverse: DirectionRuntimeState;
   inFlight: InFlightPacket[];
+  pendingCommandRestoreIds: string[];
+}
+
+function validateDirectionState(raw: unknown, label: string): DirectionRuntimeState {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ParadoxError("INVALID_STATE", `Malformed direction state in snapshot for ${label}`);
+  }
+  const d = deepCloneJson(raw) as Partial<DirectionRuntimeState>;
+  if (
+    (d.connectivity !== "CONNECTED" && d.connectivity !== "DISCONNECTED") ||
+    typeof d.baseLatencyUs !== "number" ||
+    !Number.isFinite(d.baseLatencyUs) ||
+    d.baseLatencyUs < 0 ||
+    typeof d.jitterUs !== "number" ||
+    !Number.isFinite(d.jitterUs) ||
+    d.jitterUs < 0 ||
+    typeof d.basePacketLossRate !== "number" ||
+    !Number.isFinite(d.basePacketLossRate) ||
+    d.basePacketLossRate < 0 ||
+    d.basePacketLossRate > 1 ||
+    typeof d.preserveFifoOrder !== "boolean" ||
+    !Number.isSafeInteger(d.lastDeliverAtUs) ||
+    (d.lastDeliverAtUs as number) < 0 ||
+    !Array.isArray(d.latencySpikes) ||
+    !Array.isArray(d.packetLossOverrides)
+  ) {
+    throw new ParadoxError("INVALID_STATE", `Invalid direction fields in snapshot for ${label}`);
+  }
+  return d as DirectionRuntimeState;
 }
 
 const LINK_DELIVER_EVENT = "paradox.link.deliver_packet" as const;
@@ -117,6 +149,7 @@ export class BidirectionalNetworkLinkComponent implements SimulationComponent, N
   private forward: DirectionRuntimeState;
   private reverse: DirectionRuntimeState;
   private readonly inFlight = new Map<string, InFlightPacket>();
+  private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: BidirectionalNetworkLinkOptions) {
     this.id = options.id;
@@ -209,6 +242,7 @@ export class BidirectionalNetworkLinkComponent implements SimulationComponent, N
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
     if (event.kind === FAULT_EVENT_KIND) {
+      this.pendingCommandRestoreIds.delete(event.eventId);
       this.applyFault(event.payload as FaultDispatchPayload, ctx);
       return;
     }
@@ -252,7 +286,10 @@ export class BidirectionalNetworkLinkComponent implements SimulationComponent, N
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
     const payload = externalCommandToFaultPayload(command);
     this.applyFault(payload, ctx);
-    scheduleCommandRestoreIfNeeded(payload, ctx);
+    const restoreEventId = scheduleCommandRestoreIfNeeded(payload, ctx);
+    if (restoreEventId !== null) {
+      this.pendingCommandRestoreIds.add(restoreEventId);
+    }
   }
 
   public getLinkTelemetry(): LinkTelemetrySnapshot {
@@ -297,42 +334,82 @@ export class BidirectionalNetworkLinkComponent implements SimulationComponent, N
     };
   }
 
+  public getPendingTimerEventIds(): readonly string[] {
+    const ids: string[] = [];
+    for (const pkt of this.inFlight.values()) {
+      ids.push(pkt.deliveryEventId);
+    }
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ids.push(restoreId);
+    }
+    return ids;
+  }
+
   public snapshot(): LinkSerializedSnapshot {
     return {
-      forward: {
-        ...this.forward,
-        latencySpikes: this.forward.latencySpikes.map((s) => ({ ...s })),
-        packetLossOverrides: this.forward.packetLossOverrides.map((o) => ({ ...o }))
-      },
-      reverse: {
-        ...this.reverse,
-        latencySpikes: this.reverse.latencySpikes.map((s) => ({ ...s })),
-        packetLossOverrides: this.reverse.packetLossOverrides.map((o) => ({ ...o }))
-      },
+      forward: deepCloneJson(this.forward),
+      reverse: deepCloneJson(this.reverse),
       inFlight: [...this.inFlight.values()]
         .sort((a, b) => a.envelope.messageId.localeCompare(b.envelope.messageId))
-        .map((pkt) => ({ ...pkt, envelope: { ...pkt.envelope } }))
+        .map((pkt) => deepCloneJson(pkt)),
+      pendingCommandRestoreIds: [...this.pendingCommandRestoreIds].sort()
     };
   }
 
   public restore(state: unknown): void {
-    const s = state as LinkSerializedSnapshot;
-    if (!s || !s.forward || !s.reverse || !Array.isArray(s.inFlight)) {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", `Invalid NetworkLink snapshot for ${this.id}`);
     }
-    this.forward = {
-      ...s.forward,
-      latencySpikes: s.forward.latencySpikes.map((x) => ({ ...x })),
-      packetLossOverrides: s.forward.packetLossOverrides.map((x) => ({ ...x }))
-    };
-    this.reverse = {
-      ...s.reverse,
-      latencySpikes: s.reverse.latencySpikes.map((x) => ({ ...x })),
-      packetLossOverrides: s.reverse.packetLossOverrides.map((x) => ({ ...x }))
-    };
+    const s = state as Partial<LinkSerializedSnapshot>;
+    if (!Array.isArray(s.inFlight) || !Array.isArray(s.pendingCommandRestoreIds)) {
+      throw new ParadoxError("INVALID_STATE", `Malformed NetworkLink snapshot fields for ${this.id}`);
+    }
+
+    const nextForward = validateDirectionState(s.forward, `${this.id}:forward`);
+    const nextReverse = validateDirectionState(s.reverse, `${this.id}:reverse`);
+
+    const nextInFlight = new Map<string, InFlightPacket>();
+    for (const raw of s.inFlight) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new ParadoxError("INVALID_STATE", `Malformed inFlight packet in NetworkLink snapshot for ${this.id}`);
+      }
+      const pkt = deepCloneJson(raw) as Partial<InFlightPacket>;
+      if (
+        typeof pkt.deliveryEventId !== "string" ||
+        pkt.deliveryEventId.length === 0 ||
+        (pkt.direction !== "FORWARD" && pkt.direction !== "REVERSE") ||
+        !Number.isSafeInteger(pkt.sentAtUs) ||
+        (pkt.sentAtUs as number) < 0 ||
+        !Number.isSafeInteger(pkt.deliverAtUs) ||
+        (pkt.deliverAtUs as number) < 0
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Invalid inFlight packet fields in snapshot for ${this.id}`);
+      }
+      const envelope = cloneAndValidateEnvelope(pkt.envelope, this.id);
+      nextInFlight.set(envelope.messageId, {
+        ...(pkt as InFlightPacket),
+        envelope
+      });
+    }
+
+    const nextRestores = new Set<string>();
+    for (const restoreId of s.pendingCommandRestoreIds) {
+      if (typeof restoreId !== "string" || restoreId.length === 0) {
+        throw new ParadoxError("INVALID_STATE", `Malformed pendingCommandRestoreId in snapshot for ${this.id}`);
+      }
+      nextRestores.add(restoreId);
+    }
+
+    this.forward = nextForward;
+    this.reverse = nextReverse;
     this.inFlight.clear();
-    for (const pkt of s.inFlight) {
-      this.inFlight.set(pkt.envelope.messageId, { ...pkt, envelope: { ...pkt.envelope } });
+    for (const [k, v] of nextInFlight) {
+      this.inFlight.set(k, v);
+    }
+    this.pendingCommandRestoreIds.clear();
+    for (const id of nextRestores) {
+      this.pendingCommandRestoreIds.add(id);
     }
   }
 

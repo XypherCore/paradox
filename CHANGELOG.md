@@ -8,8 +8,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-### Planned / In Progress (`v0.2.0` — Divergence on `release/v0.2.0`)
-- Established [`docs/BRANCHING_COMPARISON_SPEC.md`](./docs/BRANCHING_COMPARISON_SPEC.md), synchronized architectural documentation discrepancies, and recorded decisions `DEC-012`–`DEC-019` in [`docs/DECISIONS.md`](./docs/DECISIONS.md).
+### Added (`v0.2.0` — Divergence on `release/v0.2.0`)
+- **Documentation & Spec Baseline:** Established [`docs/BRANCHING_COMPARISON_SPEC.md`](./docs/BRANCHING_COMPARISON_SPEC.md), synchronized architectural documentation discrepancies, and recorded confirmed decisions `DEC-012`–`DEC-019` in [`docs/DECISIONS.md`](./docs/DECISIONS.md).
+- **Phase P2.1 (Kernel Snapshot v2 Hardening, Integrity & Determinism Foundation):**
+  - `@paradox/core`: Bumped `PARADOX_CORE_VERSION = "0.2.0"` and `SimulationSnapshot` `snapshotFormatVersion: 2` with SHA-256 `snapshotDigest` integrity verification, recursive `deepCloneJson` / `assertSafeJsonStructure` prototype guards, `IndexedEventMinHeap.cancelWhere()`, decoupled `TraceAnchor`, staged atomic `restore()` rollback, referential timer-heap verification, and dynamic branch mutation primitives (`runBranchMutation`, `registerDynamicComponent`, `unregisterDynamicComponent`).
+  - `@paradox/trace`: Added O(1) incremental anchor fingerprinting (`getAnchor`/`restoreAnchor`), `exportEvents()`, `computeStitchedTraceDigest`, deep-cloned restore, and overflow enforcement on restore.
+  - `@paradox/metrics`: Added deterministic component `downtimeUs` / `availabilityPct` / `REMOVED` integration tracking and strict restore validation.
+  - `@paradox/faults` & `@paradox/components`: Tracked fault dispatch/restore timer IDs (`FaultSchedulerComponent`), live link command restore IDs, `getPendingTimerEventIds()`, `cloneAndValidateEnvelope()`, availability reporting, and strict snapshot checks across all 5 component models.
 
 ---
 

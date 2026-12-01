@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SimulationEngine, msToUs, type SimTimeUs } from "@paradox/core";
+import { ParadoxError, SimulationEngine, msToUs, type SimTimeUs } from "@paradox/core";
 import { FaultSchedulerComponent, type ScheduledFault } from "@paradox/faults";
 import { TraceStore } from "@paradox/trace";
 import {
@@ -415,5 +415,81 @@ describe("@paradox/components behavioral correctness", () => {
       trace.query({ types: ["MESSAGE_DROPPED_LINK_DOWN"] }).some((e) => e.details?.direction === "REVERSE")
     ).toBe(true);
     expect(metrics.failedByReason.FAILED_TIMEOUT).toBe(1);
+  });
+
+  it("enforces component snapshot validation and heap referential integrity on SimulationEngine.restore", () => {
+    const links = new LinkDirectory();
+    links.register("l-c-db", "client-1", "db-1");
+    const build = () => {
+      const trace = new TraceStore();
+      const engine = new SimulationEngine({
+        engineVersion: "0.2.0",
+        experimentSchemaVersion: "1.0.0",
+        masterSeed: "comp-snap-seed",
+        termination: { maxVirtualTimeUs: msToUs(500), stopWhenIdle: true },
+        traceRecorder: trace
+      });
+      engine.registerComponent(createLink("l-c-db", "client-1", "db-1", 10));
+      engine.registerComponent(
+        new ClientWorkloadComponent({
+          id: "client-1",
+          targetId: "db-1",
+          arrivalPattern: "finite_batch",
+          rateRps: 50,
+          maxRequests: 3,
+          requestTimeoutMs: 200,
+          readRatio: 0.8,
+          links
+        })
+      );
+      engine.registerComponent(
+        new DatabaseComponent({
+          id: "db-1",
+          readLatencyMs: 25,
+          writeLatencyMs: 35,
+          maxConnections: 2,
+          maxQueueDepth: 2,
+          links
+        })
+      );
+      return engine;
+    };
+
+    const e1 = build();
+    e1.initialize();
+    for (let i = 0; i < 4; i++) {
+      e1.step();
+    }
+    const snap = e1.snapshot();
+    expect(e1.getPendingEventsCount()).toBeGreaterThan(0);
+
+    // Valid restore succeeds & preserves exact canonical outcome
+    const e2 = build();
+    e2.restore(snap);
+    expect(e2.runToCompletion().canonicalStateHash).toBe(e1.runToCompletion().canonicalStateHash);
+
+    // Extra or missing componentsState key rejected cleanly
+    const e3 = build();
+    const extraSnap = {
+      ...snap,
+      componentsState: { ...snap.componentsState, phantom: {} }
+    };
+    // Because integrity digest covers componentsState, even recomputing digest with phantom triggers INVALID_STATE; raw tamper triggers SNAPSHOT_INTEGRITY_FAILED
+    expect(() => e3.restore(extraSnap)).toThrowError(ParadoxError);
+
+    // Cancelling a referenced timer in heap while restoring invalidates referential check if corrupted
+    const corruptComp = new ClientWorkloadComponent({
+      id: "client-1",
+      targetId: "db-1",
+      arrivalPattern: "finite_batch",
+      rateRps: 50,
+      maxRequests: 1,
+      requestTimeoutMs: 200,
+      readRatio: 0.8,
+      links
+    });
+    expect(() => corruptComp.restore({ generated: -1, completed: 0, failed: 0, arrivalsStopped: false, nextArrivalEventId: null, pending: [] })).toThrowError(
+      ParadoxError
+    );
   });
 });

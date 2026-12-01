@@ -7,7 +7,7 @@ import {
   type SimulationContext,
   type SimulationEvent
 } from "@paradox/core";
-import { TraceStore, computeTraceDigest } from "@paradox/trace";
+import { TraceStore, computeStitchedTraceDigest, computeTraceDigest } from "@paradox/trace";
 import { MetricsCollector } from "../src/index.js";
 
 class IntegratedNode implements SimulationComponent {
@@ -128,13 +128,14 @@ describe("core + trace + metrics integration", () => {
       split.engine.step();
     }
     const snap = split.engine.snapshot();
+    const splitPrefix = split.trace.exportEvents(1, snap.traceAnchor.nextTraceSeq - 1);
 
     const resumed = setupIntegrated();
     resumed.engine.restore(snap);
     const outResumed = resumed.engine.runToCompletion();
 
     expect(outResumed.canonicalStateHash).toBe(outFull.canonicalStateHash);
-    expect(computeTraceDigest(resumed.trace)).toBe(computeTraceDigest(full.trace));
+    expect(computeStitchedTraceDigest(splitPrefix, resumed.trace)).toBe(computeTraceDigest(full.trace));
     expect(resumed.metrics.getSummary(outResumed.virtualTimeUs)).toEqual(summaryFull);
   });
 });

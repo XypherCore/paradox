@@ -177,7 +177,8 @@ export function hydrateExperiment(
           routingPolicy: nodeDef.config.routingPolicy,
           healthCheck: nodeDef.config.healthCheck,
           noHealthyBackendPolicy: nodeDef.config.noHealthyBackendPolicy,
-          links: linkDirectory
+          links: linkDirectory,
+          metricsSink: metrics
         });
         break;
       case "app_server":

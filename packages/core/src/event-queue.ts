@@ -1,3 +1,4 @@
+import { deepCloneJson } from "./canonical.js";
 import { ParadoxError } from "./errors.js";
 import type { SimulationEvent } from "./types.js";
 
@@ -106,22 +107,54 @@ export class IndexedEventMinHeap {
     this.indexById.clear();
   }
 
+  public toArray(): readonly SimulationEvent[] {
+    return [...this.heap];
+  }
+
+  public cancelWhere(predicate: (event: SimulationEvent) => boolean): SimulationEvent[] {
+    const matched = this.heap.filter(predicate).sort(compareSimulationEvents);
+    for (const ev of matched) {
+      this.cancel(ev.eventId);
+    }
+    return matched.map((ev) => deepCloneJson(ev));
+  }
+
   /**
    * Exports pending events in canonical sorted order so snapshots are independent of heap memory layout.
    */
   public snapshot(): SimulationEvent[] {
-    return [...this.heap].sort(compareSimulationEvents);
+    return [...this.heap].sort(compareSimulationEvents).map((ev) => deepCloneJson(ev));
   }
 
   public restore(events: readonly SimulationEvent[]): void {
     this.clear();
+    if (!Array.isArray(events)) {
+      throw new ParadoxError("INVALID_STATE", "Snapshot pendingEvents must be an array");
+    }
     if (events.length > this.maxCapacity) {
       throw new ParadoxError(
         "RESOURCE_LIMIT_EXCEEDED",
         `Snapshot pending events (${String(events.length)}) exceed capacity (${String(this.maxCapacity)})`
       );
     }
-    for (const ev of events) {
+    for (const rawEv of events as readonly unknown[]) {
+      if (!rawEv || typeof rawEv !== "object" || Array.isArray(rawEv)) {
+        throw new ParadoxError("INVALID_STATE", "Invalid pending event entry in snapshot");
+      }
+      const ev = deepCloneJson(rawEv as SimulationEvent);
+      if (
+        typeof ev.eventId !== "string" ||
+        ev.eventId.length === 0 ||
+        typeof ev.kind !== "string" ||
+        typeof ev.targetComponentId !== "string" ||
+        !Number.isSafeInteger(ev.seq) ||
+        ev.seq < 1 ||
+        !Number.isSafeInteger(ev.timestampUs) ||
+        ev.timestampUs < 0 ||
+        !Number.isSafeInteger(ev.priority)
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Malformed pending event in snapshot: ${String(ev.eventId)}`);
+      }
       if (this.indexById.has(ev.eventId)) {
         throw new ParadoxError("INVALID_STATE", `Duplicate eventId in snapshot: ${ev.eventId}`);
       }

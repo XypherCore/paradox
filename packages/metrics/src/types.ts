@@ -32,11 +32,14 @@ export interface LatencySummary {
 
 export interface ComponentMetricSummary {
   readonly componentId: string;
+  readonly availability: "HEALTHY" | "CRASHED" | "REMOVED";
   readonly activeSlots: number;
   readonly maxConcurrency: number;
   readonly queueDepth: number;
   readonly maxQueueDepth: number;
   readonly utilization: number;
+  readonly downtimeMs: number;
+  readonly availabilityPct: number;
 }
 
 export interface TimeSeriesPoint {
@@ -125,5 +128,13 @@ export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [
     windowDescription: "Time-weighted integration over [0, t]",
     denominator: "maxConcurrency * t (0 when t == 0)",
     incompleteRequestPolicy: "Active in-flight processing slots count toward utilization while held."
+  },
+  {
+    id: "availabilityPct",
+    name: "Component Availability",
+    unit: "ratio (0..1)",
+    windowDescription: "Time-weighted HEALTHY duration over [startedAtUs, activeEndUs]",
+    denominator: "Component active lifetime in virtual microseconds (1.0 when span == 0)",
+    incompleteRequestPolicy: "CRASHED intervals count toward downtimeUs until RECOVER or branch removal."
   }
 ] as const;

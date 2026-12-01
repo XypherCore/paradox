@@ -7,7 +7,7 @@ export {
   usToMs,
   type SimTimeUs
 } from "./clock.js";
-export { canonicalStringify, sha256Hex } from "./canonical.js";
+export { assertSafeJsonStructure, canonicalStringify, deepCloneJson, sha256Hex } from "./canonical.js";
 export {
   SimulationEngine,
   type BatchResult,
@@ -39,12 +39,15 @@ export {
   type SimulationContext,
   type SimulationEvent,
   type SimulationSnapshot,
+  type SnapshotIntegrity,
   type TerminationCondition,
+  type TraceAnchor,
   type TraceEventInput,
   type TraceRecorder
 } from "./types.js";
 
-export const PARADOX_CORE_VERSION = "0.1.0" as const;
+export const PARADOX_CORE_VERSION = "0.2.0" as const;
+export const PARADOX_SNAPSHOT_FORMAT_VERSION = 2 as const;
 
 export const CORE_BOUNDARY = {
   packageName: "@paradox/core",

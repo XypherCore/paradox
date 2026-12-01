@@ -2,6 +2,8 @@ import {
   EventPriority,
   ParadoxError,
   addSimTimeUs,
+  assertSafeJsonStructure,
+  deepCloneJson,
   msToUs,
   type RecordedCommand,
   type SimulationComponent,
@@ -15,6 +17,7 @@ import {
 } from "@paradox/faults";
 import {
   NODE_DELIVERY_EVENT_KIND,
+  cloneAndValidateEnvelope,
   sendOverLink,
   type LinkDirectory,
   type NetworkEnvelope,
@@ -89,6 +92,7 @@ export class ApplicationServerComponent implements SimulationComponent {
 
   public init(ctx: SimulationContext): void {
     this.reportMetrics(ctx);
+    this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, this.availability);
   }
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
@@ -128,29 +132,75 @@ export class ApplicationServerComponent implements SimulationComponent {
     };
   }
 
+  public getPendingTimerEventIds(): readonly string[] {
+    const ids: string[] = [];
+    for (const slot of this.activeSlots.values()) {
+      if (slot.workTimerId !== undefined) ids.push(slot.workTimerId);
+      if (slot.downstreamTimeoutId !== undefined) ids.push(slot.downstreamTimeoutId);
+    }
+    return ids;
+  }
+
   public snapshot(): AppServerSerializedSnapshot {
     return {
       availability: this.availability,
       generation: this.generation,
       activeSlots: [...this.activeSlots.values()]
         .sort((a, b) => a.requestId.localeCompare(b.requestId))
-        .map((slot) => ({ ...slot, envelope: { ...slot.envelope } })),
-      queue: this.queue.map((env) => ({ ...env }))
+        .map((slot) => deepCloneJson(slot)),
+      queue: this.queue.map((env) => deepCloneJson(env))
     };
   }
 
   public restore(state: unknown): void {
-    const s = state as AppServerSerializedSnapshot;
-    if (!s || !Array.isArray(s.activeSlots) || !Array.isArray(s.queue)) {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", `Invalid ApplicationServer snapshot for ${this.id}`);
     }
-    this.availability = s.availability;
-    this.generation = s.generation;
-    this.activeSlots.clear();
-    for (const slot of s.activeSlots) {
-      this.activeSlots.set(slot.requestId, { ...slot, envelope: { ...slot.envelope } });
+    const s = state as Partial<AppServerSerializedSnapshot>;
+    if (
+      (s.availability !== "HEALTHY" && s.availability !== "CRASHED") ||
+      !Number.isSafeInteger(s.generation) ||
+      (s.generation as number) < 1 ||
+      !Array.isArray(s.activeSlots) ||
+      !Array.isArray(s.queue)
+    ) {
+      throw new ParadoxError("INVALID_STATE", `Malformed ApplicationServer snapshot fields for ${this.id}`);
     }
-    this.queue = s.queue.map((env) => ({ ...env }));
+
+    const nextSlots = new Map<string, ActiveWorkerSlot>();
+    for (const raw of s.activeSlots) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new ParadoxError("INVALID_STATE", `Malformed activeSlot in ApplicationServer snapshot for ${this.id}`);
+      }
+      const slot = deepCloneJson(raw) as Partial<ActiveWorkerSlot>;
+      if (
+        typeof slot.requestId !== "string" ||
+        slot.requestId.length === 0 ||
+        (slot.phase !== "LOCAL_WORK" && slot.phase !== "AWAITING_DB") ||
+        !Number.isSafeInteger(slot.generation) ||
+        (slot.generation as number) < 1 ||
+        (slot.workTimerId !== undefined && typeof slot.workTimerId !== "string") ||
+        (slot.downstreamTimeoutId !== undefined && typeof slot.downstreamTimeoutId !== "string")
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Invalid activeSlot fields in ApplicationServer snapshot for ${this.id}`);
+      }
+      const envelope = cloneAndValidateEnvelope(slot.envelope, this.id);
+      nextSlots.set(slot.requestId, {
+        ...(slot as ActiveWorkerSlot),
+        envelope
+      });
+    }
+
+    const nextQueue = s.queue.map((raw) => cloneAndValidateEnvelope(raw, this.id));
+
+    this.availability = s.availability;
+    this.generation = s.generation as number;
+    this.activeSlots.clear();
+    for (const [k, v] of nextSlots) {
+      this.activeSlots.set(k, v);
+    }
+    this.queue = nextQueue;
   }
 
   public isIdle(): boolean {
@@ -393,6 +443,7 @@ export class ApplicationServerComponent implements SimulationComponent {
   private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
     if (payload.type === "NODE_CRASH" && this.availability !== "CRASHED") {
       this.availability = "CRASHED";
+      this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "CRASHED");
       for (const slot of this.activeSlots.values()) {
         if (slot.workTimerId !== undefined) ctx.cancel(slot.workTimerId);
         if (slot.downstreamTimeoutId !== undefined) ctx.cancel(slot.downstreamTimeoutId);
@@ -429,6 +480,7 @@ export class ApplicationServerComponent implements SimulationComponent {
     } else if (payload.type === "NODE_RECOVER" && this.availability !== "HEALTHY") {
       this.availability = "HEALTHY";
       this.generation += 1;
+      this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "HEALTHY");
       this.reportMetrics(ctx);
       ctx.emitTrace({
         type: "NODE_RECOVERED",

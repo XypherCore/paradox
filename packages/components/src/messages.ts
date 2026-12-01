@@ -1,4 +1,4 @@
-import type { SimTimeUs, SimulationContext } from "@paradox/core";
+import { ParadoxError, deepCloneJson, type SimTimeUs, type SimulationContext } from "@paradox/core";
 
 export type OperationKind = "READ" | "WRITE";
 
@@ -35,6 +35,12 @@ export interface SimulationMetricsSink {
     maxConcurrency: number,
     queueDepth: number
   ): void;
+  recordComponentAvailability?(
+    componentId: string,
+    atTimeUs: SimTimeUs,
+    availability: "HEALTHY" | "CRASHED"
+  ): void;
+  markComponentRemoved?(componentId: string, atTimeUs: SimTimeUs): void;
 }
 
 export interface NodeTelemetrySnapshot {
@@ -93,9 +99,50 @@ export class LinkDirectory {
     return this.pairToLinkId.get(this.pairKey(nodeA, nodeB));
   }
 
+  public unregisterLink(nodeA: string, nodeB: string): boolean {
+    return this.pairToLinkId.delete(this.pairKey(nodeA, nodeB));
+  }
+
   private pairKey(a: string, b: string): string {
     return a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
   }
+}
+
+const VALID_MESSAGE_KINDS: ReadonlySet<string> = new Set([
+  "CLIENT_REQUEST",
+  "CLIENT_RESPONSE",
+  "DB_REQUEST",
+  "DB_RESPONSE",
+  "HEALTH_PROBE",
+  "HEALTH_PROBE_ACK"
+]);
+
+/**
+ * Validates and deep-clones a serialized NetworkEnvelope during snapshot restoration.
+ */
+export function cloneAndValidateEnvelope(raw: unknown, componentLabel: string): NetworkEnvelope {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ParadoxError("INVALID_STATE", `Malformed NetworkEnvelope in snapshot for ${componentLabel}`);
+  }
+  const env = deepCloneJson(raw) as Partial<NetworkEnvelope>;
+  if (
+    typeof env.messageId !== "string" ||
+    env.messageId.length === 0 ||
+    typeof env.kind !== "string" ||
+    !VALID_MESSAGE_KINDS.has(env.kind) ||
+    typeof env.requestId !== "string" ||
+    env.requestId.length === 0 ||
+    (env.operation !== "READ" && env.operation !== "WRITE") ||
+    typeof env.sourceNodeId !== "string" ||
+    env.sourceNodeId.length === 0 ||
+    typeof env.targetNodeId !== "string" ||
+    env.targetNodeId.length === 0 ||
+    typeof env.replyToNodeId !== "string" ||
+    env.replyToNodeId.length === 0
+  ) {
+    throw new ParadoxError("INVALID_STATE", `Invalid NetworkEnvelope fields in snapshot for ${componentLabel}`);
+  }
+  return env as NetworkEnvelope;
 }
 
 export const NODE_DELIVERY_EVENT_KIND = "paradox.node.deliver_message" as const;

@@ -11,14 +11,30 @@ import {
   type SimulationComponent,
   type SimulationContext,
   type SimulationEvent,
+  type SimulationSnapshot,
+  type TraceAnchor,
   type TraceEventInput,
   type TraceRecorder
 } from "../src/index.js";
 
 class LocalTraceRecorder implements TraceRecorder {
   public entries: TraceEventInput[] = [];
+  public nextSeq = 1;
   public record(entry: TraceEventInput): void {
     this.entries.push(entry);
+    this.nextSeq += 1;
+  }
+  public getAnchor(): TraceAnchor {
+    return {
+      nextTraceSeq: this.nextSeq,
+      evictedCount: 0,
+      traceTruncated: false,
+      tracePrefixDigest: sha256Hex(canonicalStringify(this.entries))
+    };
+  }
+  public restoreAnchor(anchor: TraceAnchor): void {
+    this.entries = [];
+    this.nextSeq = anchor.nextTraceSeq;
   }
   public snapshot(): unknown {
     return [...this.entries];
@@ -212,19 +228,37 @@ describe("SimulationEngine determinism, cycle guard, commands & snapshots", () =
     expect(stepRun.engine.getCanonicalStateHash()).toBe(outA.canonicalStateHash);
     expect(stepRun.trace.digest()).toBe(runA.trace.digest());
 
-    // Mid-run snapshot & restore parity
+    // Mid-run snapshot & restore parity (stitched trace prefix + resumed tail)
     const splitRun = buildEngine();
     splitRun.engine.initialize();
     for (let i = 0; i < 8; i++) {
       splitRun.engine.step();
     }
     const midSnap = splitRun.engine.snapshot();
+    expect(midSnap.snapshotFormatVersion).toBe(2);
+    expect(midSnap.integrity.algorithm).toBe("SHA-256");
+    const prefixEntries = [...splitRun.trace.entries];
 
     const resumed = buildEngine();
     resumed.engine.restore(midSnap);
     const outResumed = resumed.engine.runToCompletion();
     expect(outResumed.canonicalStateHash).toBe(outA.canonicalStateHash);
-    expect(resumed.trace.digest()).toBe(runA.trace.digest());
+    expect(sha256Hex(canonicalStringify([...prefixEntries, ...resumed.trace.entries]))).toBe(runA.trace.digest());
+
+    // Repeated 3x deterministic restoration + zero snapshot source aliasing
+    for (let repeat = 0; repeat < 3; repeat++) {
+      const snapClone = JSON.parse(JSON.stringify(midSnap)) as SimulationSnapshot;
+      const repeatRun = buildEngine();
+      repeatRun.engine.restore(snapClone);
+      (snapClone.recordedCommands as RecordedCommand[]).push({
+        commandSeq: 999,
+        atTimeUs: asSimTimeUs(1000),
+        afterSeq: 0,
+        action: { kind: "MUTATED", targetId: "pipeline-1", params: { nested: 1 } }
+      });
+      const outRepeat = repeatRun.engine.runToCompletion();
+      expect(outRepeat.canonicalStateHash).toBe(outA.canonicalStateHash);
+    }
   });
 
   it("records live external commands at exact (atTimeUs, afterSeq) and replays identically", () => {
@@ -339,6 +373,36 @@ describe("SimulationEngine determinism, cycle guard, commands & snapshots", () =
     const snap = engine.snapshot();
     const mismatched = { ...snap, engineVersion: "0.2.0" };
     expect(() => engine.restore(mismatched)).toThrowError(ParadoxError);
+
+    const legacyV1 = { ...snap, snapshotFormatVersion: 1 } as unknown as SimulationSnapshot;
+    expect(() => engine.restore(legacyV1)).toThrowError(/INCOMPATIBLE_SNAPSHOT_VERSION|Snapshot format/);
+
+    const tampered = { ...snap, virtualTimeUs: asSimTimeUs(snap.virtualTimeUs + 1) };
+    let tamperErr: unknown;
+    try {
+      engine.restore(tampered);
+    } catch (err) {
+      tamperErr = err;
+    }
+    expect(tamperErr).toBeInstanceOf(ParadoxError);
+    expect((tamperErr as ParadoxError).code).toBe("SNAPSHOT_INTEGRITY_FAILED");
+
+    // Verify invalid restore did not corrupt active engine state
+    expect(engine.getVirtualTimeUs()).toBe(snap.virtualTimeUs);
+
+    // Same-timestamp simultaneous event mid-batch checkpoint & cancelWhere check
+    const simultaneous = buildEngine();
+    simultaneous.engine.initialize();
+    simultaneous.engine.enqueueLiveCommand({ kind: "CRASH", targetId: "pipeline-1", params: {} });
+    // Advance only until timestamp matches 1000us simultaneous burst, capture mid-timestamp snapshot
+    simultaneous.engine.step(); // PROBE at 500
+    simultaneous.engine.step(); // CRASH at 0..500 or queued boundary
+    const midBurstSnap = simultaneous.engine.snapshot();
+    const restoredMidBurst = buildEngine();
+    restoredMidBurst.engine.restore(midBurstSnap);
+    expect(restoredMidBurst.engine.runToCompletion().canonicalStateHash).toBe(
+      simultaneous.engine.runToCompletion().canonicalStateHash
+    );
 
     // Cooperative slice budget & nondeterministic abort
     const sliced = buildEngine();

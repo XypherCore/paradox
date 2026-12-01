@@ -164,4 +164,79 @@ describe("@paradox/faults scheduler and directional payloads", () => {
       durationMs: 1000
     });
   });
+
+  it("tracks dispatch/restore timer IDs cleanly and rejects past-time fault mutations", () => {
+    const link = new FaultReceiver("link-1", "network_link");
+    const scheduler = new FaultSchedulerComponent([
+      {
+        id: "f-1",
+        atTimeMs: 50,
+        type: "LINK_LATENCY_SPIKE",
+        targetId: "link-1",
+        direction: "BOTH",
+        addedLatencyMs: 25,
+        durationMs: 100
+      },
+      {
+        id: "f-2",
+        atTimeMs: 500,
+        type: "LINK_DISCONNECT",
+        targetId: "link-1",
+        direction: "BOTH"
+      }
+    ]);
+
+    const engine = new SimulationEngine({
+      engineVersion: "0.2.0",
+      experimentSchemaVersion: "1.0.0",
+      masterSeed: "fault-mut-seed"
+    });
+    engine.registerComponent(link);
+    engine.registerComponent(scheduler);
+    engine.initialize();
+
+    expect(scheduler.getPendingTimerEventIds()).toHaveLength(2);
+    // Advance until f-1 fires (and schedules its duration restore at 150ms), while f-2 remains future
+    engine.step();
+    expect(scheduler.hasFired("f-1")).toBe(true);
+    expect(scheduler.hasFired("f-2")).toBe(false);
+    expect(scheduler.getPendingTimerEventIds()).toHaveLength(2); // pending restore for f-1 + f-2 dispatch
+
+    // Snapshot & restore preserves tracked dispatch/restore IDs and fired set
+    const snap = engine.snapshot();
+    const cloned = new SimulationEngine({
+      engineVersion: "0.2.0",
+      experimentSchemaVersion: "1.0.0",
+      masterSeed: "fault-mut-seed"
+    });
+    const linkClone = new FaultReceiver("link-1", "network_link");
+    const schedClone = new FaultSchedulerComponent([]);
+    cloned.registerComponent(linkClone);
+    cloned.registerComponent(schedClone);
+    cloned.restore(snap);
+
+    cloned.runBranchMutation((ctx) => {
+      expect(() =>
+        schedClone.removeFutureFault("f-1", ctx)
+      ).toThrowError(ParadoxError);
+      expect(() =>
+        schedClone.addFutureFault(
+          { id: "f-past", atTimeMs: 10, type: "LINK_DISCONNECT", targetId: "link-1" },
+          ctx
+        )
+      ).toThrowError(ParadoxError);
+      schedClone.removeFutureFault("f-2", ctx);
+      schedClone.addFutureFault(
+        { id: "f-3", atTimeMs: 200, type: "LINK_DISCONNECT", targetId: "link-1", direction: "FORWARD" },
+        ctx
+      );
+    });
+
+    cloned.runToCompletion();
+    expect(linkClone.log.filter((l) => !l.duringWork).map((l) => l.payload.faultId)).toEqual([
+      "f-1",
+      "f-1",
+      "f-3"
+    ]);
+  });
 });

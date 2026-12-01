@@ -3,6 +3,8 @@ import {
   MAX_VIRTUAL_TIME_US,
   ParadoxError,
   addSimTimeUs,
+  assertSafeJsonStructure,
+  deepCloneJson,
   msToUs,
   type SimTimeUs,
   type SimulationComponent,
@@ -49,6 +51,7 @@ interface ClientSerializedSnapshot {
   completed: number;
   failed: number;
   arrivalsStopped: boolean;
+  nextArrivalEventId: string | null;
   pending: PendingRequestEntry[];
 }
 
@@ -84,6 +87,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
   private completed = 0;
   private failed = 0;
   private arrivalsStopped = false;
+  private nextArrivalEventId: string | null = null;
   private readonly pending = new Map<string, PendingRequestEntry>();
 
   public constructor(options: ClientWorkloadOptions) {
@@ -112,6 +116,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
   public init(ctx: SimulationContext): void {
     if (this.maxRequests !== undefined && this.maxRequests <= 0) {
       this.arrivalsStopped = true;
+      this.nextArrivalEventId = null;
       return;
     }
     const deltaUs =
@@ -121,10 +126,11 @@ export class ClientWorkloadComponent implements SimulationComponent {
 
     if (ctx.virtualTimeUs + deltaUs > MAX_VIRTUAL_TIME_US) {
       this.arrivalsStopped = true;
+      this.nextArrivalEventId = null;
       return;
     }
 
-    ctx.schedule({
+    this.nextArrivalEventId = ctx.schedule({
       timestampUs: addSimTimeUs(ctx.virtualTimeUs, deltaUs),
       priority: EventPriority.WORKLOAD_ARRIVAL,
       kind: CLIENT_ARRIVAL_EVENT,
@@ -164,28 +170,75 @@ export class ClientWorkloadComponent implements SimulationComponent {
     };
   }
 
+  public getPendingTimerEventIds(): readonly string[] {
+    const ids: string[] = [];
+    if (this.nextArrivalEventId !== null) {
+      ids.push(this.nextArrivalEventId);
+    }
+    for (const entry of this.pending.values()) {
+      ids.push(entry.timeoutEventId);
+    }
+    return ids;
+  }
+
   public snapshot(): ClientSerializedSnapshot {
     return {
       generated: this.generated,
       completed: this.completed,
       failed: this.failed,
       arrivalsStopped: this.arrivalsStopped,
-      pending: [...this.pending.values()].sort((a, b) => a.requestId.localeCompare(b.requestId))
+      nextArrivalEventId: this.nextArrivalEventId,
+      pending: [...this.pending.values()]
+        .sort((a, b) => a.requestId.localeCompare(b.requestId))
+        .map((p) => deepCloneJson(p))
     };
   }
 
   public restore(state: unknown): void {
-    const s = state as ClientSerializedSnapshot;
-    if (!s || typeof s.generated !== "number" || !Array.isArray(s.pending)) {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", `Invalid Client snapshot for ${this.id}`);
     }
-    this.generated = s.generated;
-    this.completed = s.completed;
-    this.failed = s.failed;
+    const s = state as Partial<ClientSerializedSnapshot>;
+    if (
+      !Number.isSafeInteger(s.generated) ||
+      (s.generated as number) < 0 ||
+      !Number.isSafeInteger(s.completed) ||
+      (s.completed as number) < 0 ||
+      !Number.isSafeInteger(s.failed) ||
+      (s.failed as number) < 0 ||
+      typeof s.arrivalsStopped !== "boolean" ||
+      (s.nextArrivalEventId !== null && typeof s.nextArrivalEventId !== "string") ||
+      !Array.isArray(s.pending)
+    ) {
+      throw new ParadoxError("INVALID_STATE", `Malformed Client snapshot fields for ${this.id}`);
+    }
+    const nextPending = new Map<string, PendingRequestEntry>();
+    for (const raw of s.pending) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new ParadoxError("INVALID_STATE", `Malformed pending request entry for ${this.id}`);
+      }
+      const p = deepCloneJson(raw) as Partial<PendingRequestEntry>;
+      if (
+        typeof p.requestId !== "string" ||
+        p.requestId.length === 0 ||
+        !Number.isSafeInteger(p.sentAtUs) ||
+        (p.sentAtUs as number) < 0 ||
+        typeof p.timeoutEventId !== "string" ||
+        p.timeoutEventId.length === 0
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Invalid pending entry in Client snapshot for ${this.id}`);
+      }
+      nextPending.set(p.requestId, p as PendingRequestEntry);
+    }
+    this.generated = s.generated as number;
+    this.completed = s.completed as number;
+    this.failed = s.failed as number;
     this.arrivalsStopped = s.arrivalsStopped;
+    this.nextArrivalEventId = s.nextArrivalEventId;
     this.pending.clear();
-    for (const p of s.pending) {
-      this.pending.set(p.requestId, { ...p });
+    for (const [k, v] of nextPending) {
+      this.pending.set(k, v);
     }
   }
 
@@ -198,6 +251,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
   }
 
   private handleArrival(event: SimulationEvent, ctx: SimulationContext): void {
+    this.nextArrivalEventId = null;
     if (this.maxRequests !== undefined && this.generated >= this.maxRequests) {
       this.arrivalsStopped = true;
       return;
@@ -254,9 +308,10 @@ export class ClientWorkloadComponent implements SimulationComponent {
     const nextDeltaUs = this.computeNextInterArrivalUs(ctx);
     if (ctx.virtualTimeUs + nextDeltaUs > MAX_VIRTUAL_TIME_US) {
       this.arrivalsStopped = true;
+      this.nextArrivalEventId = null;
       return;
     }
-    ctx.schedule({
+    this.nextArrivalEventId = ctx.schedule({
       timestampUs: addSimTimeUs(ctx.virtualTimeUs, nextDeltaUs),
       priority: EventPriority.WORKLOAD_ARRIVAL,
       kind: CLIENT_ARRIVAL_EVENT,

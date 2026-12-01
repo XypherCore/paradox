@@ -2,6 +2,8 @@ import {
   EventPriority,
   ParadoxError,
   addSimTimeUs,
+  assertSafeJsonStructure,
+  deepCloneJson,
   msToUs,
   type RecordedCommand,
   type SimulationComponent,
@@ -15,6 +17,7 @@ import {
 } from "@paradox/faults";
 import {
   NODE_DELIVERY_EVENT_KIND,
+  cloneAndValidateEnvelope,
   sendOverLink,
   type LinkDirectory,
   type NetworkEnvelope,
@@ -82,6 +85,7 @@ export class DatabaseComponent implements SimulationComponent {
 
   public init(ctx: SimulationContext): void {
     this.reportMetrics(ctx);
+    this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, this.availability);
   }
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
@@ -116,29 +120,69 @@ export class DatabaseComponent implements SimulationComponent {
     };
   }
 
+  public getPendingTimerEventIds(): readonly string[] {
+    return [...this.activeOps.values()].map((op) => op.timerId);
+  }
+
   public snapshot(): DatabaseSerializedSnapshot {
     return {
       availability: this.availability,
       generation: this.generation,
       activeOps: [...this.activeOps.values()]
         .sort((a, b) => a.requestId.localeCompare(b.requestId))
-        .map((op) => ({ ...op, envelope: { ...op.envelope } })),
-      queue: this.queue.map((env) => ({ ...env }))
+        .map((op) => deepCloneJson(op)),
+      queue: this.queue.map((env) => deepCloneJson(env))
     };
   }
 
   public restore(state: unknown): void {
-    const s = state as DatabaseSerializedSnapshot;
-    if (!s || !Array.isArray(s.activeOps) || !Array.isArray(s.queue)) {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", `Invalid Database snapshot for ${this.id}`);
     }
-    this.availability = s.availability;
-    this.generation = s.generation;
-    this.activeOps.clear();
-    for (const op of s.activeOps) {
-      this.activeOps.set(op.requestId, { ...op, envelope: { ...op.envelope } });
+    const s = state as Partial<DatabaseSerializedSnapshot>;
+    if (
+      (s.availability !== "HEALTHY" && s.availability !== "CRASHED") ||
+      !Number.isSafeInteger(s.generation) ||
+      (s.generation as number) < 1 ||
+      !Array.isArray(s.activeOps) ||
+      !Array.isArray(s.queue)
+    ) {
+      throw new ParadoxError("INVALID_STATE", `Malformed Database snapshot fields for ${this.id}`);
     }
-    this.queue = s.queue.map((env) => ({ ...env }));
+
+    const nextOps = new Map<string, ActiveDbOp>();
+    for (const raw of s.activeOps) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new ParadoxError("INVALID_STATE", `Malformed activeOp in Database snapshot for ${this.id}`);
+      }
+      const op = deepCloneJson(raw) as Partial<ActiveDbOp>;
+      if (
+        typeof op.requestId !== "string" ||
+        op.requestId.length === 0 ||
+        !Number.isSafeInteger(op.generation) ||
+        (op.generation as number) < 1 ||
+        typeof op.timerId !== "string" ||
+        op.timerId.length === 0
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Invalid activeOp fields in Database snapshot for ${this.id}`);
+      }
+      const envelope = cloneAndValidateEnvelope(op.envelope, this.id);
+      nextOps.set(op.requestId, {
+        ...(op as ActiveDbOp),
+        envelope
+      });
+    }
+
+    const nextQueue = s.queue.map((raw) => cloneAndValidateEnvelope(raw, this.id));
+
+    this.availability = s.availability;
+    this.generation = s.generation as number;
+    this.activeOps.clear();
+    for (const [k, v] of nextOps) {
+      this.activeOps.set(k, v);
+    }
+    this.queue = nextQueue;
   }
 
   public isIdle(): boolean {
@@ -275,6 +319,7 @@ export class DatabaseComponent implements SimulationComponent {
   private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
     if (payload.type === "NODE_CRASH" && this.availability !== "CRASHED") {
       this.availability = "CRASHED";
+      this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "CRASHED");
       for (const op of this.activeOps.values()) {
         ctx.cancel(op.timerId);
         ctx.emitTrace({
@@ -310,6 +355,7 @@ export class DatabaseComponent implements SimulationComponent {
     } else if (payload.type === "NODE_RECOVER" && this.availability !== "HEALTHY") {
       this.availability = "HEALTHY";
       this.generation += 1;
+      this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "HEALTHY");
       this.reportMetrics(ctx);
       ctx.emitTrace({
         type: "NODE_RECOVERED",

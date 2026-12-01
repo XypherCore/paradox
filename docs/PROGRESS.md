@@ -22,8 +22,12 @@
 
 ## Active Milestone Log: `v0.2.0` (`release/v0.2.0` — Divergence)
 
-### Phase P2.1 — Kernel Snapshot v2 Hardening, Integrity & Determinism Foundation (`Pending`)
-- [ ] Hardened deep-clone & validation across `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `SimulationSnapshotV2`, `snapshotDigest`, `cancelWhere`, and node `downtimeUs` accounting.
+### Phase P2.1 — Kernel Snapshot v2 Hardening, Integrity & Determinism Foundation (`Complete`)
+- [x] Upgraded `@paradox/core` to `PARADOX_CORE_VERSION = "0.2.0"` and `PARADOX_SNAPSHOT_FORMAT_VERSION = 2` (`snapshotFormatVersion: 2`) with SHA-256 `snapshotDigest` integrity envelope (`SNAPSHOT_INTEGRITY_FAILED`), `assertSafeJsonStructure` + `deepCloneJson` prototype-pollution/cycle guards, and decoupled `traceAnchor` (`O(1)` incremental FNV-1a mix + canonical SHA-256 digest without embedding bulk `TraceEvent[]` arrays).
+- [x] Hardened `IndexedEventMinHeap` (`cancelWhere`, `toArray`, deep-cloned event/payload snapshot & restore validation), `SimulationEngine.restore()` (staging validation + rollback safety, `engineVersion`/`experimentSchemaVersion`/`masterSeed` matching, 1-to-1 `componentsState` key verification, timer-ID heap referential checks, `isAtTimestampBoundary()`, dynamic component registration/unregistration, `runBranchMutation`).
+- [x] Hardened `@paradox/trace` (`TraceStore.restore` deep-cloning & overflow enforcement, `getAnchor`/`restoreAnchor`/`exportEvents`, `computeStitchedTraceDigest`, `computeTraceEventsDigest`), `@paradox/metrics` (time-weighted component `downtimeUs` / `availabilityPct` / `REMOVED` freeze & strict snapshot validation), `@paradox/faults` (tracked `scheduledDispatchIds`/`firedFaultIds`/`pendingRestoreIds`, future-only fault edit hooks), and all 5 `@paradox/components` + `LinkDirectory.unregisterLink`.
+- [x] Verification: `pnpm build`, `pnpm typecheck`, `pnpm lint` (0 errors, 0 warnings), and `pnpm test` (`23/23` files, `57/57` tests including 100k+ event benchmark at `1278ms`, 3x repeat restore non-aliasing, tamper rejection, same-timestamp mid-burst restore, and referential checks) all passed cleanly.
+- [x] **Known limitations / deviations at P2.1:** Schema `SUPPORTED_ENGINE_COMPATIBILITY`, `@paradox/branching` checkpoint/branch managers, mutation batch engine, IndexedDB `v2`, and Studio branching UI belong to Phases P2.2–P2.5; workspace `package.json` `"version"` fields stay `"0.1.0"` until `P2.2` lockfile sync.
 
 ### Phase P2.2 — Schema Compatibility, Checkpoints & Branching Core (`Pending`)
 - [ ] `@paradox/branching` checkpoint/branch managers, immutable frozen parent checkpoints, ancestry-shared trace segments, LRU auto-checkpoint eviction, and schema compatibility (`>=0.1.0 <0.3.0`).
