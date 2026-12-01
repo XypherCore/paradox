@@ -20,6 +20,28 @@ export {
   type CheckpointManagerOptions
 } from "./checkpoint-manager.js";
 export {
+  compareBranches,
+  createBranchComparisonSession,
+  findFirstTraceDivergence,
+  type BranchComparisonEntry,
+  type BranchComparisonReport,
+  type BranchComparisonSession,
+  type BranchComparisonWarning,
+  type CompareBranchesInput,
+  type ComparisonMetricSummary,
+  type ComparisonObservationWindow,
+  type ComparisonSliceResult,
+  type ComparisonTimeSeriesPoint,
+  type ComponentComparisonDelta,
+  type DivergenceEventTuple,
+  type FailureReasonDelta,
+  type TraceDivergenceSummary
+} from "./comparison.js";
+export {
+  applyBranchMutationBatch,
+  exportBranchAsExperimentV1
+} from "./mutations.js";
+export {
   captureSnapshotV2,
   computeSnapshotV2Digest,
   deepFreeze,

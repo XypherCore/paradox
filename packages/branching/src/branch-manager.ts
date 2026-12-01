@@ -7,6 +7,7 @@ import {
   type HydratedSimulation
 } from "@paradox/schema";
 import type { CheckpointManager } from "./checkpoint-manager.js";
+import { applyBranchMutationBatch } from "./mutations.js";
 import { verifyAndRestoreSnapshotV2 } from "./snapshot-v2.js";
 import { buildForkBoundary, type TraceLineageStore } from "./trace-lineage.js";
 import {
@@ -291,13 +292,8 @@ export class BranchManager {
     let appliedRecords: readonly BranchMutationRecord[] = [];
 
     if (mutations.length > 0) {
-      if (!input.mutationApplier) {
-        throw new ParadoxError(
-          "INVALID_BRANCH_MUTATION",
-          "Branch mutations requested without a configured mutation applier"
-        );
-      }
-      const applied = input.mutationApplier({
+      const applier = input.mutationApplier ?? applyBranchMutationBatch;
+      const applied = applier({
         sim,
         effectiveConfig,
         mutations,
@@ -346,6 +342,9 @@ export class BranchManager {
       ])
     });
 
+    const forkStatus = sim.engine.getRunStatus();
+    const forkTimeUs = sim.engine.getVirtualTimeUs();
+    const forkEventsProcessed = sim.engine.getEventsProcessed();
     const newBranch: ExperimentBranch = {
       branchId,
       experimentId: parentCkpt.experimentId,
@@ -360,9 +359,20 @@ export class BranchManager {
       branchTraceSegmentIds:
         baseCap.newlySealedSegmentId !== null ? [baseCap.newlySealedSegmentId] : [],
       headCheckpointId: baseCap.checkpoint.checkpointId,
-      status: sim.engine.getRunStatus(),
-      lastVirtualTimeUs: sim.engine.getVirtualTimeUs(),
-      lastEventsProcessed: sim.engine.getEventsProcessed()
+      status: forkStatus,
+      lastVirtualTimeUs: forkTimeUs,
+      lastEventsProcessed: forkEventsProcessed,
+      ...(forkStatus === "COMPLETED_BY_CONDITION" || forkStatus === "ABORTED_LIMIT_EXCEEDED"
+        ? {
+            outcomeSummary: {
+              status: forkStatus,
+              endTimeUs: forkTimeUs,
+              eventsProcessed: forkEventsProcessed,
+              canonicalStateHash: sim.engine.getCanonicalStateHash(),
+              metrics: deepCloneJson(sim.metrics.getSummary(forkTimeUs))
+            }
+          }
+        : {})
     };
 
     this.branches.set(branchId, newBranch);

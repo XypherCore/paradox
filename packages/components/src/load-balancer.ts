@@ -78,12 +78,12 @@ export class LoadBalancerComponent implements SimulationComponent {
   public readonly id: string;
   public readonly kind = "load_balancer";
 
-  private readonly targets: readonly string[];
-  private readonly healthCheckEnabled: boolean;
-  private readonly intervalUs: number;
-  private readonly probeTimeoutUs: number;
-  private readonly unhealthyThreshold: number;
-  private readonly healthyThreshold: number;
+  private targets: string[];
+  private healthCheckEnabled: boolean;
+  private intervalUs: number;
+  private probeTimeoutUs: number;
+  private unhealthyThreshold: number;
+  private healthyThreshold: number;
   private readonly links: LinkDirectory;
   private readonly metricsSink: SimulationMetricsSink | undefined;
 
@@ -276,6 +276,125 @@ export class LoadBalancerComponent implements SimulationComponent {
 
   public isIdle(): boolean {
     return this.activeRoutes.size === 0;
+  }
+
+  /**
+   * Reconfigures load-balancer targets/health-checks while preserving live streaks for retained targets.
+   */
+  public reconfigure(
+    patch: {
+      readonly targets?: readonly string[] | undefined;
+      readonly healthCheck?:
+        | {
+            readonly enabled: boolean;
+            readonly intervalMs: number;
+            readonly timeoutMs: number;
+            readonly unhealthyThreshold: number;
+            readonly healthyThreshold: number;
+          }
+        | undefined;
+    },
+    ctx: SimulationContext
+  ): void {
+    if (patch.targets !== undefined) {
+      const nextTargets = [...patch.targets];
+      const nextSet = new Set(nextTargets);
+      const nextHealth = new Map<string, BackendHealthState>();
+      for (const targetId of nextTargets) {
+        const existing = this.backendHealth.get(targetId);
+        nextHealth.set(
+          targetId,
+          existing
+            ? { ...existing }
+            : { status: "HEALTHY", consecutiveFailures: 0, consecutiveSuccesses: 0 }
+        );
+      }
+      this.backendHealth.clear();
+      for (const [k, v] of nextHealth) {
+        this.backendHealth.set(k, v);
+      }
+      for (const [probeId, probe] of this.activeProbes.entries()) {
+        if (!nextSet.has(probe.targetId)) {
+          ctx.cancel(probe.timeoutEventId);
+          this.activeProbes.delete(probeId);
+        }
+      }
+      this.targets = nextTargets;
+      this.rrCursor = this.targets.length > 0 ? this.rrCursor % this.targets.length : 0;
+    }
+
+    if (patch.healthCheck !== undefined) {
+      if (this.nextProbeTimerId !== null) {
+        ctx.cancel(this.nextProbeTimerId);
+        this.nextProbeTimerId = null;
+      }
+      this.healthCheckEnabled = patch.healthCheck.enabled;
+      this.intervalUs = msToUs(patch.healthCheck.intervalMs);
+      this.probeTimeoutUs = msToUs(patch.healthCheck.timeoutMs);
+      this.unhealthyThreshold = patch.healthCheck.unhealthyThreshold;
+      this.healthyThreshold = patch.healthCheck.healthyThreshold;
+      if (!this.healthCheckEnabled) {
+        for (const probe of this.activeProbes.values()) {
+          ctx.cancel(probe.timeoutEventId);
+        }
+        this.activeProbes.clear();
+      }
+      this.scheduleNextProbeTick(ctx);
+    }
+  }
+
+  /**
+   * Prunes routes/probes targeting a removed backend so upstream clients time out cleanly without stalled routes.
+   */
+  public handleRemovedBackend(backendId: string, ctx: SimulationContext): void {
+    const nextTargets = this.targets.filter((t) => t !== backendId);
+    if (nextTargets.length !== this.targets.length) {
+      this.targets = nextTargets;
+      this.backendHealth.delete(backendId);
+      this.rrCursor = this.targets.length > 0 ? this.rrCursor % this.targets.length : 0;
+    }
+    for (const [probeId, probe] of this.activeProbes.entries()) {
+      if (probe.targetId === backendId) {
+        ctx.cancel(probe.timeoutEventId);
+        this.activeProbes.delete(probeId);
+      }
+    }
+    for (const [requestId, route] of this.activeRoutes.entries()) {
+      if (route.backendId === backendId) {
+        this.activeRoutes.delete(requestId);
+      }
+    }
+  }
+
+  /**
+   * Cancels health probe timers, drops tracked routes, and freezes availability metrics upon node removal.
+   */
+  public onRemoved(ctx: SimulationContext): void {
+    if (this.nextProbeTimerId !== null) {
+      ctx.cancel(this.nextProbeTimerId);
+      this.nextProbeTimerId = null;
+    }
+    for (const probe of this.activeProbes.values()) {
+      ctx.cancel(probe.timeoutEventId);
+    }
+    this.activeProbes.clear();
+    for (const route of this.activeRoutes.values()) {
+      ctx.emitTrace({
+        type: "BRANCH_MUTATION_ENTITY_REMOVED",
+        componentId: this.id,
+        requestId: route.requestId,
+        causalParentEventId: ctx.currentEventId,
+        failureReason: "ENTITY_REMOVED"
+      });
+    }
+    this.activeRoutes.clear();
+    this.metricsSink?.markComponentRemoved?.(this.id, ctx.virtualTimeUs);
+    ctx.emitTrace({
+      type: "BRANCH_MUTATION_ENTITY_REMOVED",
+      componentId: this.id,
+      causalParentEventId: ctx.currentEventId,
+      stateAfter: { removed: true }
+    });
   }
 
   private handleNetworkMessage(envelope: NetworkEnvelope, event: SimulationEvent, ctx: SimulationContext): void {

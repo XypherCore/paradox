@@ -59,11 +59,11 @@ export class DatabaseComponent implements SimulationComponent {
   public readonly id: string;
   public readonly kind = "database";
 
-  private readonly readLatencyUs: number;
-  private readonly writeLatencyUs: number;
-  private readonly jitterUs: number;
-  private readonly maxConnections: number;
-  private readonly maxQueueDepth: number;
+  private readLatencyUs: number;
+  private writeLatencyUs: number;
+  private jitterUs: number;
+  private maxConnections: number;
+  private maxQueueDepth: number;
   private readonly links: LinkDirectory;
   private readonly metricsSink: SimulationMetricsSink | undefined;
 
@@ -189,6 +189,59 @@ export class DatabaseComponent implements SimulationComponent {
     return this.activeOps.size === 0 && this.queue.length === 0;
   }
 
+  /**
+   * Scales DB connections/queue depth: scale-up admits FIFO queue items; scale-down drains naturally.
+   */
+  public reconfigureCapacity(
+    patch: { readonly maxConnections?: number | undefined; readonly maxQueueDepth?: number | undefined },
+    ctx: SimulationContext
+  ): void {
+    if (patch.maxQueueDepth !== undefined) {
+      this.maxQueueDepth = patch.maxQueueDepth;
+    }
+    if (patch.maxConnections !== undefined) {
+      this.maxConnections = patch.maxConnections;
+      while (this.availability === "HEALTHY" && this.activeOps.size < this.maxConnections && this.queue.length > 0) {
+        const next = this.queue.shift()!;
+        this.startOp(next, ctx.currentEventId, ctx);
+      }
+    }
+    this.reportMetrics(ctx);
+  }
+
+  /**
+   * Updates DB latency/jitter settings for subsequent operations.
+   */
+  public reconfigureProcessing(patch: {
+    readonly readLatencyMs?: number | undefined;
+    readonly writeLatencyMs?: number | undefined;
+    readonly latencyJitterMs?: number | undefined;
+  }): void {
+    if (patch.readLatencyMs !== undefined) {
+      this.readLatencyUs = msToUs(patch.readLatencyMs);
+    }
+    if (patch.writeLatencyMs !== undefined) {
+      this.writeLatencyUs = msToUs(patch.writeLatencyMs);
+    }
+    if (patch.latencyJitterMs !== undefined) {
+      this.jitterUs = msToUs(patch.latencyJitterMs);
+    }
+  }
+
+  /**
+   * Cancels active DB op timers, clears queue with causal removal trace events, and freezes component metrics.
+   */
+  public onRemoved(ctx: SimulationContext): void {
+    this.drainActiveAndQueued("ENTITY_REMOVED", "BRANCH_MUTATION_ENTITY_REMOVED", "BRANCH_MUTATION_ENTITY_REMOVED", ctx);
+    this.metricsSink?.markComponentRemoved?.(this.id, ctx.virtualTimeUs);
+    ctx.emitTrace({
+      type: "BRANCH_MUTATION_ENTITY_REMOVED",
+      componentId: this.id,
+      causalParentEventId: ctx.currentEventId,
+      stateAfter: { removed: true }
+    });
+  }
+
   private handleNetworkMessage(envelope: NetworkEnvelope, event: SimulationEvent, ctx: SimulationContext): void {
     if (this.availability === "CRASHED") {
       ctx.emitTrace({
@@ -248,7 +301,7 @@ export class DatabaseComponent implements SimulationComponent {
     });
   }
 
-  private startOp(envelope: NetworkEnvelope, causalEventId: string, ctx: SimulationContext): void {
+  private startOp(envelope: NetworkEnvelope, causalEventId: string | null, ctx: SimulationContext): void {
     const baseUs = envelope.operation === "READ" ? this.readLatencyUs : this.writeLatencyUs;
     const jitterDelta = this.jitterUs > 0 ? ctx.getPrng(this.id).nextInt(0, this.jitterUs + 1) : 0;
     const doneAtUs = addSimTimeUs(ctx.virtualTimeUs, baseUs + jitterDelta);
@@ -308,7 +361,7 @@ export class DatabaseComponent implements SimulationComponent {
       causalParentEventId: event.eventId
     });
 
-    if (this.queue.length > 0 && this.availability === "HEALTHY") {
+    if (this.queue.length > 0 && this.availability === "HEALTHY" && this.activeOps.size < this.maxConnections) {
       const next = this.queue.shift()!;
       this.startOp(next, event.eventId, ctx);
     } else {
@@ -316,33 +369,42 @@ export class DatabaseComponent implements SimulationComponent {
     }
   }
 
+  private drainActiveAndQueued(
+    reason: string,
+    activeTraceType: string,
+    queuedTraceType: string,
+    ctx: SimulationContext
+  ): void {
+    for (const op of this.activeOps.values()) {
+      ctx.cancel(op.timerId);
+      ctx.emitTrace({
+        type: activeTraceType,
+        componentId: this.id,
+        requestId: op.requestId,
+        causalParentEventId: ctx.currentEventId,
+        failureReason: reason
+      });
+    }
+    this.activeOps.clear();
+
+    for (const queued of this.queue) {
+      ctx.emitTrace({
+        type: queuedTraceType,
+        componentId: this.id,
+        requestId: queued.requestId,
+        causalParentEventId: ctx.currentEventId,
+        failureReason: reason
+      });
+    }
+    this.queue = [];
+    this.reportMetrics(ctx);
+  }
+
   private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
     if (payload.type === "NODE_CRASH" && this.availability !== "CRASHED") {
       this.availability = "CRASHED";
       this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "CRASHED");
-      for (const op of this.activeOps.values()) {
-        ctx.cancel(op.timerId);
-        ctx.emitTrace({
-          type: "OPERATION_ABORTED_CRASH",
-          componentId: this.id,
-          requestId: op.requestId,
-          causalParentEventId: ctx.currentEventId,
-          failureReason: "NODE_CRASHED_DROP"
-        });
-      }
-      this.activeOps.clear();
-
-      for (const queued of this.queue) {
-        ctx.emitTrace({
-          type: "REQUEST_LOST_IN_CRASH",
-          componentId: this.id,
-          requestId: queued.requestId,
-          causalParentEventId: ctx.currentEventId,
-          failureReason: "NODE_CRASHED_DROP"
-        });
-      }
-      this.queue = [];
-      this.reportMetrics(ctx);
+      this.drainActiveAndQueued("NODE_CRASHED_DROP", "OPERATION_ABORTED_CRASH", "REQUEST_LOST_IN_CRASH", ctx);
 
       ctx.emitTrace({
         type: "NODE_CRASHED",

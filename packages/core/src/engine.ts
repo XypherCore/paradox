@@ -175,6 +175,10 @@ export class SimulationEngine {
     return !peek || peek.timestampUs > this.virtualTimeUs;
   }
 
+  public peekNextEventTimestampUs(): SimTimeUs | undefined {
+    return this.heap.peekMin()?.timestampUs;
+  }
+
   public registerDynamicComponent(component: SimulationComponent): void {
     if (this.currentEventId !== null) {
       throw new ParadoxError("INVALID_STATE", "Cannot register dynamic component mid-event execution");

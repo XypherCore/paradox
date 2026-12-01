@@ -90,9 +90,12 @@ export interface NetworkTransmitter {
  */
 export class LinkDirectory {
   private readonly pairToLinkId = new Map<string, string>();
+  private readonly removedPairs = new Set<string>();
 
   public register(linkId: string, nodeA: string, nodeB: string): void {
-    this.pairToLinkId.set(this.pairKey(nodeA, nodeB), linkId);
+    const key = this.pairKey(nodeA, nodeB);
+    this.removedPairs.delete(key);
+    this.pairToLinkId.set(key, linkId);
   }
 
   public getLinkId(nodeA: string, nodeB: string): string | undefined {
@@ -100,7 +103,16 @@ export class LinkDirectory {
   }
 
   public unregisterLink(nodeA: string, nodeB: string): boolean {
-    return this.pairToLinkId.delete(this.pairKey(nodeA, nodeB));
+    const key = this.pairKey(nodeA, nodeB);
+    const deleted = this.pairToLinkId.delete(key);
+    if (deleted) {
+      this.removedPairs.add(key);
+    }
+    return deleted;
+  }
+
+  public wasRemoved(nodeA: string, nodeB: string): boolean {
+    return this.removedPairs.has(this.pairKey(nodeA, nodeB));
   }
 
   private pairKey(a: string, b: string): string {
@@ -154,6 +166,27 @@ export function sendOverLink(
 ): void {
   const linkId = links.getLinkId(envelope.sourceNodeId, envelope.targetNodeId);
   if (!linkId) {
+    const isReplyPacket =
+      envelope.kind === "CLIENT_RESPONSE" ||
+      envelope.kind === "DB_RESPONSE" ||
+      envelope.kind === "HEALTH_PROBE_ACK";
+    if (
+      links.wasRemoved(envelope.sourceNodeId, envelope.targetNodeId) ||
+      isReplyPacket ||
+      !ctx.getComponent(envelope.targetNodeId)
+    ) {
+      ctx.emitTrace({
+        type: "BRANCH_MUTATION_PACKET_DROPPED",
+        componentId: envelope.sourceNodeId,
+        targetId: envelope.targetNodeId,
+        requestId: envelope.requestId,
+        messageId: envelope.messageId,
+        causalParentEventId: envelope.causalParentEventId,
+        failureReason: "LINK_REMOVED_DROP",
+        details: { messageKind: envelope.kind }
+      });
+      return;
+    }
     throw new Error(
       `No bidirectional link registered between "${envelope.sourceNodeId}" and "${envelope.targetNodeId}"`
     );
