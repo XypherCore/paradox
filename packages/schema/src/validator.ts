@@ -1,13 +1,16 @@
 import {
   DEFAULT_RESOURCE_LIMITS,
   HARD_RESOURCE_CEILINGS,
+  PARADOX_CORE_VERSION,
   ParadoxError,
+  deepCloneJson,
   msToUs,
   type ResourceLimits
 } from "@paradox/core";
 import {
   EXPERIMENT_SCHEMA_VERSION,
   ExperimentDefinitionV1Schema,
+  SUPPORTED_ENGINE_COMPATIBILITY,
   type ExperimentDefinitionV1,
   type ExperimentLink,
   type ExperimentNode
@@ -15,6 +18,121 @@ import {
 import { safeParseExperimentJson } from "./security.js";
 
 export type ValidationSeverity = "error" | "warning";
+
+export interface EngineCompatibilityAssessment {
+  readonly compatible: boolean;
+  readonly legacyGenesisRange: boolean;
+  readonly exactRuntimeMatch: boolean;
+  readonly declaredRange: string;
+  readonly currentEngineVersion: string;
+  readonly advisoryNotice?: string;
+}
+
+type SemverTuple = readonly [number, number, number];
+
+function parseSemverTuple(raw: string): SemverTuple | null {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(raw.trim());
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function compareSemver(a: SemverTuple, b: SemverTuple): number {
+  if (a[0] !== b[0]) return a[0] - b[0];
+  if (a[1] !== b[1]) return a[1] - b[1];
+  return a[2] - b[2];
+}
+
+function satisfiesRange(version: SemverTuple, rangeExpr: string): boolean | null {
+  const tokens = rangeExpr
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0);
+  if (tokens.length === 0) return null;
+
+  for (const token of tokens) {
+    const m = /^(>=|<=|>|<|=)?(\d+\.\d+\.\d+)$/.exec(token);
+    if (!m) return null;
+    const op = m[1] ?? "=";
+    const target = parseSemverTuple(m[2]!);
+    if (!target) return null;
+    const cmp = compareSemver(version, target);
+    if (op === "=" && cmp !== 0) return false;
+    if (op === ">=" && cmp < 0) return false;
+    if (op === ">" && cmp <= 0) return false;
+    if (op === "<=" && cmp > 0) return false;
+    if (op === "<" && cmp >= 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Evaluates declared engineCompatibility cleanly, distinguishing Genesis v0.1.x imports from native v0.2.x definitions.
+ */
+export function assessExperimentEngineCompatibility(
+  def: Pick<ExperimentDefinitionV1, "engineCompatibility">,
+  currentEngineVersion: string = PARADOX_CORE_VERSION
+): EngineCompatibilityAssessment {
+  const declared = def.engineCompatibility.trim();
+  const engineTuple = parseSemverTuple(currentEngineVersion);
+  if (!engineTuple) {
+    return {
+      compatible: false,
+      legacyGenesisRange: false,
+      exactRuntimeMatch: false,
+      declaredRange: declared,
+      currentEngineVersion
+    };
+  }
+
+  const nativeMatch = satisfiesRange(engineTuple, declared);
+  if (nativeMatch === true) {
+    return {
+      compatible: true,
+      legacyGenesisRange: false,
+      exactRuntimeMatch: true,
+      declaredRange: declared,
+      currentEngineVersion
+    };
+  }
+
+  const v010: SemverTuple = [0, 1, 0];
+  if (nativeMatch === false && satisfiesRange(v010, declared) === true && declared.includes("<0.2.0")) {
+    return {
+      compatible: true,
+      legacyGenesisRange: true,
+      exactRuntimeMatch: false,
+      declaredRange: declared,
+      currentEngineVersion,
+      advisoryNotice: `Experiment declares v0.1.0 compatibility (${declared}). Declarative definition imports cleanly on engine ${currentEngineVersion}, without guaranteeing identical cross-version digests to v0.1.0.`
+    };
+  }
+
+  return {
+    compatible: false,
+    legacyGenesisRange: false,
+    exactRuntimeMatch: false,
+    declaredRange: declared,
+    currentEngineVersion
+  };
+}
+
+/**
+ * Deterministically upgrades a validated Genesis v0.1.0 ExperimentDefinitionV1 metadata range to v0.2.0 compatibility.
+ */
+export function migrateLegacyExperimentToCurrentEngine(def: ExperimentDefinitionV1): ExperimentDefinitionV1 {
+  const cloned = deepCloneJson(def);
+  const compat = assessExperimentEngineCompatibility(cloned);
+  if (!compat.compatible) {
+    throw new ParadoxError(
+      "INVALID_EXPERIMENT_SCHEMA",
+      `Cannot migrate experiment with incompatible engineCompatibility "${cloned.engineCompatibility}"`
+    );
+  }
+  return {
+    ...cloned,
+    engineCompatibility: SUPPORTED_ENGINE_COMPATIBILITY
+  };
+}
 
 export interface ValidationIssue {
   readonly code: string;
@@ -132,6 +250,16 @@ export function validateExperiment(input: unknown): ValidationResult {
   const def = parsed.data;
   const issues: ValidationIssue[] = [];
   const limits = resolveEffectiveLimits(def);
+
+  const engineCompat = assessExperimentEngineCompatibility(def);
+  if (!engineCompat.compatible) {
+    issues.push({
+      code: "UNSUPPORTED_ENGINE_COMPATIBILITY",
+      severity: "error",
+      message: `Experiment engineCompatibility "${def.engineCompatibility}" does not support current engine (${engineCompat.currentEngineVersion})`,
+      fieldPath: "engineCompatibility"
+    });
+  }
 
   if (
     def.termination.maxVirtualTimeMs === undefined &&

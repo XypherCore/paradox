@@ -1,0 +1,27 @@
+{
+  "name": "@paradox/branching",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@paradox/components": "workspace:*",
+    "@paradox/core": "workspace:*",
+    "@paradox/faults": "workspace:*",
+    "@paradox/metrics": "workspace:*",
+    "@paradox/schema": "workspace:*",
+    "@paradox/trace": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

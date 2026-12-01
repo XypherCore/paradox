@@ -1,3 +1,84 @@
+import { ParadoxError } from "./errors.js";
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/**
+ * Validates that an untrusted value is pure finite JSON within max nesting depth and contains no prototype-pollution keys.
+ */
+export function assertSafeJsonStructure(
+  value: unknown,
+  maxDepth = 32,
+  seen: Set<object> = new Set(),
+  depth = 0
+): void {
+  if (depth > maxDepth) {
+    throw new ParadoxError(
+      "INVALID_STATE",
+      `Snapshot structure exceeded max nesting depth (${String(maxDepth)})`
+    );
+  }
+  if (value === null || value === undefined) {
+    return;
+  }
+  if (typeof value === "string" || typeof value === "boolean") {
+    return;
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new ParadoxError("INVALID_STATE", `Non-finite numeric value in snapshot: ${String(value)}`);
+    }
+    return;
+  }
+  if (typeof value !== "object") {
+    throw new ParadoxError("INVALID_STATE", `Unsupported non-JSON type "${typeof value}" in snapshot`);
+  }
+
+  if (seen.has(value)) {
+    throw new ParadoxError("INVALID_STATE", "Circular reference detected in snapshot structure");
+  }
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    const items = value as readonly unknown[];
+    for (let i = 0; i < items.length; i++) {
+      assertSafeJsonStructure(items[i], maxDepth, seen, depth + 1);
+    }
+  } else {
+    const rec = value as Record<string, unknown>;
+    for (const key of Object.keys(rec)) {
+      if (FORBIDDEN_KEYS.has(key)) {
+        throw new ParadoxError("INVALID_STATE", `Forbidden prototype key "${key}" in snapshot`);
+      }
+      assertSafeJsonStructure(rec[key], maxDepth, seen, depth + 1);
+    }
+  }
+
+  seen.delete(value);
+}
+
+/**
+ * Produces a deep, non-aliased structural copy of JSON-compatible values while rejecting prototype keys/cycles.
+ */
+export function deepCloneJson<T>(value: T, maxDepth = 32): T {
+  assertSafeJsonStructure(value, maxDepth);
+  if (value === null || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items = value as readonly unknown[];
+    return items.map((item) => deepCloneJson(item, maxDepth)) as unknown as T;
+  }
+  const src = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(src)) {
+    const v = src[key];
+    if (v !== undefined) {
+      out[key] = deepCloneJson(v, maxDepth);
+    }
+  }
+  return out as T;
+}
+
 /**
  * Serializes any JSON-compatible value deterministically by sorting object keys lexicographically.
  */

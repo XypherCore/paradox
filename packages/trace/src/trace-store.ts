@@ -1,4 +1,14 @@
-import { ParadoxError, type TraceEventInput, type TraceRecorder } from "@paradox/core";
+import {
+  ParadoxError,
+  assertSafeJsonStructure,
+  canonicalStringify,
+  deepCloneJson,
+  fnv1a32,
+  sha256Hex,
+  type TraceAnchor,
+  type TraceEventInput,
+  type TraceRecorder
+} from "@paradox/core";
 import type { TraceEvent, TraceFilter, TraceOverflowPolicy, TraceStoreSnapshot } from "./types.js";
 
 export interface TraceStoreOptions {
@@ -18,6 +28,11 @@ export class TraceStore implements TraceRecorder {
   private nextTraceSeq = 1;
   private traceTruncated = false;
   private truncatedCount = 0;
+  private inheritedPrefixDigest = sha256Hex("");
+  private mixW0 = 0x811c9dc5;
+  private mixW1 = 0x9e3779b9;
+  private mixW2 = 0x85ebca6b;
+  private mixW3 = 0xc2b2ae35;
 
   private readonly byTraceId = new Map<string, TraceEvent>();
   private readonly bySimEventId = new Map<string, TraceEvent[]>();
@@ -67,6 +82,7 @@ export class TraceStore implements TraceRecorder {
 
     this.buffer.push(record);
     this.indexRecord(record);
+    this.mixRecordIntoAnchor(record);
     return record;
   }
 
@@ -188,30 +204,130 @@ export class TraceStore implements TraceRecorder {
     return out;
   }
 
+  public getAnchor(): TraceAnchor {
+    const tracePrefixDigest = sha256Hex(
+      canonicalStringify({
+        inheritedPrefixDigest: this.inheritedPrefixDigest,
+        overflowPolicy: this.overflowPolicy,
+        nextTraceSeq: this.nextTraceSeq,
+        traceTruncated: this.traceTruncated,
+        evictedCount: this.truncatedCount,
+        mixWords: [this.mixW0, this.mixW1, this.mixW2, this.mixW3]
+      })
+    );
+    return {
+      nextTraceSeq: this.nextTraceSeq,
+      evictedCount: this.truncatedCount,
+      traceTruncated: this.traceTruncated,
+      tracePrefixDigest
+    };
+  }
+
+  public restoreAnchor(anchor: TraceAnchor): void {
+    if (
+      !anchor ||
+      typeof anchor !== "object" ||
+      !Number.isSafeInteger(anchor.nextTraceSeq) ||
+      anchor.nextTraceSeq < 1 ||
+      !Number.isSafeInteger(anchor.evictedCount) ||
+      anchor.evictedCount < 0 ||
+      typeof anchor.traceTruncated !== "boolean" ||
+      typeof anchor.tracePrefixDigest !== "string"
+    ) {
+      throw new ParadoxError("INVALID_STATE", "Invalid TraceAnchor payload");
+    }
+    this.clear();
+    this.nextTraceSeq = anchor.nextTraceSeq;
+    this.truncatedCount = anchor.evictedCount;
+    this.traceTruncated = anchor.traceTruncated;
+    this.inheritedPrefixDigest = anchor.tracePrefixDigest;
+  }
+
+  public exportEvents(fromSeqInclusive = 1, toSeqInclusive = Number.MAX_SAFE_INTEGER): readonly TraceEvent[] {
+    const out: TraceEvent[] = [];
+    for (let i = this.head; i < this.buffer.length; i++) {
+      const ev = this.buffer[i]!;
+      if (ev.traceSeq >= fromSeqInclusive && ev.traceSeq <= toSeqInclusive) {
+        out.push(deepCloneJson(ev));
+      }
+    }
+    return out;
+  }
+
   public snapshot(): TraceStoreSnapshot {
+    const anchor = this.getAnchor();
     return {
       maxTraceEvents: this.maxTraceEvents,
       overflowPolicy: this.overflowPolicy,
-      nextTraceSeq: this.nextTraceSeq,
-      traceTruncated: this.traceTruncated,
-      truncatedCount: this.truncatedCount,
-      events: this.getAll()
+      nextTraceSeq: anchor.nextTraceSeq,
+      traceTruncated: anchor.traceTruncated,
+      truncatedCount: anchor.evictedCount,
+      tracePrefixDigest: anchor.tracePrefixDigest,
+      events: this.getAll().map((ev) => deepCloneJson(ev))
     };
   }
 
   public restore(state: unknown): void {
-    if (!state || typeof state !== "object" || !Array.isArray((state as Partial<TraceStoreSnapshot>).events)) {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", "Invalid TraceStore snapshot");
     }
-    const snap = state as TraceStoreSnapshot;
-    const events: readonly TraceEvent[] = snap.events;
+    const snap = state as Partial<TraceStoreSnapshot>;
+    if (
+      !Array.isArray(snap.events) ||
+      !Number.isSafeInteger(snap.nextTraceSeq) ||
+      (snap.nextTraceSeq as number) < 1 ||
+      typeof snap.traceTruncated !== "boolean" ||
+      !Number.isSafeInteger(snap.truncatedCount) ||
+      (snap.truncatedCount as number) < 0
+    ) {
+      throw new ParadoxError("INVALID_STATE", "Malformed TraceStore snapshot metadata");
+    }
+    if (snap.overflowPolicy !== undefined && snap.overflowPolicy !== this.overflowPolicy) {
+      throw new ParadoxError(
+        "INVALID_STATE",
+        `TraceStore overflowPolicy mismatch (${String(snap.overflowPolicy)} vs ${this.overflowPolicy})`
+      );
+    }
+
     this.clear();
-    this.nextTraceSeq = snap.nextTraceSeq;
+    this.nextTraceSeq = snap.nextTraceSeq as number;
     this.traceTruncated = snap.traceTruncated;
-    this.truncatedCount = snap.truncatedCount;
-    for (const ev of events) {
+    this.truncatedCount = snap.truncatedCount as number;
+    if (typeof snap.tracePrefixDigest === "string" && /^[0-9a-f]{64}$/.test(snap.tracePrefixDigest)) {
+      this.inheritedPrefixDigest = snap.tracePrefixDigest;
+    }
+
+    for (const rawEv of snap.events as readonly unknown[]) {
+      if (!rawEv || typeof rawEv !== "object" || Array.isArray(rawEv)) {
+        throw new ParadoxError("INVALID_STATE", "Invalid TraceEvent entry in snapshot");
+      }
+      const ev = deepCloneJson(rawEv as TraceEvent);
+      if (
+        typeof ev.traceId !== "string" ||
+        !Number.isSafeInteger(ev.traceSeq) ||
+        ev.traceSeq < 1 ||
+        typeof ev.eventId !== "string" ||
+        !Number.isSafeInteger(ev.virtualTimeUs) ||
+        ev.virtualTimeUs < 0 ||
+        typeof ev.type !== "string" ||
+        typeof ev.componentId !== "string"
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Malformed TraceEvent in snapshot: ${String(ev.traceId)}`);
+      }
+      if (this.size >= this.maxTraceEvents) {
+        if (this.overflowPolicy === "HALT_ON_LIMIT") {
+          throw new ParadoxError(
+            "RESOURCE_LIMIT_EXCEEDED",
+            `Restored trace buffer exceeded hard limit (${String(this.maxTraceEvents)})`,
+            { maxTraceEvents: this.maxTraceEvents }
+          );
+        }
+        this.evictOldest();
+      }
       this.buffer.push(ev);
       this.indexRecord(ev);
+      this.mixRecordIntoAnchor(ev);
     }
   }
 
@@ -221,10 +337,22 @@ export class TraceStore implements TraceRecorder {
     this.nextTraceSeq = 1;
     this.traceTruncated = false;
     this.truncatedCount = 0;
+    this.inheritedPrefixDigest = sha256Hex("");
+    this.mixW0 = 0x811c9dc5;
+    this.mixW1 = 0x9e3779b9;
+    this.mixW2 = 0x85ebca6b;
+    this.mixW3 = 0xc2b2ae35;
     this.byTraceId.clear();
     this.bySimEventId.clear();
     this.childrenByParentSimEventId.clear();
     this.byRequestId.clear();
+  }
+
+  private mixRecordIntoAnchor(record: TraceEvent): void {
+    this.mixW0 = (Math.imul(this.mixW0 ^ record.traceSeq, 0x01000193) + fnv1a32(record.type)) >>> 0;
+    this.mixW1 = (Math.imul(this.mixW1 ^ record.seq, 0x85ebca6b) + fnv1a32(record.componentId)) >>> 0;
+    this.mixW2 = (Math.imul(this.mixW2 ^ (record.virtualTimeUs | 0), 0xc2b2ae35) + fnv1a32(record.eventId)) >>> 0;
+    this.mixW3 = (Math.imul(this.mixW3 ^ this.mixW0, 0x27d4eb2f) ^ fnv1a32(record.failureReason ?? "")) >>> 0;
   }
 
   private indexRecord(record: TraceEvent): void {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ParadoxError, asSimTimeUs } from "@paradox/core";
-import { TraceStore, computeTraceDigest } from "../src/index.js";
+import { TraceStore, computeStitchedTraceDigest, computeTraceDigest } from "../src/index.js";
 
 describe("@paradox/trace causal ledger & ring buffer", () => {
   it("indexes multi-record simulation events and reconstructs causal chains", () => {
@@ -108,5 +108,56 @@ describe("@paradox/trace causal ledger & ring buffer", () => {
         causalParentEventId: null
       })
     ).toThrowError(ParadoxError);
+  });
+
+  it("deep-clones restored events, enforces maxTraceEvents overflow, and stitches anchor segments identically", () => {
+    const full = new TraceStore({ maxTraceEvents: 10 });
+    for (let i = 1; i <= 5; i++) {
+      full.record({
+        eventId: `ev-${String(i)}`,
+        seq: i,
+        virtualTimeUs: asSimTimeUs(i * 100),
+        type: "EVENT",
+        componentId: "app-1",
+        causalParentEventId: null,
+        details: { step: i }
+      });
+    }
+
+    const snap = full.snapshot();
+    // Mutate snapshot object in-place — restored copy must stay completely isolated
+    const restored = new TraceStore({ maxTraceEvents: 10 });
+    restored.restore(snap);
+    (snap.events[0]!.details as Record<string, unknown>).step = 999;
+    expect(restored.getById("tr-1")?.details?.step).toBe(1);
+
+    // Enforces overflow limit during restore
+    const tiny = new TraceStore({ maxTraceEvents: 2, overflowPolicy: "RING_BUFFER" });
+    tiny.restore({ ...snap, maxTraceEvents: 2 });
+    expect(tiny.size).toBe(2);
+    expect(tiny.isTruncated).toBe(true);
+
+    // Anchor continuation + segment stitching matches full digest identically
+    const prefix = full.exportEvents(1, 3);
+    const delta = new TraceStore({ maxTraceEvents: 10 });
+    delta.restoreAnchor({
+      nextTraceSeq: 4,
+      evictedCount: 0,
+      traceTruncated: false,
+      tracePrefixDigest: full.getAnchor().tracePrefixDigest
+    });
+    for (let i = 4; i <= 5; i++) {
+      delta.record({
+        eventId: `ev-${String(i)}`,
+        seq: i,
+        virtualTimeUs: asSimTimeUs(i * 100),
+        type: "EVENT",
+        componentId: "app-1",
+        causalParentEventId: null,
+        details: { step: i }
+      });
+    }
+    expect(delta.getAll().map((e) => e.traceSeq)).toEqual([4, 5]);
+    expect(computeStitchedTraceDigest(prefix, delta)).toBe(computeTraceDigest(full));
   });
 });

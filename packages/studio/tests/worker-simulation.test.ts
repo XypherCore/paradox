@@ -295,4 +295,88 @@ describe("Studio simulation worker & RPC client", () => {
     expect(abortSpy).toHaveBeenCalledTimes(1);
     client.dispose();
   });
+
+  it("supports ON_FAULT_INJECTION pre-fault auto-checkpoints, fork-and-mutate, stitched causal trace & sliced COMPARE_BRANCHES", async () => {
+    const expDef: ExperimentDefinitionV1 = {
+      ...LAB_DB_SATURATION_CASCADE.definition,
+      termination: { maxVirtualTimeMs: 4500, stopWhenIdle: true }
+    };
+    const snapshots: SimulationTelemetrySnapshot[] = [];
+    const client = new SimulationWorkerClient({
+      workerFactory: () => new SimulationWorker(),
+      heartbeatIntervalMs: 0,
+      onTelemetry: (s) => snapshots.push(s)
+    });
+
+    try {
+      await client.initExperiment(expDef);
+      await client.setAutoCheckpointPolicy({ mode: "ON_FAULT_INJECTION" });
+      await client.run("MAX");
+      const trunkDone = await waitForTelemetry(snapshots, (s) => s.runStatus === "COMPLETED_BY_CONDITION");
+
+      // Should have auto-captured pre-fault checkpoint right before fault-db-latency-spike @ 2000ms
+      const autoPreFault = trunkDone.checkpoints.find((c) => c.kind === "AUTO");
+      expect(autoPreFault).toBeDefined();
+      expect(autoPreFault!.virtualTimeUs).toBeLessThanOrEqual(2_000_000);
+
+      // Fork off pre-fault auto checkpoint, scale DB up & remove spike
+      const forked = await client.forkAndMutateBranch({
+        parentCheckpointId: autoPreFault!.checkpointId,
+        name: "mitigated-db",
+        mutations: [
+          { kind: "UPDATE_NODE_CAPACITY", targetId: "db-1", maxConnections: 16, maxQueueDepth: 64 },
+          { kind: "UPDATE_NODE_CAPACITY", targetId: "app-1", maxConcurrency: 24, maxQueueDepth: 64 }
+        ]
+      });
+
+      await client.run("MAX");
+      const branchDone = await waitForTelemetry(
+        snapshots,
+        (s) => s.activeBranchId === forked.branch.branchId && s.runStatus === "COMPLETED_BY_CONDITION"
+      );
+      expect(branchDone.branches).toHaveLength(2);
+      expect(branchDone.forkBoundaries.length).toBeGreaterThanOrEqual(1);
+
+      // Cross-boundary QUERY_TRACE & GET_CAUSAL_CHAIN inspect both trunk prefix & child delta
+      const postMutationEvents = await client.queryTrace({ types: ["BRANCH_MUTATION_APPLIED"] });
+      expect(postMutationEvents.events.length).toBeGreaterThanOrEqual(1);
+
+      const progressSteps: number[] = [];
+      const cmp = await client.compareBranches({
+        branchIdA: "trunk",
+        branchIdB: forked.branch.branchId,
+        windowMode: "SHARED_HORIZON",
+        onProgress: (f) => progressSteps.push(f)
+      });
+      expect(cmp.windowBounds.durationsMatch).toBe(true);
+      expect(cmp.deltas.failedRequestsDelta).toBeLessThan(0);
+
+      // Export & reload workspace bundle cleanly across branches
+      const bundle = await client.exportWorkspaceBundle("2026-12-01T11:30:00.000Z");
+      expect(bundle.branches).toHaveLength(2);
+      const latestTrunkCkpt = trunkDone.checkpoints.filter((c) => c.branchId === "trunk").at(-1)!;
+      const countBeforeLoad = snapshots.length;
+      await client.loadWorkspaceBundle(bundle, "trunk");
+      const afterLoad = snapshots[countBeforeLoad] ?? snapshots[snapshots.length - 1]!;
+      expect(afterLoad.activeBranchId).toBe("trunk");
+      expect(afterLoad.runStatus).toBe("PAUSED");
+      expect(afterLoad.virtualTimeUs).toBe(latestTrunkCkpt.virtualTimeUs);
+      expect(afterLoad.eventsProcessed).toBe(latestTrunkCkpt.eventsProcessed);
+      expect(afterLoad.canonicalStateHash).toBeDefined();
+
+      // Resuming reloaded trunk reproduces exact original trunk completion hash
+      await client.run("MAX");
+      const resumedTrunkDone = await waitForTelemetry(
+        snapshots,
+        (s) =>
+          s.activeBranchId === "trunk" &&
+          s.runStatus === "COMPLETED_BY_CONDITION" &&
+          s.virtualTimeUs > latestTrunkCkpt.virtualTimeUs &&
+          snapshots.lastIndexOf(s) >= countBeforeLoad
+      );
+      expect(resumedTrunkDone.canonicalStateHash).toBe(trunkDone.canonicalStateHash);
+    } finally {
+      client.dispose();
+    }
+  }, 15_000);
 });

@@ -1,7 +1,7 @@
 # PARADOX — Infrastructure, Toolchain, Dependencies & Hosting Analysis
 
-**Last Updated:** 2026-11-30  
-**Verification Basis:** Verified in `v0.1.0` Phases P1.1–P1.7 (`2026-11-30`) via `corepack pnpm install`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e` (Chromium Headless Shell `159.0.8154.6` / r1255), and local `node_modules/.pnpm` license scan.
+**Last Updated:** 2026-12-01  
+**Verification Basis:** Verified in `v0.2.0` Phases P2.1–P2.5 (`2026-12-01`) via `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (`28/28` files, `71/71` tests), `pnpm test:e2e` (`10/10` Chromium E2E tests), and local `pnpm licenses list` scan.
 
 ---
 
@@ -24,7 +24,7 @@ All installed packages below are pinned to exact semver versions (zero `^` or `~
 | **`@xyflow/react`** | `13.0.3` | Topology canvas | MIT | MIT core only; never include xyflow Pro add-ons (separate Pro License). |
 | **`zustand`** | `5.1.0` | Studio UI state | MIT | UI state only; simulation state isolated in Web Worker. |
 | **`@tanstack/react-virtual`** | `3.14.29` | Event log virtualization | MIT | `minimumReleaseAgeExclude` entry logged in `pnpm-workspace.yaml`. |
-| **`vite`** | `8.4.0` | Studio bundler / preview | MIT | Verified production build (`dist/assets/index-*.js` ~219 kB, well within Cloudflare 25 MiB limit). |
+| **`vite`** | `8.4.0` | Studio bundler / preview | MIT | Verified `v0.2.0` production build (`sourcemap: false`, `5` dist files; `index-*.js` `938.17 kB` / `268.13 kB` gzip, `simulation.worker-*.js` `296.53 kB`, well within Cloudflare `25 MiB` ceiling). |
 | **`@vitejs/plugin-react`** | `6.3.0` | Vite React integration | MIT | Peer-verified with Vite `8.4.0`. |
 | **`vitest`** | `5.1.2` | Unit & integration tests | MIT | Verified `9/9` smoke tests passing. |
 | **`@vitest/web-worker`** | `5.1.2` | Worker testing in Node | MIT | Verified Vite `?worker` module worker execution in `packages/studio/tests/worker-smoke.test.ts`. |
@@ -62,4 +62,4 @@ Verified terms & technical limits (`2026-11-29`):
 
 ## 3. Public Bundle Security Reminder
 
-Deploying static bundles to Cloudflare Pages makes every compiled JavaScript asset publicly downloadable and readable in browser DevTools, regardless of the GitHub repository remaining private. All source code, comments, and reference labs must remain strictly free of credentials, internal endpoints, and proprietary secrets.
+Deploying static bundles to Cloudflare Pages makes every compiled JavaScript asset publicly downloadable and readable in browser DevTools, regardless of the GitHub repository remaining private. Production Vite builds explicitly enforce `sourcemap: false` in [`packages/studio/vite.config.ts`](../packages/studio/vite.config.ts) so TypeScript `.js.map` source maps are excluded from deployment artifacts while the repository remains private. All source code, comments, and reference labs must remain strictly free of credentials, internal endpoints, and proprietary secrets.

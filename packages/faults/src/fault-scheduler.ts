@@ -2,6 +2,8 @@ import {
   EventPriority,
   ParadoxError,
   addSimTimeUs,
+  assertSafeJsonStructure,
+  deepCloneJson,
   msToUs,
   type SimulationComponent,
   type SimulationContext,
@@ -18,6 +20,10 @@ const FAULT_DISPATCH_EVENT = "paradox.fault_scheduler.dispatch" as const;
 
 interface FaultSchedulerSnapshot {
   appliedFaults: number;
+  faults: readonly ScheduledFault[];
+  scheduledDispatchIds: readonly (readonly [string, string])[];
+  firedFaultIds: readonly string[];
+  pendingRestoreIds: readonly (readonly [string, string])[];
 }
 
 function toFaultDispatchPayload(fault: ScheduledFault): FaultDispatchPayload {
@@ -62,39 +68,25 @@ function toFaultDispatchPayload(fault: ScheduledFault): FaultDispatchPayload {
 }
 
 /**
- * Deterministic fault scheduler registering declarative faults and handling duration-bounded auto-restoration.
+ * Deterministic fault scheduler registering declarative faults, tracking dispatch/restore timers,
+ * and supporting future-only branch mutations.
  */
 export class FaultSchedulerComponent implements SimulationComponent {
   public readonly id = FAULT_SCHEDULER_ID;
   public readonly kind = "fault_scheduler";
-  private readonly faults: readonly ScheduledFault[];
+  private faults: ScheduledFault[];
   private appliedFaults = 0;
+  private readonly scheduledDispatchIds = new Map<string, string>();
+  private readonly firedFaultIds = new Set<string>();
+  private readonly pendingRestoreIds = new Map<string, string>();
 
   public constructor(faults: readonly ScheduledFault[] = []) {
-    this.faults = faults;
+    this.faults = faults.map((f) => deepCloneJson(f));
   }
 
   public init(ctx: SimulationContext): void {
     for (const fault of this.faults) {
-      const target = ctx.getComponent(fault.targetId);
-      if (!target) {
-        const isLink = fault.type.startsWith("LINK_");
-        throw new ParadoxError(
-          isLink ? "UNKNOWN_LINK" : "UNKNOWN_COMPONENT",
-          `Scheduled fault ${fault.id} references missing target: ${fault.targetId}`,
-          { faultId: fault.id, targetId: fault.targetId }
-        );
-      }
-
-      const payload = toFaultDispatchPayload(fault);
-      ctx.schedule({
-        timestampUs: msToUs(fault.atTimeMs),
-        priority: EventPriority.SYSTEM_FAULT,
-        kind: FAULT_DISPATCH_EVENT,
-        targetComponentId: this.id,
-        causalParentEventId: null,
-        payload
-      });
+      this.scheduleFaultDispatch(fault, ctx);
     }
   }
 
@@ -104,6 +96,15 @@ export class FaultSchedulerComponent implements SimulationComponent {
     }
 
     const payload = event.payload as FaultDispatchPayload;
+    const isRestoreDispatch =
+      payload.type === "LINK_LATENCY_RESTORE" || payload.type === "LINK_PACKET_LOSS_RESTORE";
+    if (isRestoreDispatch) {
+      this.pendingRestoreIds.delete(payload.faultId);
+    } else {
+      this.scheduledDispatchIds.delete(payload.faultId);
+      this.firedFaultIds.add(payload.faultId);
+    }
+
     const target = ctx.getComponent(payload.targetId);
     if (!target) {
       throw new ParadoxError("UNKNOWN_COMPONENT", `Fault target missing during execution: ${payload.targetId}`);
@@ -142,7 +143,7 @@ export class FaultSchedulerComponent implements SimulationComponent {
               direction: payload.direction
             };
 
-      ctx.schedule({
+      const restoreEventId = ctx.schedule({
         timestampUs: restoreAtUs,
         priority: EventPriority.SYSTEM_FAULT,
         kind: FAULT_DISPATCH_EVENT,
@@ -150,19 +151,144 @@ export class FaultSchedulerComponent implements SimulationComponent {
         causalParentEventId: event.eventId,
         payload: restorePayload
       });
+      this.pendingRestoreIds.set(payload.faultId, restoreEventId);
     }
+  }
+
+  public addFutureFault(fault: ScheduledFault, ctx: SimulationContext): void {
+    const atTimeUs = msToUs(fault.atTimeMs);
+    if (atTimeUs < ctx.virtualTimeUs) {
+      throw new ParadoxError(
+        "PAST_MUTATION_REJECTED",
+        `Cannot schedule fault "${fault.id}" at ${String(fault.atTimeMs)}ms before virtualTimeUs=${String(ctx.virtualTimeUs)}us`
+      );
+    }
+    if (this.faults.some((f) => f.id === fault.id) || this.firedFaultIds.has(fault.id)) {
+      throw new ParadoxError("INVALID_BRANCH_MUTATION", `Duplicate fault id "${fault.id}"`);
+    }
+    const copy = deepCloneJson(fault);
+    this.scheduleFaultDispatch(copy, ctx);
+    this.faults.push(copy);
+  }
+
+  public removeFutureFault(faultId: string, ctx: SimulationContext): ScheduledFault {
+    if (this.firedFaultIds.has(faultId)) {
+      throw new ParadoxError(
+        "PAST_MUTATION_REJECTED",
+        `Cannot remove fault "${faultId}" because it has already fired`
+      );
+    }
+    const idx = this.faults.findIndex((f) => f.id === faultId);
+    if (idx === -1) {
+      throw new ParadoxError("INVALID_BRANCH_MUTATION", `Scheduled fault "${faultId}" not found`);
+    }
+    const existing = this.faults[idx]!;
+    if (msToUs(existing.atTimeMs) < ctx.virtualTimeUs) {
+      throw new ParadoxError(
+        "PAST_MUTATION_REJECTED",
+        `Cannot remove fault "${faultId}" scheduled in the past`
+      );
+    }
+    const dispatchEventId = this.scheduledDispatchIds.get(faultId);
+    if (dispatchEventId) {
+      ctx.cancel(dispatchEventId);
+      this.scheduledDispatchIds.delete(faultId);
+    }
+    this.faults.splice(idx, 1);
+    return deepCloneJson(existing);
+  }
+
+  public removeFaultsForTarget(targetId: string, ctx: SimulationContext): number {
+    let cancelled = 0;
+    const retained: ScheduledFault[] = [];
+    for (const fault of this.faults) {
+      if (fault.targetId === targetId) {
+        const dispatchId = this.scheduledDispatchIds.get(fault.id);
+        if (dispatchId) {
+          ctx.cancel(dispatchId);
+          this.scheduledDispatchIds.delete(fault.id);
+          cancelled += 1;
+        }
+        const restoreId = this.pendingRestoreIds.get(fault.id);
+        if (restoreId) {
+          ctx.cancel(restoreId);
+          this.pendingRestoreIds.delete(fault.id);
+          cancelled += 1;
+        }
+        if (!this.firedFaultIds.has(fault.id)) {
+          continue;
+        }
+      }
+      retained.push(fault);
+    }
+    this.faults = retained;
+    return cancelled;
+  }
+
+  public hasFired(faultId: string): boolean {
+    return this.firedFaultIds.has(faultId);
+  }
+
+  public getFaults(): readonly ScheduledFault[] {
+    return this.faults.map((f) => deepCloneJson(f));
+  }
+
+  public getPendingTimerEventIds(): readonly string[] {
+    return [
+      ...this.scheduledDispatchIds.values(),
+      ...this.pendingRestoreIds.values()
+    ];
   }
 
   public snapshot(): FaultSchedulerSnapshot {
-    return { appliedFaults: this.appliedFaults };
+    return {
+      appliedFaults: this.appliedFaults,
+      faults: this.faults.map((f) => deepCloneJson(f)),
+      scheduledDispatchIds: [...this.scheduledDispatchIds.entries()].sort((a, b) => a[0].localeCompare(b[0])),
+      firedFaultIds: [...this.firedFaultIds].sort(),
+      pendingRestoreIds: [...this.pendingRestoreIds.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+    };
   }
 
   public restore(state: unknown): void {
-    const s = state as FaultSchedulerSnapshot;
-    if (!s || typeof s.appliedFaults !== "number") {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", "Invalid FaultScheduler snapshot");
     }
-    this.appliedFaults = s.appliedFaults;
+    const s = state as Partial<FaultSchedulerSnapshot>;
+    if (
+      !Number.isSafeInteger(s.appliedFaults) ||
+      (s.appliedFaults as number) < 0 ||
+      !Array.isArray(s.faults) ||
+      !Array.isArray(s.scheduledDispatchIds) ||
+      !Array.isArray(s.firedFaultIds) ||
+      !Array.isArray(s.pendingRestoreIds)
+    ) {
+      throw new ParadoxError("INVALID_STATE", "Invalid FaultScheduler snapshot fields");
+    }
+    this.appliedFaults = s.appliedFaults as number;
+    this.faults = (s.faults as readonly ScheduledFault[]).map((f) => deepCloneJson(f));
+    this.scheduledDispatchIds.clear();
+    for (const entry of s.scheduledDispatchIds) {
+      if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || typeof entry[1] !== "string") {
+        throw new ParadoxError("INVALID_STATE", "Malformed scheduledDispatchIds entry in FaultScheduler snapshot");
+      }
+      this.scheduledDispatchIds.set(entry[0], entry[1]);
+    }
+    this.firedFaultIds.clear();
+    for (const id of s.firedFaultIds) {
+      if (typeof id !== "string") {
+        throw new ParadoxError("INVALID_STATE", "Malformed firedFaultIds entry in FaultScheduler snapshot");
+      }
+      this.firedFaultIds.add(id);
+    }
+    this.pendingRestoreIds.clear();
+    for (const entry of s.pendingRestoreIds) {
+      if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || typeof entry[1] !== "string") {
+        throw new ParadoxError("INVALID_STATE", "Malformed pendingRestoreIds entry in FaultScheduler snapshot");
+      }
+      this.pendingRestoreIds.set(entry[0], entry[1]);
+    }
   }
 
   public isIdle(): boolean {
@@ -172,6 +298,29 @@ export class FaultSchedulerComponent implements SimulationComponent {
   public getAppliedFaultsCount(): number {
     return this.appliedFaults;
   }
+
+  private scheduleFaultDispatch(fault: ScheduledFault, ctx: SimulationContext): void {
+    const target = ctx.getComponent(fault.targetId);
+    if (!target) {
+      const isLink = fault.type.startsWith("LINK_");
+      throw new ParadoxError(
+        isLink ? "UNKNOWN_LINK" : "UNKNOWN_COMPONENT",
+        `Scheduled fault ${fault.id} references missing target: ${fault.targetId}`,
+        { faultId: fault.id, targetId: fault.targetId }
+      );
+    }
+
+    const payload = toFaultDispatchPayload(fault);
+    const eventId = ctx.schedule({
+      timestampUs: msToUs(fault.atTimeMs),
+      priority: EventPriority.SYSTEM_FAULT,
+      kind: FAULT_DISPATCH_EVENT,
+      targetComponentId: this.id,
+      causalParentEventId: null,
+      payload
+    });
+    this.scheduledDispatchIds.set(fault.id, eventId);
+  }
 }
 
 /**
@@ -180,7 +329,7 @@ export class FaultSchedulerComponent implements SimulationComponent {
 export function scheduleCommandRestoreIfNeeded(
   payload: FaultDispatchPayload,
   ctx: SimulationContext
-): void {
+): string | null {
   if (
     (payload.type === "LINK_LATENCY_SPIKE" || payload.type === "LINK_PACKET_LOSS") &&
     payload.durationMs !== undefined &&
@@ -201,7 +350,7 @@ export function scheduleCommandRestoreIfNeeded(
             targetId: payload.targetId,
             direction: payload.direction
           };
-    ctx.schedule({
+    return ctx.schedule({
       timestampUs: restoreAtUs,
       priority: EventPriority.SYSTEM_FAULT,
       kind: FAULT_EVENT_KIND,
@@ -210,4 +359,5 @@ export function scheduleCommandRestoreIfNeeded(
       payload: restorePayload
     });
   }
+  return null;
 }

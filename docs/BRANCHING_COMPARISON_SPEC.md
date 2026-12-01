@@ -1,0 +1,137 @@
+# PARADOX — Checkpoints, Branching & Comparative Analytics Specification (`v0.2.0` — Divergence)
+
+**Last Updated:** 2026-12-01  
+**Version Target:** `v0.2.0` (`release/v0.2.0`)  
+**Engine & Snapshot Contract:** `engineVersion: "0.2.0"`, `snapshotFormatVersion: 2`  
+**Owner Packages:** `@paradox/core`, `@paradox/branching`, `@paradox/schema`, `@paradox/studio`
+
+---
+
+## 1. Design Principles & Non-Negotiable Invariants
+
+1. **Deterministic Continuation:** Restoring a valid `SimulationSnapshotV2` followed by identical inputs produces bit-identical `canonicalStateHash`, `MetricsSnapshot`, and post-checkpoint trace sequence compared with uninterrupted execution from `t = 0`.
+2. **Complete Branch Isolation:** Mutating, stepping, running, or deleting a forked branch never modifies any parent checkpoint, parent branch state, or sibling branch. Parent checkpoints remain deeply immutable once sealed.
+3. **Order-Independent Randomness:** Newly introduced entities derive per-stream PRNG state deterministically from `(masterSeed, streamKey)` without `branchId` salting, so identical edits at identical fork points produce identical random sequences regardless of branch creation order.
+4. **Decoupled Kernel & Ancestry-Shared Traces:** Kernel checkpoints exclude bulk trace event logs (`traceState`) to prevent `~15–30 MB` per-checkpoint duplication (`~300 B/event` observed baseline), using immutable ancestor trace segments plus branch-local trace deltas instead.
+5. **Strict Scope Discipline:** No replication/consistency (`v0.3.0`), message queues/retries/circuit breakers/rate limiters (`v0.4.0`), consensus (`v0.5.0`), auth, cloud workspaces, or `eval`/`Function`.
+
+---
+
+## 2. `SimulationSnapshotV2` Architecture
+
+### 2.1 Versioned Snapshot Contract
+```ts
+export interface SimulationSnapshotV2 {
+  readonly snapshotFormatVersion: 2;
+  readonly engineVersion: "0.2.0";
+  readonly experimentSchemaVersion: "1.0.0";
+  readonly integrity: {
+    readonly algorithm: "SHA-256";
+    readonly snapshotDigest: string; // sha256Hex(canonicalStringify(snapshotBodyWithoutIntegrity))
+  };
+  readonly identity: {
+    readonly experimentId: string;
+    readonly masterSeed: string | number;
+    readonly branchId: string;
+    readonly parentCheckpointId: string | null;
+  };
+  readonly effectiveConfig: ExperimentDefinitionV1;
+  readonly clock: {
+    readonly virtualTimeUs: SimTimeUs;
+    readonly lastProcessedSeq: number;
+    readonly nextEventSeq: number;
+    readonly nextEntitySeq: number;
+    readonly nextCommandSeq: number;
+    readonly eventsProcessed: number;
+    readonly sameTimestampEventCount: number;
+    readonly atTimestampBoundary: boolean; // !heap.peekMin() || heap.peekMin().timestampUs > virtualTimeUs
+  };
+  readonly runStatus: RunStatus;
+  readonly prngStates: Readonly<Record<string, PrngStateTuple>>;
+  readonly pendingEvents: readonly SimulationEvent[];
+  readonly componentsState: Readonly<Record<string, unknown>>;
+  readonly recordedCommands: readonly RecordedCommand[];
+  readonly replayCursor: number;
+  readonly branchMutationsApplied: readonly AppliedBranchMutationSummary[];
+  readonly metricsState: unknown;
+  readonly traceAnchor: {
+    readonly nextTraceSeq: number;
+    readonly evictedCount: number;
+    readonly traceTruncated: boolean;
+    readonly tracePrefixDigest: string;
+  };
+}
+```
+
+### 2.2 Capture Boundaries & Simultaneous Event Semantics
+- **Atomic Inter-Step Boundary:** Snapshot capture is permitted strictly outside `SimulationEngine.step()` (`currentEventId === null`) and never when `runStatus` is `ABORTED_SAFETY_TIMEOUT` or `ABORTED_USER_CANCEL`. Read-only inspection of aborted runs remains allowed for debugging.
+- **Simultaneous Events:** If multiple queued events share `virtualTimeUs`, snapshots captured mid-timestamp preserve exact `(timestampUs, priority, seq)` queue ordering, `sameTimestampEventCount`, `lastProcessedSeq`, and `replayCursor`. Resumption continues on the next queued event cleanly.
+- **Auto-Checkpoint Boundary Triggers (`AutoCheckpointPolicy`):**
+  - **`OFF` (Studio Default):** Zero automatic captures.
+  - **`ON_FAULT_INJECTION`:** Captures state strictly **before** applying a live external fault command (`enqueueLiveCommand` + dispatch step) or popping a scheduled `FAULT_DISPATCH_EVENT` (`EventPriority.SYSTEM_FAULT`), giving exact pre-fault rewind capability without storing mid-fault partial state.
+  - **`INTERVAL_TIME`:** Captures immediately when the next scheduled event advances `virtualTimeUs` past the configured interval (`atTimestampBoundary: true`) — or on final completion threshold cleanly.
+  - **`INTERVAL_EVENTS`:** Captures between `step()` invocations whenever `eventsProcessed % everyEvents === 0`.
+
+### 2.3 Validation & Cross-Version Rejection
+`restore()` verifies before mutating any live engine state:
+1. `snapshotFormatVersion === 2` and `engineVersion === "0.2.0"` (mismatch throws `INCOMPATIBLE_SNAPSHOT_VERSION`).
+2. `snapshotDigest === sha256Hex(canonicalStringify(bodyWithoutIntegrity))` (mismatch throws `SNAPSHOT_INTEGRITY_FAILED`).
+3. Deep prototype-pollution check (`__proto__`, `constructor`, `prototype`), depth `<= 32`, and component state schema validation.
+4. Referential heap integrity: all `pendingEvents[].targetComponentId` exist in registered components and active component timer IDs (`timeoutEventId`, `nextProbeTimerId`, `workTimerId`, `downstreamTimeoutId`, `timerId`, `deliveryEventId`) resolve cleanly against `pendingEvents`.
+
+---
+
+## 3. Checkpoints, Trace Segments & Reference Lifecycle
+
+### 3.1 Immutable Ancestry-Shared Trace Segments
+- **Shared Prefix:** Trunk execution and parent checkpoints reference immutable `TraceSegmentRecord` chunks indexed by `segmentId` up to `traceCutoffSeq` (`snapshot.traceAnchor.nextTraceSeq - 1`).
+- **Branch-Local Suffix:** Upon forking branch `B` at `forkTraceSeq`, `B` starts an empty `TraceStore` initialized at `nextTraceSeq = forkTraceSeq + 1` (preserving parent `truncatedCount` / `traceTruncated` flags accurately) and emits only post-fork events (`traceSeq >= forkTraceSeq + 1`) into `B`'s delta segment.
+- **Reassembly & Reference Tracking:** Querying or inspecting `B` stitches immutable ancestor slices `<= forkTraceSeq` cleanly ahead of `B`'s delta segment, tagging the fork boundary explicitly (`FORK_BOUNDARY`) while preserving all causal `eventId`/`causalParentEventId` links.
+
+### 3.2 Retention Limits & Safe Garbage Collection
+- **Defaults & Hard Ceilings:**
+  - `maxCheckpointsPerExperiment = 50` (hard ceiling `100`), `maxAutoCheckpointsPerBranch = 20`.
+  - `maxBranchesPerExperiment = 16` (hard ceiling `32`).
+  - `maxSnapshotJsonBytes = 8_388_608` (8 MiB hard kernel cap; warn `4 MiB`).
+  - `maxTraceEventsPerBranch = 50_000` (hard ceiling `100_000`).
+  - `maxWorkspaceBundleBytes = 16_777_216` (16 MiB pre-parse import ceiling).
+- **Protected vs. Evictable Checkpoints:**
+  - `MANUAL`, `pinned: true`, and checkpoints referenced as `forkCheckpointId` by any active child branch are **protected** and never auto-evicted.
+  - Only oldest unpinned, unreferenced `AUTO` checkpoints undergo FIFO eviction when exceeding `maxAutoCheckpointsPerBranch` (or requesting space under global `maxCheckpointsPerExperiment`).
+- **Deletion & Segment GC:**
+  - Deleting a checkpoint with dependent child branches fails cleanly (`CHECKPOINT_HAS_CHILDREN`) unless cascade subtree deletion is explicitly requested.
+  - Trace segments are garbage-collected **only** when zero surviving `branches` or `checkpoints` reference their `segmentId` directly or via parent checkpoint ancestry.
+
+---
+
+## 4. Allowlisted Branch Mutations (`BranchMutationBatch`)
+
+Mutations execute deterministically at `(forkTimeUs = checkpoint.virtualTimeUs, forkAfterSeq = checkpoint.lastProcessedSeq)` inside an atomic transactional batch validated against the *projected post-batch `effectiveConfig`*:
+
+1. **`UPDATE_NODE_CAPACITY`** (`app_server` `maxConcurrency`/`maxQueueDepth`; `database` `maxConnections`/`maxQueueDepth`):
+   - *Scale Up:* Immediately admits `min(queue.length, newMax - active.size)` FIFO queued requests at `virtualTimeUs` if `HEALTHY`.
+   - *Scale Down:* Non-destructive drain (`active > newMax` continues uninterrupted; no new admissions until `active < newMax`; queue shrinking adopts a soft ceiling rejecting only new arrivals while `queue.length >= newMaxQueueDepth`).
+2. **`UPDATE_NODE_PROCESSING`** (`serviceTimeMs`, `serviceJitterMs`, `downstreamTargetId`, `downstreamTimeoutMs`, `readLatencyMs`, `writeLatencyMs`, `latencyJitterMs`): Applies to subsequent slot/op invocations; scheduled timers remain causally intact.
+3. **`UPDATE_LB_CONFIG`** (`targets`, `healthCheck`): Retained targets keep live health streaks; newly added targets start `"HEALTHY"` (`0/0` streaks) at `virtualTimeUs` with zero fabricated history; `rrCursor` wraps modulo `targets.length`; probe timers cancel/reschedule cleanly on interval/enabled change.
+4. **`UPDATE_WORKLOAD_CONFIG`** (`arrivalPattern`, `rateRps`, `burstConfig`, `maxRequests`, `requestTimeoutMs`, `readRatio`): In-flight `pending` timeouts stay unchanged; if `maxRequests <= generated`, sets `arrivalsStopped = true` and cancels any future arrival; otherwise reschedules pending un-dispatched `CLIENT_ARRIVAL_EVENT` cleanly from `virtualTimeUs`.
+5. **`UPDATE_LINK_PARAMS`** (`direction: BOTH | FORWARD | REVERSE`, `baseLatencyMs`, `jitterMs`, `packetLossRate`, `preserveFifoOrder`, `connectivity`): Existing `inFlight` deliveries remain unaffected unless `connectivity` becomes `"DISCONNECTED"` (fires `LINK_DISCONNECT` drop physics immediately). Monotonic `lastDeliverAtUs` preserved when `preserveFifoOrder: true`.
+6. **`ADD_FUTURE_FAULT` / `REMOVE_FUTURE_FAULT` / `MODIFY_FUTURE_FAULT`**: Rejects faults with `atTimeMs * 1000 < virtualTimeUs` or already-fired IDs (`PAST_MUTATION_REJECTED`). Uses `FaultSchedulerComponent` tracked pending event IDs to cancel or append safely.
+7. **`ADD_NODE` / `ADD_LINK`**: Registers new component with zero fabricated active/queue state, `generation = 1`, `availability = "HEALTHY"`, initial `MetricsCollector` baseline anchored at `virtualTimeUs`, `LinkDirectory` registration, and `(masterSeed, streamKey)` PRNG initialization.
+8. **`REMOVE_NODE` / `REMOVE_LINK`**: Validates post-batch graph validity (rejects leaving orphaned active routes/targets without atomic batch updates). Cancels all heap events targeting the removed entity, strips future scheduled faults for it, aborts in-flight packets on removed links / active slots & queued requests inside removed nodes with explicit trace events (`BRANCH_MUTATION_ENTITY_REMOVED` / `BRANCH_MUTATION_PACKET_DROPPED`), updates `LinkDirectory`, and freezes removed node metrics at `virtualTimeUs` so upstream callers resolve deterministically via their configured `requestTimeoutMs`.
+
+---
+
+## 5. Comparative Analytics & Studio Execution Rules
+
+- **Observation Windows:**
+  - **`FULL_RUN`:** Compares each branch at its terminal state, flagging `WINDOW_MISMATCH_WARNING` whenever `branchA.endTimeUs !== branchB.endTimeUs` or status is `ABORTED_*`.
+  - **`SHARED_HORIZON`:** Evaluates common-window deltas strictly over `[forkTimeUs, min(endTimeA, endTimeB)]` by replaying/sampling both branches cleanly up to that common virtual endpoint so metrics share identical temporal bounds.
+- **Metric Definitions & Explicit Denominators:**
+  - `resolvedFailureRate = failed / Math.max(1, completed + failed)`
+  - `generatedFailureRate = failed / Math.max(1, generated)` *(disclosed alongside `pending`)*
+  - `postForkThroughputRps = postForkCompleted / ((windowEndUs - forkTimeUs) / 1_000_000)`
+  - Latency quantiles (`min`, `mean`, `p50`, `p95`, `p99`, `max` ms) strictly over terminal `COMPLETED` requests (latency truncation flagged explicitly).
+  - Component Availability (`1 - downtimeUs / activeSpanUs`) integrated from `HEALTHY <-> CRASHED` intervals in `MetricsCollector`.
+  - **First Divergence Locator:** Scans canonical post-fork trace tuples `(relativeSeq, virtualTimeUs - forkTimeUs, type, componentId, requestId, failureReason)` to isolate the exact first diverging event.
+- **Worker Concurrency Model:** Single active worker maintains one hydrated `SimulationEngine` (`hydrated`) and executes `COMPARE_BRANCHES` sequentially in `<= 8 ms` simulation cutoff slices emitting progress updates inside the existing `5,000 ms` watchdog ceiling. *Planned post-`v0.2.0` optimization:* move `buildFinalReport()`'s synchronous full-trace `computeTraceEventsDigest` hashing into incremental `<= 8 ms` digest slices so multi-thousand-event comparison finalization never introduces a `~1.46s` single-slice hashing tail inside the Web Worker.
+- **Disclosures:** UI explicitly states that post-fork PRNG draws can diverge organically when timing or call order changes, and that simulated deltas are **never production performance predictions**.

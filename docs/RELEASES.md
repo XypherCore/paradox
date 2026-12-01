@@ -1,5 +1,6 @@
 # PARADOX — Product Release Charters
 
+**Last Updated:** 2026-12-01  
 This document defines the authoritative release charters across PARADOX's planned version sequence. No version begins implementation until the preceding release gate is approved and its explicit scope, non-goals, dependencies, phases, and release criteria are locked.
 
 ---
@@ -8,9 +9,9 @@ This document defines the authoritative release charters across PARADOX's planne
 
 | Version | Branch | Classification | Primary Focus | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v0.0.1`** | `release/v0.0.1` | Internal Milestone | Architecture, specifications, governance, verified dependency/hosting research | Active |
-| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | Deterministic DES core, 5 core components, directional faults, Studio, local persistence, labs | Planned |
-| **`v0.2.0`** | `release/v0.2.0` | Feature Release | Checkpoints, state restoration, experiment branching, explicit branch mutations, comparison | Planned |
+| **`v0.0.1`** | `release/v0.0.1` | Internal Milestone | Architecture, specifications, governance, verified dependency/hosting research | Merged & Tagged (`v0.0.1`, `docs-v1`) |
+| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | Deterministic DES core, 5 core components, directional faults, Studio, local persistence, labs | Merged & Tagged (`v0.1.0` @ `3d284eb`) |
+| **`v0.2.0`** | `release/v0.2.0` | Pre-Release / Feature Release | Checkpoints (`v2`), state restoration, experiment branching (`@paradox/branching`), mutations, comparison | Release Candidate Pushed / PR Ready |
 | **`v0.3.0`** | `release/v0.3.0` | Feature Release | Primary-replica replication, eventual & stronger consistency models, replication invariants | Planned |
 | **`v0.4.0`** | `release/v0.4.0` | Feature Release | Message queues, retry/backoff, circuit breakers, rate limiting, clock skew & disk faults | Planned |
 | **`v0.5.0`** | `release/v0.5.0` | Provisional Release | Leader election and verifiable consensus algorithms (Raft/Paxos) | Provisional |
@@ -41,13 +42,18 @@ This document defines the authoritative release charters across PARADOX's planne
 
 ---
 
-## `v0.2.0` — Checkpoints and Timeline Branching
+## `v0.2.0` — Checkpoints and Timeline Branching (`Divergence`)
 
 - **Branch:** `release/v0.2.0`
-- **Dependencies:** `v0.1.0` released/merged on `main`.
-- **Scope:** Persistent/named checkpoint capture (`SimulationSnapshot` with `engineVersion` guard), deterministic state restoration, timeline branching, explicitly recorded architecture mutations during branches (with strict rule that newly added stateful nodes start empty unless explicitly replicated/seeded), and side-by-side branch comparison views (metrics deltas + causal diff).
-- **Explicit Non-Goals:** Cross-version checkpoint binary compatibility across differing `engineVersion` releases; replication/consensus protocols (`v0.3.0`–`v0.5.0`); cloud workspace sync.
-- **Release Gate Criteria:** Snapshot-restore-branch equivalence tests pass across multiple sequential mutations; zero cross-branch state aliasing; Studio branch comparison verified via Playwright.
+- **Dependencies:** `v0.1.0` released/merged on `main` (`3d284eb`, tag `v0.1.0`).
+- **Scope:**
+  - Ninth workspace package `@paradox/branching` implementing [`BRANCHING_COMPARISON_SPEC.md`](./BRANCHING_COMPARISON_SPEC.md).
+  - Hardened `SimulationSnapshotV2` (`snapshotFormatVersion: 2`, SHA-256 `snapshotDigest`, self-contained `effectiveConfig`, `traceAnchor`) decoupled from bulk historical logs.
+  - Manual & opt-in fault/interval automatic checkpoints (`OFF` default, `maxAuto = 20`, protected `MANUAL`/`pinned`/`BRANCH_BASE`), deterministic restoration, immutable ancestor trace segments + branch-local suffixes, and `v0.1.0` schema compatibility (`>=0.1.0 <0.3.0`).
+  - Explicitly allowlisted transactional architecture/config/workload/future-fault mutations with non-destructive capacity scale-down & causal removal rules.
+  - Comparative analytics (`FULL_RUN` vs `SHARED_HORIZON`, explicit denominators, node `downtimeUs` availability, first-divergence trace locator), IndexedDB `v2`, and Studio branching workbench via single-worker sequential cooperative comparison.
+- **Explicit Non-Goals:** Cross-version checkpoint binary compatibility across differing `engineVersion` releases; replication/consensus protocols (`v0.3.0`–`v0.5.0`); cloud workspace sync; authentication; payments; AI integrations; `$0` additional infra budget.
+- **Release Gate Criteria:** Uninterrupted vs restored equivalence, 3x repeat restore isolation, parent immutability, all 11 mutation causality tests, storage exhaustion safety, Node/Worker/Chromium parity, Genesis regression suite, and Playwright E2E branching suite.
 
 ---
 

@@ -1,9 +1,23 @@
-import { ParadoxError, asSimTimeUs, msToUs, type RunStatus } from "@paradox/core";
+import {
+  BranchManager,
+  CheckpointManager,
+  TraceLineageStore,
+  captureSnapshotV2,
+  createBranchComparisonSession,
+  exportBranchAsExperimentV1,
+  shouldTriggerAutoCheckpoint,
+  verifyAndRestoreSnapshotV2,
+  type AutoCheckpointPolicy,
+  type BranchComparisonSession,
+  type SimulationSnapshotV2
+} from "@paradox/branching";
+import { EventPriority, ParadoxError, asSimTimeUs, msToUs, type RunStatus, type SimTimeUs } from "@paradox/core";
 import { faultInputToExternalCommand } from "@paradox/faults";
 import { hydrateExperiment, type ExperimentDefinitionV1, type HydratedSimulation } from "@paradox/schema";
-import type { TraceEvent } from "@paradox/trace";
+import { TraceStore, type TraceEvent } from "@paradox/trace";
 import {
   playbackSpeedToMultiplier,
+  toCheckpointSummary,
   type FaultTimelineMarker,
   type PlaybackSpeed,
   type SimulationTelemetrySnapshot,
@@ -19,7 +33,9 @@ const SLICE_BUDGET_MS = 8;
 const TELEMETRY_INTERVAL_MS = 34; // <= 30 Hz UI update cadence
 const MAX_PACE_WAIT_MS = 33;
 
-let currentExperiment: ExperimentDefinitionV1 | null = null;
+let baseExperiment: ExperimentDefinitionV1 | null = null;
+let activeEffectiveConfig: ExperimentDefinitionV1 | null = null;
+let activeBranchId = "trunk";
 let hydrated: HydratedSimulation | null = null;
 let playbackSpeed: PlaybackSpeed = "1x";
 let runLoopTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -27,6 +43,26 @@ let lastTelemetrySentAtMs = 0;
 let lastSentTraceSeq = 0;
 let speedAnchorWallMs = 0;
 let speedAnchorSimUs = 0;
+
+let autoCheckpointPolicy: AutoCheckpointPolicy = { mode: "OFF" };
+let lastAutoTimeUs: SimTimeUs = asSimTimeUs(0);
+let lastAutoEvents = 0;
+
+let traceLineage = new TraceLineageStore();
+let checkpointManager = new CheckpointManager(traceLineage);
+let branchManager = new BranchManager(checkpointManager, traceLineage);
+
+// Holds ephemeral latest snapshot per switched-out branch in worker memory so branch switches do not lose unsaved progress.
+const branchLatestSnapshots = new Map<
+  string,
+  { readonly snapshot: SimulationSnapshotV2; readonly config: ExperimentDefinitionV1 }
+>();
+
+let activeComparison: {
+  readonly requestId: string;
+  readonly session: BranchComparisonSession;
+  timerId: ReturnType<typeof setTimeout> | null;
+} | null = null;
 
 function postOutbound(msg: WorkerOutboundMessage): void {
   self.postMessage(msg);
@@ -39,6 +75,15 @@ function clearRunTimer(): void {
   }
 }
 
+function clearComparisonTask(): void {
+  if (activeComparison) {
+    if (activeComparison.timerId !== null) {
+      clearTimeout(activeComparison.timerId);
+    }
+    activeComparison = null;
+  }
+}
+
 function isTerminalStatus(status: RunStatus): boolean {
   return (
     status === "COMPLETED_BY_CONDITION" ||
@@ -48,9 +93,23 @@ function isTerminalStatus(status: RunStatus): boolean {
   );
 }
 
+function isNondeterministicAbort(status: RunStatus): boolean {
+  return status === "ABORTED_SAFETY_TIMEOUT" || status === "ABORTED_USER_CANCEL";
+}
+
 function resetPaceAnchor(): void {
   speedAnchorWallMs = performance.now();
   speedAnchorSimUs = hydrated ? hydrated.engine.getVirtualTimeUs() : 0;
+}
+
+function syncAutoCountersToHydrated(): void {
+  if (!hydrated) {
+    lastAutoTimeUs = asSimTimeUs(0);
+    lastAutoEvents = 0;
+    return;
+  }
+  lastAutoTimeUs = hydrated.engine.getVirtualTimeUs();
+  lastAutoEvents = hydrated.engine.getEventsProcessed();
 }
 
 function toWorkerErrorInfo(err: unknown): WorkerErrorInfo {
@@ -73,31 +132,85 @@ function toWorkerErrorInfo(err: unknown): WorkerErrorInfo {
   };
 }
 
-function collectTraceDelta(): readonly TraceEvent[] {
+function collectStitchedEventsForActiveBranch(): readonly TraceEvent[] {
   if (!hydrated) return [];
-  const all = hydrated.trace.getAll();
-  if (all.length === 0) return [];
+  const branch = branchManager.getBranch(activeBranchId);
+  if (!branch) {
+    return hydrated.trace.exportEvents();
+  }
 
-  let splitIdx = all.length;
-  while (splitIdx > 0 && all[splitIdx - 1]!.traceSeq > lastSentTraceSeq) {
+  const markers = branchManager.getForkBoundariesForBranch(activeBranchId);
+  const materialized = traceLineage.materializeBranchTrace({
+    branch,
+    ancestryForkMarkers: markers
+  });
+  const live = hydrated.trace.exportEvents();
+  if (materialized.events.length === 0) {
+    return live;
+  }
+
+  const seen = new Set(materialized.events.map((e) => e.traceSeq));
+  const merged = [...materialized.events];
+  for (const ev of live) {
+    if (!seen.has(ev.traceSeq)) {
+      seen.add(ev.traceSeq);
+      merged.push(ev);
+    }
+  }
+  merged.sort((a, b) => a.traceSeq - b.traceSeq);
+  return merged;
+}
+
+function collectTraceDelta(includeFullStitched: boolean): {
+  readonly delta: readonly TraceEvent[];
+  readonly totalSize: number;
+} {
+  if (!hydrated) return { delta: [], totalSize: 0 };
+
+  if (includeFullStitched) {
+    const allStitched = collectStitchedEventsForActiveBranch();
+    const tail = allStitched[allStitched.length - 1];
+    lastSentTraceSeq = tail ? tail.traceSeq : hydrated.trace.getAnchor().nextTraceSeq - 1;
+    return { delta: allStitched, totalSize: allStitched.length };
+  }
+
+  const allLive = hydrated.trace.getAll();
+  const branch = branchManager.getBranch(activeBranchId);
+  let ancestorCount = 0;
+  if (branch) {
+    for (const segId of branch.ancestorTraceSegmentIds) {
+      ancestorCount += traceLineage.getSegment(segId)?.events.length ?? 0;
+    }
+    for (const segId of branch.branchTraceSegmentIds) {
+      ancestorCount += traceLineage.getSegment(segId)?.events.length ?? 0;
+    }
+  }
+
+  if (allLive.length === 0) {
+    return { delta: [], totalSize: ancestorCount };
+  }
+
+  let splitIdx = allLive.length;
+  while (splitIdx > 0 && allLive[splitIdx - 1]!.traceSeq > lastSentTraceSeq) {
     splitIdx -= 1;
   }
-  if (splitIdx === all.length) {
-    return [];
+  if (splitIdx === allLive.length) {
+    return { delta: [], totalSize: Math.max(hydrated.trace.size, ancestorCount + allLive.length) };
   }
-  const delta = all.slice(splitIdx);
+  const delta = allLive.slice(splitIdx);
   const tail = delta[delta.length - 1];
   if (tail) {
     lastSentTraceSeq = tail.traceSeq;
   }
-  return delta;
+  return { delta, totalSize: Math.max(hydrated.trace.size, ancestorCount) };
 }
 
 function collectFaultMarkers(): readonly FaultTimelineMarker[] {
-  if (!currentExperiment || !hydrated) return [];
+  const cfg = activeEffectiveConfig ?? baseExperiment;
+  if (!cfg || !hydrated) return [];
   const markers: FaultTimelineMarker[] = [];
 
-  for (const fault of currentExperiment.faults) {
+  for (const fault of cfg.faults) {
     markers.push({
       id: fault.id,
       timestampUs: msToUs(fault.atTimeMs),
@@ -136,6 +249,8 @@ function emitTelemetry(options: {
   const virtualTimeUs = engine.getVirtualTimeUs();
   const shouldIncludeHash = runStatus === "PAUSED" || isTerminalStatus(runStatus);
   const lastErr = options.error ?? (engine.getLastError() ? toWorkerErrorInfo(engine.getLastError()) : undefined);
+  const expId = baseExperiment?.metadata.id;
+  const { delta, totalSize } = collectTraceDelta(Boolean(options.traceReset));
 
   const snapshot: SimulationTelemetrySnapshot = {
     runStatus,
@@ -147,15 +262,21 @@ function emitTelemetry(options: {
     linkTelemetry: hydrated.getLinkTelemetry(),
     metrics: metrics.getSummary(virtualTimeUs),
     faultMarkers: collectFaultMarkers(),
-    traceDelta: collectTraceDelta(),
+    traceDelta: delta,
     traceReset: Boolean(options.traceReset),
-    traceTotalSize: trace.size,
+    traceTotalSize: totalSize,
     traceMaxEvents: trace.maxTraceEvents,
     traceTruncated: trace.isTruncated,
     traceEvictedCount: trace.evictedCount,
     canonicalStateHash: shouldIncludeHash ? engine.getCanonicalStateHash() : undefined,
     error: lastErr,
-    networkLockdownActive: NETWORK_LOCKDOWN_ACTIVE
+    networkLockdownActive: NETWORK_LOCKDOWN_ACTIVE,
+    activeBranchId,
+    activeEffectiveConfig: activeEffectiveConfig ? structuredClone(activeEffectiveConfig) : null,
+    autoCheckpointPolicy,
+    checkpoints: checkpointManager.listCheckpoints(expId).map((c) => toCheckpointSummary(c)),
+    branches: branchManager.listBranches(expId),
+    forkBoundaries: branchManager.getForkBoundariesForBranch(activeBranchId)
   };
 
   lastTelemetrySentAtMs = performance.now();
@@ -164,6 +285,57 @@ function emitTelemetry(options: {
     immediate: options.immediate,
     snapshot
   });
+}
+
+function maybeTriggerAutoCheckpoint(options: { readonly pendingLiveFault?: boolean } = {}): void {
+  if (autoCheckpointPolicy.mode === "OFF" || !hydrated || !activeEffectiveConfig) {
+    return;
+  }
+  const status = hydrated.engine.getRunStatus();
+  if (status === "IDLE" || isNondeterministicAbort(status)) {
+    return;
+  }
+
+  const nextEv = hydrated.engine.peekNextEventSummary();
+  const evalTimeUs =
+    autoCheckpointPolicy.mode === "INTERVAL_TIME" && nextEv
+      ? nextEv.timestampUs
+      : hydrated.engine.getVirtualTimeUs();
+
+  const shouldCapture = shouldTriggerAutoCheckpoint({
+    policy: autoCheckpointPolicy,
+    virtualTimeUs: evalTimeUs,
+    eventsProcessed: hydrated.engine.getEventsProcessed(),
+    lastAutoTimeUs,
+    lastAutoEvents,
+    nextEventIsFault: nextEv?.priority === EventPriority.SYSTEM_FAULT,
+    ...(options.pendingLiveFault !== undefined ? { pendingLiveFault: options.pendingLiveFault } : {})
+  });
+
+  if (!shouldCapture) {
+    return;
+  }
+
+  const nowVirtualUs = hydrated.engine.getVirtualTimeUs();
+  const eventsCount = hydrated.engine.getEventsProcessed();
+  const label = options.pendingLiveFault
+    ? `Pre-live-fault @ ${String(Math.round(nowVirtualUs / 1000))}ms`
+    : autoCheckpointPolicy.mode === "ON_FAULT_INJECTION"
+      ? `Pre-fault @ ${String(Math.round(nowVirtualUs / 1000))}ms`
+      : `Auto @ ${String(Math.round(nowVirtualUs / 1000))}ms`;
+
+  branchManager.recordCheckpointOnBranch({
+    sim: hydrated,
+    effectiveConfig: activeEffectiveConfig,
+    branchId: activeBranchId,
+    kind: "AUTO",
+    label,
+    pinned: false,
+    createdAtIso: new Date().toISOString()
+  });
+
+  lastAutoTimeUs = nowVirtualUs;
+  lastAutoEvents = eventsCount;
 }
 
 function scheduleRunTick(delayMs: number): void {
@@ -186,20 +358,26 @@ function executeRunTick(): void {
   let targetVirtualUs = Number.POSITIVE_INFINITY;
 
   try {
-    if (!Number.isFinite(multiplier)) {
+    if (!Number.isFinite(multiplier) && autoCheckpointPolicy.mode === "OFF") {
       engine.stepBatch({
         maxWallClockMs: SLICE_BUDGET_MS,
         nowMs: () => performance.now()
       });
     } else {
       const sliceStartMs = performance.now();
-      targetVirtualUs = speedAnchorSimUs + (sliceStartMs - speedAnchorWallMs) * multiplier * 1000;
+      if (Number.isFinite(multiplier)) {
+        targetVirtualUs = speedAnchorSimUs + (sliceStartMs - speedAnchorWallMs) * multiplier * 1000;
+      }
       let stepsInSlice = 0;
 
-      while (engine.getRunStatus() === "RUNNING" && engine.getVirtualTimeUs() <= targetVirtualUs) {
+      while (
+        engine.getRunStatus() === "RUNNING" &&
+        (!Number.isFinite(targetVirtualUs) || engine.getVirtualTimeUs() <= targetVirtualUs)
+      ) {
         if (stepsInSlice > 0 && performance.now() - sliceStartMs >= SLICE_BUDGET_MS) {
           break;
         }
+        maybeTriggerAutoCheckpoint();
         const res = engine.step();
         stepsInSlice += 1;
         if (!res.executed) {
@@ -213,6 +391,9 @@ function executeRunTick(): void {
 
   const statusAfter = engine.getRunStatus();
   if (capturedError || statusAfter !== "RUNNING") {
+    if (hydrated && baseExperiment) {
+      branchManager.syncBranchProgress(activeBranchId, hydrated);
+    }
     emitTelemetry({
       immediate: true,
       ...(capturedError !== undefined ? { error: capturedError } : {})
@@ -239,12 +420,24 @@ function executeRunTick(): void {
 
 function handleInit(requestId: string, experiment: ExperimentDefinitionV1): void {
   clearRunTimer();
+  clearComparisonTask();
   lastSentTraceSeq = 0;
-  hydrated = hydrateExperiment(experiment);
-  currentExperiment = hydrated.experiment;
+  branchLatestSnapshots.clear();
+
+  traceLineage = new TraceLineageStore();
+  checkpointManager = new CheckpointManager(traceLineage);
+  branchManager = new BranchManager(checkpointManager, traceLineage);
+
+  const { trunk, sim } = branchManager.initTrunkWorkspace(experiment);
+  baseExperiment = sim.experiment;
+  activeEffectiveConfig = sim.experiment;
+  activeBranchId = trunk.branchId;
+  hydrated = sim;
+
+  syncAutoCountersToHydrated();
   resetPaceAnchor();
-  postOutbound({ type: "ACK", requestId });
   emitTelemetry({ immediate: true, traceReset: true });
+  postOutbound({ type: "ACK", requestId });
 }
 
 function handleRun(requestId: string, speed: PlaybackSpeed): void {
@@ -264,6 +457,7 @@ function handleRun(requestId: string, speed: PlaybackSpeed): void {
   postOutbound({ type: "ACK", requestId });
 
   if (hydrated.engine.getRunStatus() !== "RUNNING") {
+    branchManager.syncBranchProgress(activeBranchId, hydrated);
     emitTelemetry({ immediate: true });
     return;
   }
@@ -282,8 +476,9 @@ function handlePause(requestId: string): void {
 
   clearRunTimer();
   hydrated.engine.pause();
-  postOutbound({ type: "ACK", requestId });
+  branchManager.syncBranchProgress(activeBranchId, hydrated);
   emitTelemetry({ immediate: true });
+  postOutbound({ type: "ACK", requestId });
 }
 
 function handleStep(requestId: string): void {
@@ -297,22 +492,27 @@ function handleStep(requestId: string): void {
   }
 
   clearRunTimer();
+  if (hydrated.engine.getRunStatus() === "IDLE") {
+    hydrated.engine.initialize();
+  }
   if (hydrated.engine.getRunStatus() === "RUNNING") {
     hydrated.engine.pause();
   }
 
   let stepError: WorkerErrorInfo | undefined;
   try {
+    maybeTriggerAutoCheckpoint();
     hydrated.engine.step();
+    branchManager.syncBranchProgress(activeBranchId, hydrated);
   } catch (err) {
     stepError = toWorkerErrorInfo(err);
   }
 
-  postOutbound({ type: "ACK", requestId });
   emitTelemetry({
     immediate: true,
     ...(stepError !== undefined ? { error: stepError } : {})
   });
+  postOutbound({ type: "ACK", requestId });
 }
 
 function handleSetSpeed(requestId: string, speed: PlaybackSpeed): void {
@@ -353,14 +553,14 @@ function handleInjectFault(requestId: string, cmd: Extract<WorkerCommand, { type
     if (engine.getRunStatus() === "IDLE") {
       engine.initialize();
     }
+    maybeTriggerAutoCheckpoint({ pendingLiveFault: true });
     const action = faultInputToExternalCommand(cmd.fault);
     engine.enqueueLiveCommand(action);
 
-    // When paused, immediately process one step so the operator sees state change at once
-    // while recording afterSeq deterministically before that step.
     if (engine.getRunStatus() === "PAUSED") {
       engine.step();
     }
+    branchManager.syncBranchProgress(activeBranchId, hydrated);
   } catch (err) {
     faultErr = toWorkerErrorInfo(err);
   }
@@ -371,12 +571,12 @@ function handleInjectFault(requestId: string, cmd: Extract<WorkerCommand, { type
     return;
   }
 
-  postOutbound({ type: "ACK", requestId });
   emitTelemetry({ immediate: true });
+  postOutbound({ type: "ACK", requestId });
 }
 
 function handleReset(requestId: string): void {
-  if (!currentExperiment) {
+  if (!baseExperiment) {
     postOutbound({
       type: "ERROR",
       requestId,
@@ -386,15 +586,52 @@ function handleReset(requestId: string): void {
   }
 
   clearRunTimer();
+  clearComparisonTask();
   lastSentTraceSeq = 0;
-  hydrated = hydrateExperiment(currentExperiment);
+  branchLatestSnapshots.clear();
+
+  traceLineage = new TraceLineageStore();
+  checkpointManager = new CheckpointManager(traceLineage);
+  branchManager = new BranchManager(checkpointManager, traceLineage);
+
+  const { trunk, sim } = branchManager.initTrunkWorkspace(baseExperiment);
+  activeBranchId = trunk.branchId;
+  activeEffectiveConfig = sim.experiment;
+  hydrated = sim;
+
+  syncAutoCountersToHydrated();
   resetPaceAnchor();
-  postOutbound({ type: "ACK", requestId });
   emitTelemetry({ immediate: true, traceReset: true });
+  postOutbound({ type: "ACK", requestId });
+}
+
+function buildCombinedTraceStore(): TraceStore | null {
+  if (!hydrated) return null;
+  const branch = branchManager.getBranch(activeBranchId);
+  if (!branch || (branch.ancestorTraceSegmentIds.length === 0 && branch.branchTraceSegmentIds.length === 0)) {
+    return hydrated.trace;
+  }
+
+  const stitched = collectStitchedEventsForActiveBranch();
+  const anchor = hydrated.trace.getAnchor();
+  const transient = new TraceStore({
+    maxTraceEvents: Math.max(hydrated.trace.maxTraceEvents, stitched.length + 1),
+    overflowPolicy: hydrated.trace.overflowPolicy
+  });
+  transient.restore({
+    maxTraceEvents: Math.max(hydrated.trace.maxTraceEvents, stitched.length + 1),
+    overflowPolicy: hydrated.trace.overflowPolicy,
+    nextTraceSeq: anchor.nextTraceSeq,
+    traceTruncated: hydrated.trace.isTruncated,
+    truncatedCount: hydrated.trace.evictedCount,
+    events: stitched
+  });
+  return transient;
 }
 
 function handleQueryTrace(cmd: Extract<WorkerCommand, { type: "QUERY_TRACE" }>): void {
-  if (!hydrated) {
+  const store = buildCombinedTraceStore();
+  if (!store || !hydrated) {
     postOutbound({
       type: "TRACE_QUERY_RESULT",
       requestId: cmd.requestId,
@@ -406,7 +643,7 @@ function handleQueryTrace(cmd: Extract<WorkerCommand, { type: "QUERY_TRACE" }>):
     return;
   }
 
-  const matched = hydrated.trace.query(cmd.filter);
+  const matched = store.query(cmd.filter);
   const offset = Math.max(0, cmd.offset ?? 0);
   const limit = cmd.limit !== undefined && cmd.limit > 0 ? cmd.limit : matched.length;
   const slice = matched.slice(offset, offset + limit);
@@ -422,7 +659,8 @@ function handleQueryTrace(cmd: Extract<WorkerCommand, { type: "QUERY_TRACE" }>):
 }
 
 function handleGetCausalChain(cmd: Extract<WorkerCommand, { type: "GET_CAUSAL_CHAIN" }>): void {
-  if (!hydrated) {
+  const store = buildCombinedTraceStore();
+  if (!store) {
     postOutbound({
       type: "CAUSAL_CHAIN_RESULT",
       requestId: cmd.requestId,
@@ -433,9 +671,9 @@ function handleGetCausalChain(cmd: Extract<WorkerCommand, { type: "GET_CAUSAL_CH
     return;
   }
 
-  const targetEvent = hydrated.trace.getById(cmd.traceId) ?? null;
-  const ancestors = targetEvent ? hydrated.trace.getCausalAncestors(cmd.traceId) : [];
-  const descendants = targetEvent ? hydrated.trace.getCausalDescendants(cmd.traceId) : [];
+  const targetEvent = store.getById(cmd.traceId) ?? null;
+  const ancestors = targetEvent ? store.getCausalAncestors(cmd.traceId) : [];
+  const descendants = targetEvent ? store.getCausalDescendants(cmd.traceId) : [];
 
   postOutbound({
     type: "CAUSAL_CHAIN_RESULT",
@@ -443,6 +681,400 @@ function handleGetCausalChain(cmd: Extract<WorkerCommand, { type: "GET_CAUSAL_CH
     targetEvent,
     ancestors,
     descendants
+  });
+}
+
+function saveOutgoingBranchState(): void {
+  if (!hydrated || !baseExperiment || !activeEffectiveConfig) {
+    return;
+  }
+  const branch = branchManager.getBranch(activeBranchId);
+  if (!branch) return;
+
+  branchManager.syncBranchProgress(activeBranchId, hydrated);
+  if (!isNondeterministicAbort(hydrated.engine.getRunStatus())) {
+    const updatedBranch = branchManager.getBranch(activeBranchId)!;
+    const parentBranch = updatedBranch.parentBranchId
+      ? branchManager.getBranch(updatedBranch.parentBranchId)
+      : undefined;
+    const allMutations = [...(parentBranch ? parentBranch.appliedMutations : []), ...updatedBranch.appliedMutations];
+    const cap = captureSnapshotV2({
+      sim: hydrated,
+      effectiveConfig: activeEffectiveConfig,
+      experimentId: baseExperiment.metadata.id,
+      branchId: activeBranchId,
+      parentCheckpointId: updatedBranch.headCheckpointId ?? updatedBranch.forkCheckpointId,
+      branchMutationsApplied: allMutations
+    });
+    branchLatestSnapshots.set(activeBranchId, {
+      snapshot: cap.snapshot,
+      config: activeEffectiveConfig
+    });
+  }
+}
+
+function restoreBranchIntoWorker(targetBranchId: string): void {
+  if (!baseExperiment) {
+    throw new ParadoxError("INVALID_STATE", "No active experiment loaded");
+  }
+  const target = branchManager.getBranch(targetBranchId);
+  if (!target) {
+    throw new ParadoxError("INVALID_STATE", `Branch "${targetBranchId}" not found`);
+  }
+
+  const cached = branchLatestSnapshots.get(targetBranchId);
+  if (cached) {
+    const restoredSim = verifyAndRestoreSnapshotV2(cached.snapshot);
+    hydrated = restoredSim;
+    activeEffectiveConfig = restoredSim.experiment;
+  } else if (target.headCheckpointId) {
+    const restored = checkpointManager.restoreCheckpoint(target.headCheckpointId);
+    hydrated = restored.sim;
+    activeEffectiveConfig = restored.sim.experiment;
+  } else if (targetBranchId === "trunk") {
+    hydrated = hydrateExperiment(baseExperiment);
+    activeEffectiveConfig = hydrated.experiment;
+  } else {
+    throw new ParadoxError("INVALID_STATE", `Branch "${targetBranchId}" has no restorable checkpoint`);
+  }
+
+  if (hydrated.engine.getRunStatus() === "RUNNING") {
+    hydrated.engine.pause();
+  }
+  activeBranchId = targetBranchId;
+  lastSentTraceSeq = 0;
+  syncAutoCountersToHydrated();
+  resetPaceAnchor();
+}
+
+function handleSetAutoPolicy(
+  requestId: string,
+  policy: AutoCheckpointPolicy
+): void {
+  autoCheckpointPolicy = policy;
+  syncAutoCountersToHydrated();
+  emitTelemetry({ immediate: true });
+  postOutbound({ type: "ACK", requestId });
+}
+
+function handleCaptureCheckpoint(
+  requestId: string,
+  cmd: Extract<WorkerCommand, { type: "CAPTURE_CHECKPOINT" }>
+): void {
+  if (!hydrated || !activeEffectiveConfig) {
+    postOutbound({
+      type: "ERROR",
+      requestId,
+      error: { code: "INVALID_STATE", message: "Simulation worker is not initialized." }
+    });
+    return;
+  }
+  clearRunTimer();
+  if (hydrated.engine.getRunStatus() === "RUNNING") {
+    hydrated.engine.pause();
+  }
+  if (hydrated.engine.getRunStatus() === "IDLE") {
+    hydrated.engine.initialize();
+  }
+
+  const ckpt = branchManager.recordCheckpointOnBranch({
+    sim: hydrated,
+    effectiveConfig: activeEffectiveConfig,
+    branchId: activeBranchId,
+    kind: "MANUAL",
+    ...(cmd.label !== undefined ? { label: cmd.label } : {}),
+    pinned: cmd.pinned ?? true,
+    createdAtIso: cmd.createdAtIso ?? new Date().toISOString()
+  });
+  branchLatestSnapshots.delete(activeBranchId);
+
+  emitTelemetry({ immediate: true });
+  postOutbound({
+    type: "CHECKPOINT_CAPTURED",
+    requestId,
+    checkpoint: toCheckpointSummary(ckpt)
+  });
+}
+
+function handleSetCheckpointPinned(
+  requestId: string,
+  cmd: Extract<WorkerCommand, { type: "SET_CHECKPOINT_PINNED" }>
+): void {
+  checkpointManager.setPinned(cmd.checkpointId, cmd.pinned);
+  emitTelemetry({ immediate: true });
+  postOutbound({ type: "ACK", requestId });
+}
+
+function handleDeleteCheckpoint(
+  requestId: string,
+  cmd: Extract<WorkerCommand, { type: "DELETE_CHECKPOINT" }>
+): void {
+  const res = branchManager.deleteCheckpointWithCascade(cmd.checkpointId, {
+    ...(cmd.cascade !== undefined ? { cascade: cmd.cascade } : {})
+  });
+  if (res.deletedBranchIds.includes(activeBranchId)) {
+    restoreBranchIntoWorker("trunk");
+  }
+  emitTelemetry({ immediate: true, traceReset: res.deletedBranchIds.includes(activeBranchId) });
+  postOutbound({ type: "ACK", requestId });
+}
+
+function handleRestoreCheckpoint(requestId: string, checkpointId: string): void {
+  clearRunTimer();
+  clearComparisonTask();
+  const { checkpoint, sim } = checkpointManager.restoreCheckpoint(checkpointId);
+  if (sim.engine.getRunStatus() === "RUNNING") {
+    sim.engine.pause();
+  }
+  hydrated = sim;
+  activeEffectiveConfig = sim.experiment;
+  activeBranchId = checkpoint.branchId;
+  branchLatestSnapshots.delete(checkpoint.branchId);
+  lastSentTraceSeq = 0;
+
+  syncAutoCountersToHydrated();
+  resetPaceAnchor();
+  emitTelemetry({ immediate: true, traceReset: true });
+  postOutbound({ type: "ACK", requestId });
+}
+
+function handleForkAndMutate(
+  requestId: string,
+  cmd: Extract<WorkerCommand, { type: "FORK_AND_MUTATE_BRANCH" }>
+): void {
+  clearRunTimer();
+  clearComparisonTask();
+  if (hydrated && baseExperiment) {
+    saveOutgoingBranchState();
+  }
+
+  const forked = branchManager.forkBranch({
+    parentCheckpointId: cmd.parentCheckpointId,
+    name: cmd.name,
+    mutations: cmd.mutations,
+    nowIso: cmd.nowIso ?? new Date().toISOString()
+  });
+
+  hydrated = forked.sim;
+  activeEffectiveConfig = forked.baseCheckpoint.snapshot.effectiveConfig;
+  activeBranchId = forked.branch.branchId;
+  branchLatestSnapshots.delete(activeBranchId);
+  lastSentTraceSeq = 0;
+
+  syncAutoCountersToHydrated();
+  resetPaceAnchor();
+  emitTelemetry({ immediate: true, traceReset: true });
+  postOutbound({
+    type: "BRANCH_FORKED",
+    requestId,
+    branch: forked.branch,
+    baseCheckpoint: toCheckpointSummary(forked.baseCheckpoint)
+  });
+}
+
+function handleSwitchBranch(requestId: string, branchId: string): void {
+  if (!hydrated || !baseExperiment) {
+    postOutbound({
+      type: "ERROR",
+      requestId,
+      error: { code: "INVALID_STATE", message: "Simulation worker is not initialized." }
+    });
+    return;
+  }
+  clearRunTimer();
+  clearComparisonTask();
+  if (hydrated.engine.getRunStatus() === "RUNNING") {
+    hydrated.engine.pause();
+  }
+
+  const switching = branchId !== activeBranchId;
+  if (switching) {
+    saveOutgoingBranchState();
+    restoreBranchIntoWorker(branchId);
+  }
+
+  emitTelemetry({ immediate: true, traceReset: switching });
+  postOutbound({ type: "ACK", requestId });
+}
+
+function handleDeleteBranch(
+  requestId: string,
+  cmd: Extract<WorkerCommand, { type: "DELETE_BRANCH" }>
+): void {
+  clearRunTimer();
+  clearComparisonTask();
+  const deletingActive = cmd.branchId === activeBranchId;
+  if (deletingActive) {
+    restoreBranchIntoWorker("trunk");
+  }
+  const deleted = branchManager.deleteBranch(cmd.branchId, {
+    ...(cmd.cascade !== undefined ? { cascade: cmd.cascade } : {})
+  });
+  for (const id of deleted.deletedBranchIds) {
+    branchLatestSnapshots.delete(id);
+  }
+  emitTelemetry({ immediate: true, traceReset: deletingActive });
+  postOutbound({ type: "ACK", requestId });
+}
+
+function stepComparisonTick(): void {
+  if (!activeComparison) return;
+  const { requestId, session } = activeComparison;
+  activeComparison.timerId = null;
+
+  try {
+    const res = session.stepSlice(SLICE_BUDGET_MS, () => performance.now());
+    if (res.done && res.report) {
+      activeComparison = null;
+      postOutbound({
+        type: "COMPARE_RESULT",
+        requestId,
+        report: res.report
+      });
+      return;
+    }
+    postOutbound({
+      type: "COMPARE_PROGRESS",
+      requestId,
+      progressFraction: res.progressFraction
+    });
+    if (activeComparison) {
+      activeComparison.timerId = setTimeout(stepComparisonTick, 0);
+    }
+  } catch (err) {
+    activeComparison = null;
+    postOutbound({
+      type: "ERROR",
+      requestId,
+      error: toWorkerErrorInfo(err)
+    });
+  }
+}
+
+function handleCompareBranches(
+  requestId: string,
+  cmd: Extract<WorkerCommand, { type: "COMPARE_BRANCHES" }>
+): void {
+  if (!hydrated || !baseExperiment) {
+    postOutbound({
+      type: "ERROR",
+      requestId,
+      error: { code: "INVALID_STATE", message: "Simulation worker is not initialized." }
+    });
+    return;
+  }
+
+  clearRunTimer();
+  clearComparisonTask();
+  if (hydrated.engine.getRunStatus() === "RUNNING") {
+    hydrated.engine.pause();
+  }
+  branchManager.syncBranchProgress(activeBranchId, hydrated);
+
+  const hydratedMap = new Map<string, HydratedSimulation>([[activeBranchId, hydrated]]);
+  const session = createBranchComparisonSession({
+    baseExperiment,
+    branchIdA: cmd.branchIdA,
+    branchIdB: cmd.branchIdB,
+    branchManager,
+    checkpointManager,
+    traceLineage,
+    windowMode: cmd.windowMode,
+    hydratedBranches: hydratedMap
+  });
+
+  activeComparison = {
+    requestId,
+    session,
+    timerId: null
+  };
+  stepComparisonTick();
+}
+
+function handleExportWorkspaceBundle(
+  requestId: string,
+  cmd: Extract<WorkerCommand, { type: "EXPORT_WORKSPACE_BUNDLE" }>
+): void {
+  if (!hydrated || !baseExperiment) {
+    postOutbound({
+      type: "ERROR",
+      requestId,
+      error: { code: "INVALID_STATE", message: "No active experiment to export." }
+    });
+    return;
+  }
+  branchManager.syncBranchProgress(activeBranchId, hydrated);
+  const bundle = branchManager.exportWorkspaceBundle(
+    baseExperiment,
+    cmd.exportedAtIso ?? new Date().toISOString()
+  );
+  postOutbound({
+    type: "WORKSPACE_BUNDLE_EXPORTED",
+    requestId,
+    bundle
+  });
+}
+
+function handleLoadWorkspaceBundle(
+  requestId: string,
+  cmd: Extract<WorkerCommand, { type: "LOAD_WORKSPACE_BUNDLE" }>
+): void {
+  clearRunTimer();
+  clearComparisonTask();
+  branchLatestSnapshots.clear();
+  lastSentTraceSeq = 0;
+
+  traceLineage = new TraceLineageStore();
+  checkpointManager = new CheckpointManager(traceLineage);
+  branchManager = new BranchManager(checkpointManager, traceLineage);
+  branchManager.loadWorkspaceBundle(cmd.bundle);
+
+  baseExperiment = cmd.bundle.baseExperiment;
+  const requestedId = cmd.activeBranchId ?? "trunk";
+  const targetId = branchManager.getBranch(requestedId) ? requestedId : "trunk";
+  restoreBranchIntoWorker(targetId);
+
+  emitTelemetry({ immediate: true, traceReset: true });
+  postOutbound({ type: "ACK", requestId });
+}
+
+function handleExportBranchExperiment(
+  requestId: string,
+  cmd: Extract<WorkerCommand, { type: "EXPORT_BRANCH_EXPERIMENT" }>
+): void {
+  if (!baseExperiment) {
+    postOutbound({
+      type: "ERROR",
+      requestId,
+      error: { code: "INVALID_STATE", message: "Simulation worker is not initialized." }
+    });
+    return;
+  }
+  const branch = branchManager.getBranch(cmd.branchId);
+  if (!branch) {
+    postOutbound({
+      type: "ERROR",
+      requestId,
+      error: { code: "INVALID_STATE", message: `Branch "${cmd.branchId}" not found.` }
+    });
+    return;
+  }
+
+  let effectiveCfg: ExperimentDefinitionV1 = baseExperiment;
+  if (cmd.branchId === activeBranchId && activeEffectiveConfig) {
+    effectiveCfg = activeEffectiveConfig;
+  } else if (branch.headCheckpointId) {
+    effectiveCfg = checkpointManager.getCheckpoint(branch.headCheckpointId)?.snapshot.effectiveConfig ?? baseExperiment;
+  }
+
+  const exported = exportBranchAsExperimentV1({
+    effectiveConfig: effectiveCfg,
+    branchName: branch.name
+  });
+  postOutbound({
+    type: "BRANCH_EXPERIMENT_EXPORTED",
+    requestId,
+    experiment: exported
   });
 }
 
@@ -482,6 +1114,42 @@ function handleMessage(cmd: WorkerCommand): void {
         lockdownActive: NETWORK_LOCKDOWN_ACTIVE
       });
       break;
+    case "SET_AUTO_CHECKPOINT_POLICY":
+      handleSetAutoPolicy(cmd.requestId, cmd.policy);
+      break;
+    case "CAPTURE_CHECKPOINT":
+      handleCaptureCheckpoint(cmd.requestId, cmd);
+      break;
+    case "SET_CHECKPOINT_PINNED":
+      handleSetCheckpointPinned(cmd.requestId, cmd);
+      break;
+    case "DELETE_CHECKPOINT":
+      handleDeleteCheckpoint(cmd.requestId, cmd);
+      break;
+    case "RESTORE_CHECKPOINT":
+      handleRestoreCheckpoint(cmd.requestId, cmd.checkpointId);
+      break;
+    case "FORK_AND_MUTATE_BRANCH":
+      handleForkAndMutate(cmd.requestId, cmd);
+      break;
+    case "SWITCH_BRANCH":
+      handleSwitchBranch(cmd.requestId, cmd.branchId);
+      break;
+    case "DELETE_BRANCH":
+      handleDeleteBranch(cmd.requestId, cmd);
+      break;
+    case "COMPARE_BRANCHES":
+      handleCompareBranches(cmd.requestId, cmd);
+      break;
+    case "EXPORT_WORKSPACE_BUNDLE":
+      handleExportWorkspaceBundle(cmd.requestId, cmd);
+      break;
+    case "LOAD_WORKSPACE_BUNDLE":
+      handleLoadWorkspaceBundle(cmd.requestId, cmd);
+      break;
+    case "EXPORT_BRANCH_EXPERIMENT":
+      handleExportBranchExperiment(cmd.requestId, cmd);
+      break;
   }
 }
 
@@ -499,5 +1167,4 @@ self.onmessage = (event: MessageEvent<WorkerCommand>) => {
   }
 };
 
-// Reference asSimTimeUs cleanly to preserve strict clock types in bundle checks.
 export const INITIAL_WORKER_TIME_US = asSimTimeUs(0);

@@ -84,38 +84,59 @@ All implementation phases are organized strictly under their parent **product ve
 
 ---
 
-## Version `v0.2.0` — Checkpoints and Timeline Branching (`release/v0.2.0`)
+## Version `v0.2.0` — Checkpoints and Timeline Branching (`release/v0.2.0` — Complete)
 
-### Phase P2.1 — Checkpoint Store & Branch Tree Core
-1. **Objective:** Extend core/persistence with named checkpoint storage, deterministic state restoration, and multi-branch run tree tracking (explicitly enforcing same-`engineVersion` snapshot matching).
-2. **Required Deliverables:** `CheckpointManager` (`captureCheckpoint`, `restoreCheckpoint`, `forkBranch`), `BranchMutationCommand` log, strict `engineVersion`/`snapshotFormatVersion` mismatch rejection errors, IndexedDB `checkpoints` store (separated cleanly from experiment definitions).
-3. **Dependencies:** `v0.1.0` merged on `main`.
-4. **Technical Risks:** IndexedDB quota exhaustion from storing large raw event queues/traces in multiple checkpoints; subtle state aliasing between parent and forked branch objects.
-5. **Acceptance Criteria:** Forked branches share zero mutable object references with parent checkpoints; incompatible snapshot versions fail cleanly with actionable errors; restoring a checkpoint and continuing reproduces exact pre-fork behavior until a branch mutation diverges.
-6. **Automated Verification Requirements:** Deep-clone isolation tests, checkpoint version-mismatch tests, multi-branch determinism parity tests in Vitest.
-7. **Explicit Non-Goals:** Cross-version binary checkpoint migration across future engine releases.
+### Phase P2.1 — Kernel Snapshot v2 Hardening, Integrity & Determinism Foundation
+1. **Objective:** Fix all audited `v0.1.0` shallow-copy, restoration validation, fault dispatch ID tracking, and component downtime gaps while delivering integrity-checked `SimulationSnapshotV2` (`snapshotFormatVersion: 2`).
+2. **Required Deliverables:** Deep-cloned restore paths across `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`; `SimulationSnapshotV2` with `snapshotDigest` and `traceAnchor`; `IndexedEventMinHeap.cancelWhere`; tracked dispatch IDs in `FaultSchedulerComponent`; `downtimeUs` availability tracking in `MetricsCollector`.
+3. **Dependencies:** Verified `v0.1.0` merged on `main` (`3d284eb`, tag `v0.1.0`).
+4. **Technical Risks:** Deep-cloning large pending heaps impacting restore latency; breaking `v0.1.0` component snapshot tests on stricter schema checks.
+5. **Acceptance Criteria:** Zero mutable snapshot aliasing across 3x restore; 1-byte tamper fails with `SNAPSHOT_INTEGRITY_FAILED`; `v0.1.0` snapshot throws `INCOMPATIBLE_SNAPSHOT_VERSION`.
+6. **Automated Verification Requirements:** Vitest deep-clone non-aliasing, tamper rejection, mid-timestamp restore parity, and snapshot timing baseline.
+7. **Explicit Non-Goals:** Multi-branch tree management, mutations, IndexedDB `v2`, Studio UI.
 
-### Phase P2.2 — Explicit Branch Architecture Mutations
-1. **Objective:** Enable structural topology/capacity edits at branch creation or paused branch points as explicit recorded simulation operations adhering to physical causality (new replicas/nodes start empty unless synced).
-2. **Required Deliverables:** `AddNodeMutation`, `RemoveNodeMutation`, `UpdateConfigMutation`, `UpdateLinkMutation` recorded on branch timeline with `(atTimeUs, afterSeq, commandSeq)`; engine hot-reconfiguration handlers cleanly draining/aborting removed entities.
+### Phase P2.2 — Schema Compatibility, Checkpoints & Branching Core (`@paradox/branching`)
+1. **Objective:** Introduce `@paradox/branching`, backward-compatible `v0.1.0` schema validation (`>=0.1.0 <0.3.0`), manual/auto `CheckpointManager` (`maxAuto = 20`, protected anchors), and isolated `BranchManager` with immutable ancestry trace segments.
+2. **Required Deliverables:** `@paradox/branching` package (`CheckpointManager`, `BranchManager`, `TraceLineageStore`, `ExperimentWorkspaceBundleV2Schema`); semantic `engineCompatibility` checks; abort-state checkpoint guard (`ABORTED_SAFETY_TIMEOUT`/`ABORTED_USER_CANCEL` disallowed).
 3. **Dependencies:** Phase P2.1.
-4. **Technical Risks:** Removing a node that has in-flight messages or pending timeouts leaving dangling references in the event heap.
-5. **Acceptance Criteria:** Removed nodes/links cleanly abort/cancel dependent pending work without crashing; newly introduced nodes start cleanly without fabricated prior state; branch replay reproduces exact mutated timeline.
-6. **Automated Verification Requirements:** Mutation-mid-flight invariant tests + replay equivalence tests.
-7. **Explicit Non-Goals:** Distributed protocol replication catch-up (covered in `v0.3.0`).
+4. **Technical Risks:** Trace sequence off-by-one during ancestry + suffix stitching under `RING_BUFFER` eviction.
+5. **Acceptance Criteria:** Unmutated fork matches parent hashes; parent checkpoints stay byte-identical; Genesis regression suite passes.
+6. **Automated Verification Requirements:** Vitest branch isolation, FIFO auto-eviction, bundle tamper/limit tests, and stitched trace integrity tests.
+7. **Explicit Non-Goals:** Branch mutations (`P2.3`), comparative analytics (`P2.3`), Studio UI.
 
-### Phase P2.3 — Studio Timeline Branching & Comparison UI
-1. **Objective:** Add interactive checkpoint markers, branch tree navigation, and side-by-side branch comparison (metrics deltas and causal divergence inspection) to PARADOX Studio.
-2. **Required Deliverables:** Timeline checkpoint/branch visualizer, branch switcher, side-by-side metrics/trace comparison panel, Playwright E2E branch comparison tests.
+### Phase P2.3 — Explicit Branch Mutation Engine & Comparative Analytics
+1. **Objective:** Implement transactional allowlisted branch mutations (`applyBranchMutationBatch`) enforcing physical causality and the deterministic `compareBranches` analytics + first-divergence locator.
+2. **Required Deliverables:** Dynamic reconfiguration/drain handlers across components & `FaultSchedulerComponent`; 11 allowlisted mutation handlers + validations; `compareBranches` (`FULL_RUN` & `SHARED_HORIZON` windows, denominators, latency/utilization/availability deltas, first-divergence diff).
 3. **Dependencies:** Phase P2.2.
-4. **Technical Risks:** Visual clutter on timeline scrubber with many branches; memory pressure keeping multiple branch trace summaries open simultaneously.
-5. **Acceptance Criteria:** Engineers can checkpoint, inject alternative faults or mutations on a branch, run both branches, and inspect exact quantitative metric differences and divergence points.
-6. **Automated Verification Requirements:** Vitest store/comparison unit tests + Playwright E2E branching workflow suite.
-7. **Explicit Non-Goals:** Multi-user remote branch sharing.
+4. **Technical Risks:** Dangling heap events or client orphans during mid-flight node/link removals; PRNG divergence misattribution.
+5. **Acceptance Criteria:** Non-destructive scale-down, clean mid-flight removal, `PAST_MUTATION_REJECTED`, deterministic replay of mutated branches, lab comparison suites passing.
+6. **Automated Verification Requirements:** Vitest mutation causality matrix across all 5 components/links, replay parity, and comparative lab suites.
+7. **Explicit Non-Goals:** Studio UI panels, IndexedDB `v2`, Web Worker orchestration.
+
+### Phase P2.4 — Worker Protocol Extension & IndexedDB `v2` Workspace Persistence
+1. **Objective:** Extend `simulation.worker.ts` (single active engine + sequential cooperative `8 ms` comparison runner), upgrade `paradox-studio-db` (`v1 -> v2`) with atomic multi-store commits & quota recovery, and bind workspace state in `studio-store.ts`.
+2. **Required Deliverables:** Extended `worker-protocol.ts`, `simulation.worker.ts`, `IndexedDbWorkspaceRepository`, `ExperimentWorkspaceBundleV2` JSON IO.
+3. **Dependencies:** Phase P2.3.
+4. **Technical Risks:** Watchdog timeouts during `COMPARE_BRANCHES`; multi-tab IDB upgrade blocking (`onversionchange`); branch switch memory growth.
+5. **Acceptance Criteria:** Worker lockdown holds across new commands; Node vs `@vitest/web-worker` branch parity passes; IDB quota errors preserve prior workspace intact.
+6. **Automated Verification Requirements:** `@vitest/web-worker` branch parity, IDB `v1->v2` upgrade + quota exhaustion + corrupt record tests, Zustand store tests.
+7. **Explicit Non-Goals:** React UI components (`P2.5`).
+
+### Phase P2.5 — PARADOX Studio Branching Workbench, Full E2E & Release Docs
+1. **Objective:** Ship interactive Checkpoint Toolbar, Visual Branch Tree, Fork & Mutate `<dialog>`, `Branch Compare` workbench tab, full Playwright E2E/CSP verification, and release docs (`v0.2.0`).
+2. **Required Deliverables:** UI components across `TopToolbar`, `LeftSidebar`, `TopologyCanvas`, `RightInspector`, `ForkMutateModal`, `BranchCompareTab`, `MetricsTimelineTab`, `ImportExportModal`; full E2E journeys; synced documentation & `VERIFICATION_REPORT_v0.2.0.md`.
+3. **Dependencies:** Phase P2.4.
+4. **Technical Risks:** Regressing smooth node dragging (`measured` identity) or CSP inline-style/eval rules; exceeding `dist/` chunk budgets.
+5. **Acceptance Criteria:** Full checkpoint->fork->mutate->compare->reload->import/export E2E flow passes with `0` CSP violations, `0` outbound requests, `1024x768` responsiveness, and smooth drag preservation.
+6. **Automated Verification Requirements:** `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test`, `pnpm test:e2e`, Chromium Node-vs-Worker parity, Cloudflare asset check.
+7. **Explicit Non-Goals:** Merging `release/v0.2.0` into `main`, tagging `v0.2.0`, or starting `v0.3.0`.
 
 ---
 
 ## Version `v0.3.0` — Replication and Consistency (`release/v0.3.0`)
+
+### Scheduled Pre-Phase Optimization Task (Carried from `v0.2.0` Audit)
+- **Incremental / Sliced Comparison Trace Digest:** Refactor `createBranchComparisonSession`'s final report assembly so `computeTraceEventsDigest` hashes stitched traces cooperatively across `<= 8 ms` worker slices instead of executing a single synchronous pure-JS SHA-256 pass at completion (`~1.46s` observed on dual ~1,000-request traces).
 
 ### Phase P3.1 — `@paradox/protocols` Package Foundation & Primary-Replica Model
 1. **Objective:** Introduce `@paradox/protocols` with formal protocol documentation/invariant contracts and implement Primary-Replica replication (`ASYNC` and `SEMI_SYNC`) over real bidirectional network links.

@@ -1,4 +1,5 @@
 import { useStudioStore, type BottomWorkbenchTab } from "../../state/studio-store.js";
+import { BranchCompareTab } from "./BranchCompareTab.js";
 import { CausalTraceTab } from "./CausalTraceTab.js";
 import { EventStreamTab } from "./EventStreamTab.js";
 import { MetricsTimelineTab } from "./MetricsTimelineTab.js";
@@ -6,7 +7,8 @@ import { MetricsTimelineTab } from "./MetricsTimelineTab.js";
 const WORKBENCH_TABS: readonly { readonly id: BottomWorkbenchTab; readonly label: string }[] = [
   { id: "events", label: "Event Stream" },
   { id: "causal", label: "Causal Trace & State Diff" },
-  { id: "metrics", label: "Metrics & Timeline" }
+  { id: "metrics", label: "Metrics & Timeline" },
+  { id: "compare", label: "Branch Compare" }
 ] as const;
 
 export function BottomWorkbench() {
@@ -51,6 +53,7 @@ export function BottomWorkbench() {
       {bottomTab === "events" && <EventStreamTab />}
       {bottomTab === "causal" && <CausalTraceTab />}
       {bottomTab === "metrics" && <MetricsTimelineTab />}
+      {bottomTab === "compare" && <BranchCompareTab />}
     </section>
   );
 }

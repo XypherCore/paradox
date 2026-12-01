@@ -1,3 +1,4 @@
+import type { AutoCheckpointPolicy } from "@paradox/branching";
 import { PLAYBACK_SPEED_OPTIONS, type PlaybackSpeed } from "../types/worker-protocol.js";
 import { useStudioStore } from "../state/studio-store.js";
 import { formatSimTimeMs } from "../state/topology-templates.js";
@@ -19,6 +20,28 @@ function statusBadgeClass(runStatus: string): string {
   }
 }
 
+type AutoPolicyOption = "OFF" | "ON_FAULT_INJECTION" | "INTERVAL_1000MS" | "INTERVAL_250EV";
+
+function encodeAutoPolicy(policy: AutoCheckpointPolicy): AutoPolicyOption {
+  if (policy.mode === "ON_FAULT_INJECTION") return "ON_FAULT_INJECTION";
+  if (policy.mode === "INTERVAL_TIME") return "INTERVAL_1000MS";
+  if (policy.mode === "INTERVAL_EVENTS") return "INTERVAL_250EV";
+  return "OFF";
+}
+
+function decodeAutoPolicy(value: AutoPolicyOption): AutoCheckpointPolicy {
+  switch (value) {
+    case "ON_FAULT_INJECTION":
+      return { mode: "ON_FAULT_INJECTION" };
+    case "INTERVAL_1000MS":
+      return { mode: "INTERVAL_TIME", everyVirtualMs: 1000 };
+    case "INTERVAL_250EV":
+      return { mode: "INTERVAL_EVENTS", everyEvents: 250 };
+    case "OFF":
+      return { mode: "OFF" };
+  }
+}
+
 export function TopToolbar() {
   const draftExperiment = useStudioStore((s) => s.draftExperiment);
   const validation = useStudioStore((s) => s.validation);
@@ -28,6 +51,11 @@ export function TopToolbar() {
   const pendingEventsCount = useStudioStore((s) => s.pendingEventsCount);
   const playbackSpeed = useStudioStore((s) => s.playbackSpeed);
   const workerBusy = useStudioStore((s) => s.workerBusy);
+  const activeBranchId = useStudioStore((s) => s.activeBranchId);
+  const branches = useStudioStore((s) => s.branches);
+  const checkpoints = useStudioStore((s) => s.checkpoints);
+  const autoCheckpointPolicy = useStudioStore((s) => s.autoCheckpointPolicy);
+
   const updateMetadata = useStudioStore((s) => s.updateMetadata);
   const updateSeed = useStudioStore((s) => s.updateSeed);
   const runSimulation = useStudioStore((s) => s.runSimulation);
@@ -36,18 +64,24 @@ export function TopToolbar() {
   const resetSimulation = useStudioStore((s) => s.resetSimulation);
   const abortUserCancel = useStudioStore((s) => s.abortUserCancel);
   const setPlaybackSpeed = useStudioStore((s) => s.setPlaybackSpeed);
+  const captureCheckpoint = useStudioStore((s) => s.captureCheckpoint);
+  const setAutoCheckpointPolicy = useStudioStore((s) => s.setAutoCheckpointPolicy);
+  const setLeftSidebarTab = useStudioStore((s) => s.setLeftSidebarTab);
   const saveCurrentExperiment = useStudioStore((s) => s.saveCurrentExperiment);
   const openImportExport = useStudioStore((s) => s.openImportExport);
   const openModelDocs = useStudioStore((s) => s.openModelDocs);
 
   const isIdle = runStatus === "IDLE";
+  const isTrunkEditable = isIdle && activeBranchId === "trunk";
   const isRunning = runStatus === "RUNNING";
+  const isNondeterministicAbort =
+    runStatus === "ABORTED_SAFETY_TIMEOUT" || runStatus === "ABORTED_USER_CANCEL";
   const isTerminal =
     runStatus === "COMPLETED_BY_CONDITION" ||
     runStatus === "ABORTED_LIMIT_EXCEEDED" ||
-    runStatus === "ABORTED_SAFETY_TIMEOUT" ||
-    runStatus === "ABORTED_USER_CANCEL";
+    isNondeterministicAbort;
 
+  const activeBranch = branches.find((b) => b.branchId === activeBranchId);
   const errorCount = validation.issues.filter((i) => i.severity === "error").length;
   const warningCount = validation.issues.filter((i) => i.severity === "warning").length;
 
@@ -67,7 +101,7 @@ export function TopToolbar() {
           type="text"
           className="input-field input-inline-name"
           value={draftExperiment.metadata.name}
-          disabled={!isIdle}
+          disabled={!isTrunkEditable}
           onChange={(e) => {
             updateMetadata({ name: e.target.value });
           }}
@@ -81,7 +115,7 @@ export function TopToolbar() {
           type="text"
           className="input-field input-inline-seed mono"
           value={String(draftExperiment.seed)}
-          disabled={!isIdle}
+          disabled={!isTrunkEditable}
           onChange={(e) => {
             const raw = e.target.value;
             if (/^-?\d+$/.test(raw.trim())) {
@@ -174,7 +208,7 @@ export function TopToolbar() {
           onClick={() => {
             void resetSimulation();
           }}
-          disabled={isIdle && eventsProcessed === 0}
+          disabled={isIdle && eventsProcessed === 0 && branches.length <= 1 && checkpoints.length === 0}
         >
           Reset
         </button>
@@ -203,12 +237,55 @@ export function TopToolbar() {
           ))}
         </select>
 
+        <button
+          type="button"
+          className="btn btn-sm"
+          data-testid="capture-checkpoint-btn"
+          title="Capture immutable snapshot checkpoint (Shortcut: C)"
+          disabled={workerBusy || !validation.valid || isNondeterministicAbort}
+          onClick={() => {
+            void captureCheckpoint();
+          }}
+        >
+          Checkpoint
+        </button>
+
+        <label htmlFor="auto-checkpoint-select" className="form-label">
+          Auto
+        </label>
+        <select
+          id="auto-checkpoint-select"
+          className="select-field mono"
+          disabled={workerBusy}
+          value={encodeAutoPolicy(autoCheckpointPolicy)}
+          onChange={(e) => {
+            void setAutoCheckpointPolicy(decodeAutoPolicy(e.target.value as AutoPolicyOption));
+          }}
+        >
+          <option value="OFF">Off</option>
+          <option value="ON_FAULT_INJECTION">On Fault</option>
+          <option value="INTERVAL_1000MS">1000ms</option>
+          <option value="INTERVAL_250EV">250ev</option>
+        </select>
+
         <div className="clock-readout mono" aria-label="Simulation virtual clock">
           <span>{formatSimTimeMs(virtualTimeUs)}</span>
           <span className="item-card-meta">
             ev:{eventsProcessed} q:{pendingEventsCount}
           </span>
         </div>
+
+        <button
+          type="button"
+          className={activeBranchId !== "trunk" ? "badge badge-branch" : "badge"}
+          data-testid="active-branch-pill"
+          title="Open Checkpoints & Branches Tree"
+          onClick={() => {
+            setLeftSidebarTab("tree");
+          }}
+        >
+          {activeBranch ? activeBranch.name : activeBranchId}
+        </button>
 
         <span className={statusBadgeClass(runStatus)}>{runStatus}</span>
       </div>

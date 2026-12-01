@@ -1,5 +1,6 @@
 # Contributing & Engineering Standards
 
+**Last Updated:** 2026-12-01  
 These standards apply to all engineering work on **PARADOX** across all version branches.
 
 ---

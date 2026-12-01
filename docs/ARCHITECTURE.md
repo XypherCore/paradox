@@ -1,7 +1,7 @@
 # PARADOX — System Architecture Specification
 
-**Last Updated:** 2026-11-29  
-**Baseline Status:** Approved Architecture (`v0.0.1`)
+**Last Updated:** 2026-12-01  
+**Baseline Status:** `v0.2.0` Divergence Complete (`release/v0.2.0`)
 
 ---
 
@@ -29,14 +29,17 @@ flowchart TD
         METRICS["@paradox/metrics (Window & Percentiles)"]
         FAULTS["@paradox/faults (Command & Fault Scheduler)"]
         COMPS["@paradox/components (5 Core Models)"]
+        BRANCHING["@paradox/branching (v0.2.0 Checkpoints & Diff)"]
         PROTOS["@paradox/protocols (v0.3.0+)"]
     end
 
     UI --> STORE
     STORE --> IDB
     STORE --> CLIENT
-    CLIENT -- "Commands (INIT, RUN, PAUSE, STEP, FAULT, RESET)" --> WORKER
+    CLIENT -- "Commands (INIT, RUN, PAUSE, STEP, FAULT, CKPT, FORK, COMPARE)" --> WORKER
     WORKER -- "Throttled Snapshots <=30Hz & Errors" --> CLIENT
+    WORKER --> BRANCHING
+    BRANCHING --> SCHEMA
     WORKER --> SCHEMA
     SCHEMA --> CORE
     SCHEMA --> COMPS
@@ -55,17 +58,18 @@ flowchart TD
 
 ## 2. Monorepo Package DAG
 
-### Packages Introduced in `v0.1.0`
+### Packages Introduced in `v0.1.0` & `v0.2.0`
 | Package | Internal Dependencies | External Runtime Dependencies | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **`@paradox/core`** | *(none)* | *(none)* | Virtual clock, indexed binary min-heap, SFC32 PRNG, engine loop, snapshots, error types |
+| **`@paradox/core`** | *(none)* | *(none)* | Virtual clock, indexed binary min-heap, SFC32 PRNG, `canonicalStringify`/`sha256Hex`, engine loop, snapshots, error types |
 | **`@paradox/trace`** | `@paradox/core` | *(none)* | Bounded causal event ledger, ancestor/descendant queries, canonical SHA-256 trace digest |
-| **`@paradox/metrics`** | `@paradox/core`, `@paradox/trace` | *(none)* | Windowed throughput, terminal request latency percentiles, queue/utilization time series |
+| **`@paradox/metrics`** | `@paradox/core`, `@paradox/trace` | *(none)* | Windowed throughput, terminal request latency percentiles, queue/utilization/downtime time series |
 | **`@paradox/faults`** | `@paradox/core` | *(none)* | Fault definitions, directional targeting (`BOTH`/`FORWARD`/`REVERSE`), command log recording |
 | **`@paradox/components`** | `@paradox/core`, `@paradox/faults`, `@paradox/trace` | *(none)* | Client, LoadBalancer, ApplicationServer, Database, BidirectionalNetworkLink, ModelDocs |
-| **`@paradox/schema`** | `@paradox/core`, `@paradox/faults`, `@paradox/components` *(types/hydration)* | `zod` | Versioned JSON schema, security sanitization, semantic topology checks, engine hydrator |
-| **`@paradox/labs`** | `@paradox/core`, `@paradox/schema`, `@paradox/components`, `@paradox/faults` | *(none)* | Deterministic reference experiments and programmatic assertion expectations |
-| **`@paradox/studio`** | All `v0.1.0` packages | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB adapter, React Flow canvas, inspectors, workbench |
+| **`@paradox/schema`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components` | `zod` | Versioned JSON schema, security sanitization, semantic topology checks, engine hydrator |
+| **`@paradox/branching`** *(v0.2.0)* | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema` | `zod` | `CheckpointManager`, `BranchManager`, immutable trace segments, allowlisted mutations, comparative analytics |
+| **`@paradox/labs`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema`, `@paradox/branching` *(v0.2.0)* | *(none)* | Deterministic reference experiments and programmatic assertion expectations |
+| **`@paradox/studio`** | All workspace packages | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB v2 adapter, React Flow canvas, inspectors, branching workbench |
 
 ### Packages Deferred to `v0.3.0+`
 - **`@paradox/protocols`** *(introduced in `v0.3.0`)*: Primary-replica replication & consistency (`v0.3.0`), message queue / retry / circuit breaker / rate limiter (`v0.4.0`), leader election & consensus (`v0.5.0`).
@@ -82,13 +86,13 @@ flowchart TD
 
 ### Run Lifecycle & Structural Mutability Rule
 - **`IDLE` (Reset State):** Structural topology editing (adding/removing nodes or links, changing concurrency, latencies, workload rate, or seed) is permitted. Every edit re-runs `@paradox/schema` validation synchronously or via lightweight validation call.
-- **`RUNNING` / `PAUSED`:** Structural topology and capacity mutations are **locked** in `v0.1.0`. Live **Fault Injection** commands (`NODE_CRASH`, `NODE_RECOVER`, `LINK_DISCONNECT`, `LINK_RECONNECT`, `LINK_LATENCY_SPIKE`, `LINK_PACKET_LOSS`) remain available and are recorded deterministically into `recordedCommands[]` so full experiment replay reproduces them identically.
-- **Rationale:** Preventing mid-run structural edits in `v0.1.0` avoids ambiguous partial-state mutations prior to `v0.2.0` checkpoint-based branch mutations.
+- **`RUNNING` / `PAUSED`:** Live topology edits on `trunk` are **locked** after `IDLE`. Live **Fault Injection** commands (`NODE_CRASH`, `NODE_RECOVER`, `LINK_DISCONNECT`, `LINK_RECONNECT`, `LINK_LATENCY_SPIKE`, `LINK_PACKET_LOSS`) remain available on `recordedCommands[]`, and as of `v0.2.0`, engineers can capture immutable checkpoints (`SimulationSnapshotV2`) and apply allowlisted `BranchMutation` edits into isolated child branches (`@paradox/branching`).
+- **Rationale:** Preventing implicit mid-run trunk edits preserves exact baseline determinism while `v0.2.0` checkpoint-anchored branching makes counterfactual architecture/parameter experiments explicit and comparable.
 
 ### Worker-to-UI Data Contract
 - Worker runs cooperative CPU slices (`8 ms` default budget) and yields to the event loop between slices so `PAUSE`, `STEP`, `INJECT_FAULT`, and `RESET` messages process promptly.
 - Playback speed (`0.25x` .. `5x`, `Max`) controls **only real-time sleep pacing between virtual-time advances** and **never modifies event timestamps, delays, or PRNG draws**.
-- UI snapshots emit at most `30 Hz` (`~33 ms`) during continuous execution, plus immediate emission on `PAUSED`, `STEP`, `FAULT`, `COMPLETED`, `ABORTED`, or `RESET`.
+- UI snapshots emit at throttled cadence (`34 ms` interval in [`simulation.worker.ts`](../packages/studio/src/worker/simulation.worker.ts), `<= 30 Hz`) during continuous execution, plus immediate emission on `PAUSED`, `STEP`, `FAULT`, `COMPLETED`, `ABORTED`, or `RESET`.
 
 ---
 

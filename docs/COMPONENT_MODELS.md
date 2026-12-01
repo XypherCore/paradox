@@ -1,7 +1,9 @@
 # PARADOX — Infrastructure Component & Protocol Model Specifications
 
-**Last Updated:** 2026-11-29  
+**Last Updated:** 2026-12-01  
 **Principle:** Every component explicitly documents **What It Models**, **What It Intentionally Abstracts Away**, **Concurrency/State Semantics**, and **Failure Semantics**. Do not represent abstract component models as commercial database or broker products.
+
+*`v0.2.0` Branch Reconfiguration Support:* All 5 core component models support deterministic post-fork parameter mutations (`reconfigureWorkload`, `reconfigure` LB targets, `reconfigureCapacity` with FIFO scale-up backfill and non-destructive capacity scale-down, `reconfigureProcessing`, `reconfigureDirectionParams`) and safe `onRemoved` causal entity drain (`REMOVED` metrics/downtime freezing + `BRANCH_MUTATION_PACKET_DROPPED` handling in `LinkDirectory.sendOverLink` without fabricating historical state).
 
 ---
 

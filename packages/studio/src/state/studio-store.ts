@@ -1,3 +1,12 @@
+import type {
+  AutoCheckpointPolicy,
+  BranchComparisonReport,
+  BranchMutation,
+  ComparisonObservationWindow,
+  ExperimentBranch,
+  ExperimentWorkspaceBundleV2,
+  ForkBoundaryMarker
+} from "@paradox/branching";
 import type { ComponentModelDoc, LinkTelemetrySnapshot, NodeTelemetrySnapshot } from "@paradox/components";
 import { asSimTimeUs, type RecordedCommand, type RunStatus, type SimTimeUs } from "@paradox/core";
 import type { LiveFaultInput } from "@paradox/faults";
@@ -21,6 +30,7 @@ import {
   type StorageQuotaInfo
 } from "../storage/indexeddb.js";
 import type {
+  CheckpointSummary,
   FaultTimelineMarker,
   PlaybackSpeed,
   SimulationTelemetrySnapshot,
@@ -29,8 +39,9 @@ import type {
 import { SimulationWorkerClient, type SimulationWorkerClientOptions } from "../worker/worker-client.js";
 import { cloneExperimentDefinition, createDefaultLink, createDefaultNode } from "./topology-templates.js";
 
-export type BottomWorkbenchTab = "events" | "causal" | "metrics";
+export type BottomWorkbenchTab = "events" | "causal" | "metrics" | "compare";
 export type RightInspectorTab = "config" | "state" | "faults";
+export type LeftSidebarTab = "catalog" | "tree";
 
 export interface CausalChainState {
   readonly targetEvent: TraceEvent | null;
@@ -77,6 +88,21 @@ export interface StudioStoreState {
   readonly selectedLinkId: string | null;
   readonly inspectorTab: RightInspectorTab;
   readonly bottomTab: BottomWorkbenchTab;
+  readonly leftSidebarTab: LeftSidebarTab;
+
+  readonly activeBranchId: string;
+  readonly activeEffectiveConfig: ExperimentDefinitionV1 | null;
+  readonly autoCheckpointPolicy: AutoCheckpointPolicy;
+  readonly checkpoints: readonly CheckpointSummary[];
+  readonly branches: readonly ExperimentBranch[];
+  readonly forkBoundaries: readonly ForkBoundaryMarker[];
+  readonly comparisonBranchAId: string;
+  readonly comparisonBranchBId: string | null;
+  readonly comparisonWindowMode: ComparisonObservationWindow;
+  readonly comparisonReport: BranchComparisonReport | null;
+  readonly comparisonProgress: number | null;
+  readonly comparisonLoading: boolean;
+  readonly forkModalCheckpointId: string | null;
 
   readonly savedExperiments: readonly SavedExperimentRecord[];
   readonly storageQuota: StorageQuotaInfo | null;
@@ -129,10 +155,37 @@ export interface StudioStoreState {
   readonly injectLiveFault: (fault: LiveFaultInput) => Promise<void>;
   readonly abortUserCancel: () => void;
 
+  readonly setAutoCheckpointPolicy: (policy: AutoCheckpointPolicy) => Promise<void>;
+  readonly captureCheckpoint: (label?: string) => Promise<CheckpointSummary | null>;
+  readonly setCheckpointPinned: (checkpointId: string, pinned: boolean) => Promise<void>;
+  readonly deleteCheckpoint: (checkpointId: string, cascade?: boolean) => Promise<boolean>;
+  readonly restoreCheckpoint: (checkpointId: string) => Promise<boolean>;
+  readonly openForkModal: (checkpointId: string) => void;
+  readonly closeForkModal: () => void;
+  readonly forkAndMutateBranch: (input: {
+    readonly parentCheckpointId: string;
+    readonly name: string;
+    readonly mutations: readonly BranchMutation[];
+    readonly runImmediately?: boolean;
+  }) => Promise<ExperimentBranch | null>;
+  readonly switchBranch: (branchId: string) => Promise<boolean>;
+  readonly deleteBranch: (branchId: string, cascade?: boolean) => Promise<boolean>;
+  readonly setComparisonBranchIds: (branchIdA: string, branchIdB: string | null) => void;
+  readonly setComparisonWindowMode: (mode: ComparisonObservationWindow) => void;
+  readonly runBranchComparison: (
+    branchIdA?: string,
+    branchIdB?: string,
+    windowMode?: ComparisonObservationWindow
+  ) => Promise<BranchComparisonReport | null>;
+  readonly exportWorkspaceBundle: () => Promise<ExperimentWorkspaceBundleV2 | null>;
+  readonly importWorkspaceBundle: (bundle: ExperimentWorkspaceBundleV2) => Promise<boolean>;
+  readonly exportBranchAsExperiment: (branchId: string) => Promise<ExperimentDefinitionV1 | null>;
+
   readonly selectNode: (nodeId: string | null) => void;
   readonly selectLink: (linkId: string | null) => void;
   readonly setInspectorTab: (tab: RightInspectorTab) => void;
   readonly setBottomTab: (tab: BottomWorkbenchTab) => void;
+  readonly setLeftSidebarTab: (tab: LeftSidebarTab) => void;
   readonly setTraceFilter: (patch: Partial<TraceFilter>) => void;
   readonly clearTraceFilter: () => void;
   readonly selectTraceEvent: (traceId: string | null, switchToCausal?: boolean) => Promise<void>;
@@ -220,8 +273,11 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
   ): StructuralMutationResult => {
     const api = storeHolder.api!;
     const state = api.getState();
-    if (state.runStatus !== "IDLE") {
-      const reason = lockReason(state.runStatus);
+    if (state.runStatus !== "IDLE" || state.activeBranchId !== "trunk") {
+      const reason =
+        state.activeBranchId !== "trunk"
+          ? `Forked branch "${state.activeBranchId}" cannot edit base topology directly. Use Fork & Mutate or switch to trunk and Reset.`
+          : lockReason(state.runStatus);
       api.setState({ lockNotice: reason });
       return { ok: false, reason };
     }
@@ -271,6 +327,21 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
     selectedLinkId: null,
     inspectorTab: "config",
     bottomTab: "events",
+    leftSidebarTab: "catalog",
+
+    activeBranchId: "trunk",
+    activeEffectiveConfig: null,
+    autoCheckpointPolicy: { mode: "OFF" },
+    checkpoints: [],
+    branches: [],
+    forkBoundaries: [],
+    comparisonBranchAId: "trunk",
+    comparisonBranchBId: null,
+    comparisonWindowMode: "SHARED_HORIZON",
+    comparisonReport: null,
+    comparisonProgress: null,
+    comparisonLoading: false,
+    forkModalCheckpointId: null,
 
     savedExperiments: [],
     storageQuota: null,
@@ -432,7 +503,18 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
         causalChain: { targetEvent: null, ancestors: [], descendants: [], loading: false },
         selectedNodeId: cloned.nodes[0]?.id ?? null,
         selectedLinkId: null,
-        lockNotice: null
+        lockNotice: null,
+        activeBranchId: "trunk",
+        activeEffectiveConfig: null,
+        checkpoints: [],
+        branches: [],
+        forkBoundaries: [],
+        comparisonBranchAId: "trunk",
+        comparisonBranchBId: null,
+        comparisonReport: null,
+        comparisonProgress: null,
+        comparisonLoading: false,
+        forkModalCheckpointId: null
       });
 
       if (checked.valid && checked.experiment) {
@@ -440,6 +522,9 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
         try {
           await workerClient.initExperiment(checked.experiment);
           clientInitializedForCurrentDraft = true;
+          if (get().autoCheckpointPolicy.mode !== "OFF") {
+            await workerClient.setAutoCheckpointPolicy(get().autoCheckpointPolicy);
+          }
         } catch (err) {
           set({
             workerError: {
@@ -477,6 +562,9 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
         if (!clientInitializedForCurrentDraft || state.runStatus === "IDLE") {
           await workerClient.initExperiment(state.validation.experiment);
           clientInitializedForCurrentDraft = true;
+          if (get().autoCheckpointPolicy.mode !== "OFF") {
+            await workerClient.setAutoCheckpointPolicy(get().autoCheckpointPolicy);
+          }
         }
         await workerClient.run(get().playbackSpeed);
         set({ runStatus: "RUNNING" });
@@ -541,7 +629,7 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
     },
 
     resetSimulation: async () => {
-      set({ workerBusy: true, workerError: null, lockNotice: null });
+      set({ workerBusy: true, workerError: null, lockNotice: null, comparisonReport: null });
       try {
         const state = get();
         if (clientInitializedForCurrentDraft && state.runStatus !== "ABORTED_SAFETY_TIMEOUT" && state.runStatus !== "ABORTED_USER_CANCEL") {
@@ -566,7 +654,13 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
             traceTruncated: false,
             traceEvictedCount: 0,
             selectedTraceId: null,
-            causalChain: { targetEvent: null, ancestors: [], descendants: [], loading: false }
+            causalChain: { targetEvent: null, ancestors: [], descendants: [], loading: false },
+            activeBranchId: "trunk",
+            activeEffectiveConfig: null,
+            checkpoints: [],
+            branches: [],
+            forkBoundaries: [],
+            comparisonBranchBId: null
           });
         }
       } catch (err) {
@@ -636,10 +730,355 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
       });
     },
 
+    setAutoCheckpointPolicy: async (policy) => {
+      set({ autoCheckpointPolicy: policy, workerError: null });
+      if (!clientInitializedForCurrentDraft) return;
+      try {
+        await workerClient.setAutoCheckpointPolicy(policy);
+      } catch (err) {
+        set({
+          workerError: {
+            code: "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+      }
+    },
+
+    captureCheckpoint: async (label) => {
+      const state = get();
+      if (state.runStatus === "ABORTED_SAFETY_TIMEOUT" || state.runStatus === "ABORTED_USER_CANCEL") {
+        set({
+          workerError: {
+            code: "INVALID_STATE",
+            message: `Cannot capture resumable checkpoint from aborted run status (${state.runStatus}).`
+          }
+        });
+        return null;
+      }
+      if (!state.validation.valid || !state.validation.experiment) {
+        set({
+          workerError: {
+            code: "VALIDATION_ERROR",
+            message: "Fix validation errors before capturing a checkpoint."
+          }
+        });
+        return null;
+      }
+
+      set({ workerBusy: true, workerError: null });
+      try {
+        if (!clientInitializedForCurrentDraft) {
+          await workerClient.initExperiment(state.validation.experiment);
+          clientInitializedForCurrentDraft = true;
+        }
+        return await workerClient.captureCheckpoint({ label, pinned: true });
+      } catch (err) {
+        set({
+          workerError: {
+            code: "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+        return null;
+      } finally {
+        set({ workerBusy: false });
+      }
+    },
+
+    setCheckpointPinned: async (checkpointId, pinned) => {
+      if (!clientInitializedForCurrentDraft) return;
+      try {
+        await workerClient.setCheckpointPinned(checkpointId, pinned);
+      } catch (err) {
+        set({
+          workerError: {
+            code: "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+      }
+    },
+
+    deleteCheckpoint: async (checkpointId, cascade = false) => {
+      if (!clientInitializedForCurrentDraft) return false;
+      set({ workerBusy: true, workerError: null });
+      try {
+        await workerClient.deleteCheckpoint(checkpointId, cascade);
+        return true;
+      } catch (err) {
+        set({
+          workerError: {
+            code: err instanceof Error && err.message.startsWith("CHECKPOINT_HAS_CHILDREN") ? "CHECKPOINT_HAS_CHILDREN" : "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+        return false;
+      } finally {
+        set({ workerBusy: false });
+      }
+    },
+
+    restoreCheckpoint: async (checkpointId) => {
+      if (!clientInitializedForCurrentDraft) return false;
+      set({ workerBusy: true, workerError: null });
+      try {
+        await workerClient.restoreCheckpoint(checkpointId);
+        return true;
+      } catch (err) {
+        set({
+          workerError: {
+            code: "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+        return false;
+      } finally {
+        set({ workerBusy: false });
+      }
+    },
+
+    openForkModal: (checkpointId) => set({ forkModalCheckpointId: checkpointId, workerError: null }),
+    closeForkModal: () => set({ forkModalCheckpointId: null }),
+
+    forkAndMutateBranch: async ({ parentCheckpointId, name, mutations, runImmediately = false }) => {
+      const state = get();
+      if (state.runStatus === "ABORTED_SAFETY_TIMEOUT" || state.runStatus === "ABORTED_USER_CANCEL") {
+        set({
+          workerError: {
+            code: "INVALID_STATE",
+            message: `Cannot fork from aborted run status (${state.runStatus}).`
+          }
+        });
+        return null;
+      }
+      if (!clientInitializedForCurrentDraft) {
+        set({
+          workerError: {
+            code: "INVALID_STATE",
+            message: "Initialize and capture a checkpoint before forking a branch."
+          }
+        });
+        return null;
+      }
+
+      set({ workerBusy: true, workerError: null, lockNotice: null });
+      try {
+        const res = await workerClient.forkAndMutateBranch({
+          parentCheckpointId,
+          name,
+          mutations
+        });
+        set({
+          forkModalCheckpointId: null,
+          leftSidebarTab: "tree",
+          comparisonBranchAId: res.branch.parentBranchId ?? "trunk",
+          comparisonBranchBId: res.branch.branchId
+        });
+        if (runImmediately) {
+          await workerClient.run(get().playbackSpeed);
+          set({ runStatus: "RUNNING" });
+        }
+        return res.branch;
+      } catch (err) {
+        set({
+          workerError: {
+            code: err instanceof Error && err.message.startsWith("PAST_MUTATION_REJECTED")
+              ? "PAST_MUTATION_REJECTED"
+              : err instanceof Error && err.message.startsWith("INVALID_BRANCH_MUTATION")
+                ? "INVALID_BRANCH_MUTATION"
+                : "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+        return null;
+      } finally {
+        set({ workerBusy: false });
+      }
+    },
+
+    switchBranch: async (branchId) => {
+      if (!clientInitializedForCurrentDraft) return false;
+      set({ workerBusy: true, workerError: null });
+      try {
+        await workerClient.switchBranch(branchId);
+        return true;
+      } catch (err) {
+        set({
+          workerError: {
+            code: "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+        return false;
+      } finally {
+        set({ workerBusy: false });
+      }
+    },
+
+    deleteBranch: async (branchId, cascade = false) => {
+      if (!clientInitializedForCurrentDraft) return false;
+      set({ workerBusy: true, workerError: null });
+      try {
+        await workerClient.deleteBranch(branchId, cascade);
+        if (get().comparisonBranchBId === branchId) {
+          set({ comparisonBranchBId: null, comparisonReport: null });
+        }
+        return true;
+      } catch (err) {
+        set({
+          workerError: {
+            code: "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+        return false;
+      } finally {
+        set({ workerBusy: false });
+      }
+    },
+
+    setComparisonBranchIds: (branchIdA, branchIdB) =>
+      set({ comparisonBranchAId: branchIdA, comparisonBranchBId: branchIdB }),
+
+    setComparisonWindowMode: (mode) => set({ comparisonWindowMode: mode }),
+
+    runBranchComparison: async (branchIdAArg, branchIdBArg, windowModeArg) => {
+      const state = get();
+      if (!clientInitializedForCurrentDraft) {
+        set({
+          workerError: {
+            code: "INVALID_STATE",
+            message: "Start or load a simulation before comparing branches."
+          }
+        });
+        return null;
+      }
+      const branchIdA = branchIdAArg ?? state.comparisonBranchAId;
+      const branchIdB = branchIdBArg ?? state.comparisonBranchBId ?? state.activeBranchId;
+      const windowMode = windowModeArg ?? state.comparisonWindowMode;
+
+      set({
+        comparisonLoading: true,
+        comparisonProgress: 0,
+        comparisonBranchAId: branchIdA,
+        comparisonBranchBId: branchIdB,
+        comparisonWindowMode: windowMode,
+        workerError: null
+      });
+
+      try {
+        const report = await workerClient.compareBranches({
+          branchIdA,
+          branchIdB,
+          windowMode,
+          onProgress: (fraction) => set({ comparisonProgress: fraction })
+        });
+        set({
+          comparisonReport: report,
+          comparisonProgress: 1,
+          bottomTab: "compare"
+        });
+        return report;
+      } catch (err) {
+        set({
+          workerError: {
+            code: "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+        return null;
+      } finally {
+        set({ comparisonLoading: false });
+      }
+    },
+
+    exportWorkspaceBundle: async () => {
+      const state = get();
+      if (!state.validation.valid || !state.validation.experiment) {
+        set({ storageStatusMessage: "Cannot export workspace: experiment has validation errors." });
+        return null;
+      }
+      try {
+        if (!clientInitializedForCurrentDraft) {
+          await workerClient.initExperiment(state.validation.experiment);
+          clientInitializedForCurrentDraft = true;
+        }
+        return await workerClient.exportWorkspaceBundle(new Date().toISOString());
+      } catch (err) {
+        set({
+          workerError: {
+            code: "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+        return null;
+      }
+    },
+
+    importWorkspaceBundle: async (bundle) => {
+      const checked = validateExperiment(bundle.baseExperiment);
+      if (!checked.valid || !checked.experiment) {
+        set({
+          workerError: {
+            code: "VALIDATION_ERROR",
+            message: "Workspace bundle baseExperiment failed validation.",
+            issues: checked.issues
+          }
+        });
+        return false;
+      }
+
+      set({ workerBusy: true, workerError: null, lockNotice: null, comparisonReport: null });
+      try {
+        const activeTarget = bundle.branches.find((b) => b.branchId !== "trunk")?.branchId ?? "trunk";
+        set({
+          draftExperiment: checked.experiment,
+          validation: checked,
+          experimentDirty: false,
+          activeLabId: null
+        });
+        await workerClient.loadWorkspaceBundle(bundle, activeTarget);
+        clientInitializedForCurrentDraft = true;
+        set({
+          leftSidebarTab: bundle.checkpoints.length > 0 || bundle.branches.length > 1 ? "tree" : get().leftSidebarTab
+        });
+        return true;
+      } catch (err) {
+        set({
+          workerError: {
+            code: "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+        return false;
+      } finally {
+        set({ workerBusy: false });
+      }
+    },
+
+    exportBranchAsExperiment: async (branchId) => {
+      if (!clientInitializedForCurrentDraft) {
+        return get().draftExperiment;
+      }
+      try {
+        return await workerClient.exportBranchExperiment(branchId);
+      } catch (err) {
+        set({
+          workerError: {
+            code: "UNKNOWN_ERROR",
+            message: err instanceof Error ? err.message : String(err)
+          }
+        });
+        return null;
+      }
+    },
+
     selectNode: (nodeId) => set({ selectedNodeId: nodeId, selectedLinkId: null }),
     selectLink: (linkId) => set({ selectedLinkId: linkId, selectedNodeId: null }),
     setInspectorTab: (tab) => set({ inspectorTab: tab }),
     setBottomTab: (tab) => set({ bottomTab: tab }),
+    setLeftSidebarTab: (tab) => set({ leftSidebarTab: tab }),
     setTraceFilter: (patch) => set((s) => ({ traceFilter: { ...s.traceFilter, ...patch } })),
     clearTraceFilter: () => set({ traceFilter: {} }),
 
@@ -703,6 +1142,7 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
 
     refreshSavedExperiments: async () => {
       try {
+        await repository.purgeOrphanedWorkspaceRecords().catch(() => 0);
         const [savedExperiments, storageQuota] = await Promise.all([
           repository.listExperiments(),
           repository.getStorageEstimate()
@@ -722,11 +1162,19 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
         return false;
       }
       try {
-        const saved = await repository.saveExperiment(state.validation.experiment);
+        let saved: SavedExperimentRecord;
+        if (clientInitializedForCurrentDraft && (state.checkpoints.length > 0 || state.branches.length > 1)) {
+          const bundle = await workerClient.exportWorkspaceBundle(new Date().toISOString());
+          saved = await repository.saveWorkspace(bundle, bundle.exportedAtIso);
+        } else {
+          saved = await repository.saveExperiment(state.validation.experiment);
+        }
         await get().refreshSavedExperiments();
         set({
           experimentDirty: false,
-          storageStatusMessage: `Saved "${saved.name}" locally (${String(saved.byteSize)} B).`
+          storageStatusMessage: saved.hasWorkspaceTree
+            ? `Saved "${saved.name}" workspace locally (${String(saved.branchCount ?? 1)} branches, ${String(saved.checkpointCount ?? 0)} checkpoints).`
+            : `Saved "${saved.name}" locally (${String(saved.byteSize)} B).`
         });
         return true;
       } catch (err) {
@@ -739,13 +1187,22 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
 
     loadSavedExperiment: async (id) => {
       try {
-        const record = await repository.loadExperiment(id);
-        if (!record) {
+        const loaded = await repository.loadWorkspace(id);
+        if (!loaded) {
           set({ storageStatusMessage: `Saved experiment "${id}" not found.` });
           return;
         }
-        await get().loadExperimentDefinition(record.definition, { activeLabId: null });
-        set({ storageStatusMessage: `Loaded "${record.name}".` });
+        if (loaded.bundle) {
+          const ok = await get().importWorkspaceBundle(loaded.bundle);
+          if (ok) {
+            set({
+              storageStatusMessage: `Loaded "${loaded.record.name}" workspace (${String(loaded.bundle.branches.length)} branches, ${String(loaded.bundle.checkpoints.length)} checkpoints).`
+            });
+          }
+          return;
+        }
+        await get().loadExperimentDefinition(loaded.record.definition, { activeLabId: null });
+        set({ storageStatusMessage: `Loaded "${loaded.record.name}".` });
       } catch (err) {
         set({
           storageStatusMessage: err instanceof Error ? err.message : "Failed to load experiment."
@@ -800,6 +1257,11 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
         }
 
         const isIdleReset = snapshot.runStatus === "IDLE";
+        const branchIds = new Set(snapshot.branches.map((b) => b.branchId));
+        const nextCompB =
+          state.comparisonBranchBId && branchIds.has(state.comparisonBranchBId)
+            ? state.comparisonBranchBId
+            : snapshot.branches.find((b) => b.branchId !== "trunk")?.branchId ?? null;
 
         return {
           runStatus: snapshot.runStatus,
@@ -814,6 +1276,12 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
           canonicalStateHash: snapshot.canonicalStateHash,
           workerError: snapshot.error ?? null,
           networkLockdownActive: snapshot.networkLockdownActive,
+          activeBranchId: snapshot.activeBranchId,
+          activeEffectiveConfig: snapshot.activeEffectiveConfig,
+          checkpoints: snapshot.checkpoints,
+          branches: snapshot.branches,
+          forkBoundaries: snapshot.forkBoundaries,
+          comparisonBranchBId: nextCompB,
           traceEvents: nextTraceEvents,
           traceTotalSize: snapshot.traceTotalSize,
           traceMaxEvents: snapshot.traceMaxEvents,
@@ -836,6 +1304,12 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
 
   storeHolder.api = storeApi;
   return storeApi;
+}
+
+export function selectEffectiveExperiment(state: StudioStoreState): ExperimentDefinitionV1 {
+  return state.activeBranchId !== "trunk" && state.activeEffectiveConfig
+    ? state.activeEffectiveConfig
+    : state.draftExperiment;
 }
 
 export const studioStore = createStudioStore();

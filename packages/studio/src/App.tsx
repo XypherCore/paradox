@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { TopologyCanvas } from "./components/canvas/TopologyCanvas.js";
 import { RightInspector } from "./components/inspector/RightInspector.js";
 import { LeftSidebar } from "./components/LeftSidebar.js";
+import { ForkMutateModal } from "./components/modals/ForkMutateModal.js";
 import { ImportExportModal } from "./components/modals/ImportExportModal.js";
 import { ModelDocsModal } from "./components/modals/ModelDocsModal.js";
 import { TopToolbar } from "./components/TopToolbar.js";
@@ -27,7 +28,7 @@ export function App() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const state = studioStore.getState();
-      if (state.modelDocsOpen || state.importExportOpen) return;
+      if (state.modelDocsOpen || state.importExportOpen || state.forkModalCheckpointId !== null) return;
       if (isEditableTarget(event.target)) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
 
@@ -49,6 +50,18 @@ export function App() {
         return;
       }
 
+      if (event.key === "c" || event.key === "C") {
+        if (
+          state.runStatus !== "ABORTED_SAFETY_TIMEOUT" &&
+          state.runStatus !== "ABORTED_USER_CANCEL" &&
+          state.validation.valid
+        ) {
+          event.preventDefault();
+          void state.captureCheckpoint();
+        }
+        return;
+      }
+
       if (event.key === "r" || event.key === "R") {
         event.preventDefault();
         void state.resetSimulation();
@@ -60,7 +73,11 @@ export function App() {
         return;
       }
 
-      if ((event.key === "Delete" || event.key === "Backspace") && state.runStatus === "IDLE") {
+      if (
+        (event.key === "Delete" || event.key === "Backspace") &&
+        state.runStatus === "IDLE" &&
+        state.activeBranchId === "trunk"
+      ) {
         if (state.selectedNodeId) {
           event.preventDefault();
           state.deleteNode(state.selectedNodeId);
@@ -93,6 +110,7 @@ export function App() {
 
       <ModelDocsModal />
       <ImportExportModal />
+      <ForkMutateModal />
     </div>
   );
 }

@@ -8,7 +8,34 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-### Added (`v0.1.0` on `release/v0.1.0`)
+---
+
+## [0.2.0] — 2026-12-01 (Divergence — Checkpoints, Branching & Comparison)
+
+### Added (`v0.2.0` on `release/v0.2.0`, branched off `v0.1.0` @ `3d284eb`)
+- **Documentation & Spec Baseline:** Established [`docs/BRANCHING_COMPARISON_SPEC.md`](./docs/BRANCHING_COMPARISON_SPEC.md), synchronized all architectural specifications and security/schema bounds, recorded confirmed decisions `DEC-012`–`DEC-019` in [`docs/DECISIONS.md`](./docs/DECISIONS.md), and published [`docs/VERIFICATION_REPORT_v0.2.0.md`](./docs/VERIFICATION_REPORT_v0.2.0.md).
+- **Phase P2.1 (Kernel Snapshot v2 Hardening, Integrity & Determinism Foundation):**
+  - `@paradox/core`: Bumped `PARADOX_CORE_VERSION = "0.2.0"` and `SimulationSnapshot` `snapshotFormatVersion: 2` with SHA-256 `snapshotDigest` integrity verification, recursive `deepCloneJson` / `assertSafeJsonStructure` prototype guards, `IndexedEventMinHeap.cancelWhere()`, decoupled `TraceAnchor`, staged atomic `restore()` rollback, referential timer-heap verification, and dynamic branch mutation primitives (`runBranchMutation`, `registerDynamicComponent`, `unregisterDynamicComponent`).
+  - `@paradox/trace`: Added O(1) incremental anchor fingerprinting (`getAnchor`/`restoreAnchor`), `exportEvents()`, `computeStitchedTraceDigest`, deep-cloned restore, and overflow enforcement on restore.
+  - `@paradox/metrics`: Added deterministic component `downtimeUs` / `availabilityPct` / `REMOVED` integration tracking and strict restore validation.
+  - `@paradox/faults` & `@paradox/components`: Tracked fault dispatch/restore timer IDs (`FaultSchedulerComponent`), live link command restore IDs, `getPendingTimerEventIds()`, `cloneAndValidateEnvelope()`, availability reporting, and strict snapshot checks across all 5 component models.
+- **Phase P2.2 (`@paradox/branching` Core, Trace Lineage & Schema Compatibility):**
+  - `@paradox/schema`: Expanded `SUPPORTED_ENGINE_COMPATIBILITY` (`">=0.1.0 <0.3.0"`), added `assessExperimentEngineCompatibility` / `migrateLegacyExperimentToCurrentEngine`, explicit `maxBytes` override in `safeParseExperimentJson`, `SCHEMA_PACKAGE_INFO.version = "0.2.0"`, and Genesis `v0.1.0` compatibility regression tests.
+  - `@paradox/branching`: Introduced ninth workspace package with `captureSnapshotV2` / `verifyAndRestoreSnapshotV2`, `TraceLineageStore` (sealed immutable `TraceSegment` ancestry, stitched trace materialization, reference-safe GC), `CheckpointManager` (`OFF` default auto-checkpoints, `ON_FAULT_INJECTION`/interval triggers, `maxAuto = 20` FIFO eviction protecting `MANUAL`/`pinned`/fork parents, cascade delete protection), `BranchManager` (isolated forks, abort-state checkpoint/fork blocks), and SHA-256 `ExperimentWorkspaceBundleV2` JSON serialization/validation (`26/26` files, `63/63` Vitest passing).
+- **Phase P2.3 (Allowlisted Branch Mutations, Causal Removal Drain & Comparative Analytics):**
+  - `@paradox/components`, `@paradox/core` & `@paradox/schema`: Added non-destructive scale-down capacity guards & FIFO scale-up backfill, dynamic LB/workload/link reconfiguration handlers, `onRemoved` causal drain/metric freeze cleanup, `sendOverLink` post-removal packet drop tracing (`BRANCH_MUTATION_PACKET_DROPPED`), and `peekNextEventTimestampUs()`.
+  - `@paradox/branching` & `@paradox/labs`: Added transactional 12-kind `applyBranchMutationBatch`, `exportBranchAsExperimentV1`, `compareBranches` / sliced `createBranchComparisonSession` (`FULL_RUN` vs deterministic `SHARED_HORIZON` replay cutoff, explicit failure-rate/throughput denominators, LCA baseline subtraction, `findFirstTraceDivergence`, `WINDOW_MISMATCH_WARNING`, `PRNG_PATH_DIVERGENCE`, `NON_PRODUCTION_ESTIMATE`), and counterfactual lab tests (`28/28` files, `69/69` Vitest passing).
+- **Phase P2.4 (Worker Branching/Comparison Runtime, IndexedDB `v2` Storage & Store Integration):**
+  - `@paradox/core` & `@paradox/studio`: Added `peekNextEventSummary()`, upgraded `paradox-studio-db` to IndexedDB `v2` (`experiments`, `checkpoints`, `branches`, `traceSegments` with synchronous multi-store atomic transactions, `v1 -> v2` migration preservation, `QuotaExceededError` rollback, SHA-256 load verification, and startup orphan sweeps), extended `simulation.worker.ts` & `worker-client.ts` with pre-fault/interval auto-checkpoints, `CAPTURE`/`RESTORE`/`FORK`/`SWITCH`/`COMPARE` (`<= 8 ms` slices), bundle IO, stitched cross-fork trace queries, and updated `studio-store.ts` (`28/28` files, `71/71` Vitest passing).
+- **Phase P2.5 (Studio Branching Workbench, Full Chromium E2E, Benchmarks & Release Audit):**
+  - `@paradox/studio` & workspace manifests: Synchronized all package versions to `0.2.0`; built complete Studio UI workbench (`TopToolbar` Checkpoint + Auto-Policy + active branch pill, `LeftSidebar` SVG Timeline & Fork Tree + Pin/Restore/Fork/Cascade-Delete, canvas `MOD` badges over effective branch config, lock-banner fork entry, accessible native `<dialog>` `ForkMutateModal`, `BranchCompareTab` with dual overlay charts & divergence inspector, `MetricsTimelineTab` checkpoint markers, and `ImportExportModal` `Workspace Bundle v2.0.0` + file upload support); excluded production `.js.map` source maps (`sourcemap: false`, `5` dist assets); fixed duplicate close buttons in `ModelDocsModal`, `ImportExportModal`, and `ForkMutateModal`.
+  - Verified clean `pnpm install --frozen-lockfile`, `10/10` Chromium Playwright E2E suite (`0` CSP violations, `0` outbound requests, single modal close button assertion, IndexedDB `v2` & Workspace Bundle `v2` reload continuation parity), complete `71/71` Vitest suite, and tracked post-`v0.2.0` incremental comparison digest optimization in [`docs/KNOWN_LIMITATIONS.md`](./docs/KNOWN_LIMITATIONS.md) and [`docs/ROADMAP.md`](./docs/ROADMAP.md).
+
+---
+
+## [0.1.0] — 2026-12-01 (Genesis — Public Technical Preview)
+
+### Added (`v0.1.0` merged to `main` @ `3d284eb`, tag `v0.1.0`)
 - **Phase P1.7 (E2E Browser Verification, Security Audit & Preview Readiness):**
   - Security & Hosting: Added Cloudflare Pages [`_headers`](packages/studio/public/_headers) (`connect-src 'none'`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`) and build-only CSP `<meta>` fallback + `vite preview` CSP enforcement in [`vite.config.ts`](packages/studio/vite.config.ts).
   - Eliminated Zod v4 `Function("")` JIT feature probes via `z.config({ jitless: true })` in `@paradox/schema`, replaced static component inline styles with CSS classes in `studio.css`, fixed `FaultInjectionPanel` target selection sync with canvas selection, and preserved React Flow `measured` dimensions & object identity in `TopologyCanvas.tsx` (fixing canvas blanking during node drags).

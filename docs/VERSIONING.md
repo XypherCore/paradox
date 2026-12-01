@@ -1,5 +1,6 @@
 # Versioning, Branching & Release Policy
 
+**Last Updated:** 2026-12-01  
 PARADOX follows **Semantic Versioning (`MAJOR.MINOR.PATCH`)** combined with a strict **version-driven branch workflow**.
 
 ---
@@ -20,9 +21,10 @@ PARADOX distinguishes **three** separate version numbers so experiment definitio
 
 | Identifier | Example | Compatibility Contract |
 | :--- | :--- | :--- |
-| **Product / Package Version** (`productVersion`) | `0.1.0` | Tracks overall workspace release milestone (`release/v0.1.0`). |
-| **Experiment Schema Version** (`schemaVersion`) | `"1.0.0"` | Versioned declarative JSON contract for saved/exported experiments. Minor increments are backward-compatible where documented; major increments require explicit validator/migrator logic. |
-| **Engine & Snapshot Version** (`engineVersion`, `snapshotFormatVersion`) | `"0.1.0"` / `1` | Tracks simulation core semantics and serialized checkpoint format. **Cross-version `SimulationSnapshot` compatibility is explicitly NOT guaranteed**: restoring a checkpoint created under an older engine version is rejected cleanly rather than risking silent semantic divergence. |
+| **Product / Package Version** (`productVersion`) | `0.2.0` | Tracks overall workspace release milestone (`release/v0.2.0`). |
+| **Experiment Schema Version** (`schemaVersion`) | `"1.0.0"` (`>=0.1.0 <0.3.0`) | Versioned declarative JSON contract for saved/exported experiments. `v0.1.0` experiments import cleanly into `v0.2.0` via explicit compatibility checks (`DEC-017`). |
+| **Workspace Bundle Version** (`bundleVersion`) | `"2.0.0"` | Portable multi-branch checkpoint + trace segment JSON bundle introduced in `v0.2.0` (`<= 16 MiB`, SHA-256 verified). |
+| **Engine & Snapshot Version** (`engineVersion`, `snapshotFormatVersion`) | `"0.2.0"` / `2` | Tracks simulation core semantics and serialized checkpoint format. **Cross-version `SimulationSnapshot` compatibility is explicitly NOT guaranteed**: restoring a checkpoint created under an older engine version is rejected cleanly (`INCOMPATIBLE_SNAPSHOT_VERSION`). |
 
 ---
 

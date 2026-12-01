@@ -35,6 +35,7 @@ export default tseslint.config(
       "packages/faults/src/**/*.ts",
       "packages/components/src/**/*.ts",
       "packages/schema/src/**/*.ts",
+      "packages/branching/src/**/*.ts",
       "packages/labs/src/**/*.ts"
     ],
     rules: {

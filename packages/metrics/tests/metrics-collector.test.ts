@@ -47,9 +47,32 @@ describe("@paradox/metrics collector", () => {
     const summary = collector.getSummary(asSimTimeUs(2_000_000));
     expect(summary.components["app-1"]?.utilization).toBeCloseTo(0.75, 6);
     expect(summary.components["app-1"]?.maxQueueDepth).toBe(3);
+    expect(summary.components["app-1"]?.availability).toBe("HEALTHY");
+    expect(summary.components["app-1"]?.availabilityPct).toBe(1);
 
     const restored = new MetricsCollector();
     restored.restore(collector.snapshot());
     expect(restored.getSummary(asSimTimeUs(2_000_000))).toEqual(summary);
+  });
+
+  it("tracks node downtimeUs, availabilityPct, and frozen removal bounds deterministically", () => {
+    const collector = new MetricsCollector();
+    collector.recordComponentAvailability("app-1", asSimTimeUs(0), "HEALTHY");
+    collector.recordComponentState("app-1", asSimTimeUs(0), 1, 2, 0);
+    // Crash from 1000ms to 1500ms (500ms down out of 2000ms => 75% availability)
+    collector.recordComponentAvailability("app-1", asSimTimeUs(1_000_000), "CRASHED");
+    collector.recordComponentState("app-1", asSimTimeUs(1_000_000), 0, 2, 0);
+    collector.recordComponentAvailability("app-1", asSimTimeUs(1_500_000), "HEALTHY");
+
+    const summary = collector.getSummary(asSimTimeUs(2_000_000));
+    expect(summary.components["app-1"]?.downtimeMs).toBe(500);
+    expect(summary.components["app-1"]?.availabilityPct).toBeCloseTo(0.75, 6);
+
+    // Removing component at 2000ms freezes integration cleanly when observed later at 4000ms
+    collector.markComponentRemoved("app-1", asSimTimeUs(2_000_000));
+    const afterRemoval = collector.getSummary(asSimTimeUs(4_000_000));
+    expect(afterRemoval.components["app-1"]?.availability).toBe("REMOVED");
+    expect(afterRemoval.components["app-1"]?.downtimeMs).toBe(500);
+    expect(afterRemoval.components["app-1"]?.availabilityPct).toBeCloseTo(0.75, 6);
   });
 });

@@ -206,6 +206,7 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
 
     await page.getByRole("button", { name: "Import / Export" }).click();
     await expect(page.getByRole("heading", { name: /Import & Export Experiment JSON/i })).toBeVisible();
+    await expect(page.locator("dialog[open]").getByRole("button", { name: /Close/i })).toHaveCount(1);
     await expect(page.getByText(/never enter confidential production topologies/i)).toBeVisible();
 
     const exportedJson = await page.getByRole("region", { name: "Exported experiment JSON" }).innerText();
@@ -266,10 +267,11 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await page.keyboard.press("r");
     await expect(page.getByTestId("worker-status-pill")).toHaveAttribute("data-run-status", "IDLE");
 
-    // Native Model Docs <dialog> opens modal and closes via Escape
+    // Native Model Docs <dialog> opens modal, renders single close button, and closes via Escape
     await page.getByRole("button", { name: "Model Docs", exact: true }).click();
     const docsHeading = page.getByRole("heading", { name: /PARADOX Simulation Model Boundaries/i });
     await expect(docsHeading).toBeVisible();
+    await expect(page.locator("dialog[open]").getByRole("button", { name: /Close/i })).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(docsHeading).toBeHidden();
 
@@ -318,6 +320,287 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     expect(movedBox).not.toBeNull();
     expect(movedBox!.x).toBeGreaterThan(initialBox!.x + 50);
     expect(movedBox!.y).toBeGreaterThan(initialBox!.y + 20);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("captures manual and ON_FAULT_INJECTION checkpoints, forks with DB scaling, and compares branches offline", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    const externalRequests: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("request", (req) => {
+      const url = req.url();
+      if (url.startsWith("http") && !url.startsWith("http://127.0.0.1:4173")) {
+        externalRequests.push(url);
+      }
+    });
+
+    await page.goto("/");
+
+    // 1. Verify ON_FAULT_INJECTION pre-fault auto-checkpoint on Lab 04 (scheduled fault)
+    const lab4Card = page.locator("li.item-card", {
+      hasText: "04 — Directional Link Partition & Silent Drops"
+    });
+    await lab4Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+    await expect(page.locator("#exp-name-input")).toHaveValue(/Directional Link Partition/i);
+    await page.locator("#auto-checkpoint-select").selectOption("ON_FAULT_INJECTION");
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await expect(page.getByTestId("checkpoints-list").getByText("AUTO", { exact: true }).first()).toBeVisible();
+
+    // 2. Disable auto-checkpoint, load Lab 02, step, capture manual checkpoint, then run Trunk to completion
+    await page.locator("#auto-checkpoint-select").selectOption("OFF");
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    const lab2Card = page.locator("li.item-card", {
+      hasText: /02\s*—/i
+    });
+    await lab2Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+    await expect(page.locator("#exp-name-input")).toHaveValue(/Saturation/i);
+
+    // Advance several events via Step so clock > 0 ms before fork checkpoint
+    for (let i = 0; i < 6; i++) {
+      await page.getByRole("button", { name: "Step", exact: true }).click();
+    }
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute("data-run-status", "PAUSED");
+
+    await page.getByTestId("capture-checkpoint-btn").click();
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await expect(page.getByTestId("checkpoints-list").locator("li.item-card")).toHaveCount(1);
+
+    // Finish Trunk execution (Resume since status is PAUSED)
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    // 3. Open Fork & Mutate modal from captured checkpoint and scale db-1
+    await page
+      .getByTestId("checkpoints-list")
+      .locator("li.item-card")
+      .first()
+      .getByRole("button", { name: "Fork & Mutate", exact: true })
+      .click();
+
+    await expect(page.getByRole("heading", { name: /Fork & Mutate Experiment Branch/i })).toBeVisible();
+    await page.locator("#fork-branch-name-input").fill("Scaled DB Fork");
+    await page.locator("#mut-cap-node").selectOption("db-1");
+    await page.locator("#mut-cap-concurrency").fill("16");
+    await page.locator("#mut-cap-queue").fill("64");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+    await expect(page.getByRole("heading", { name: /Queued Mutation Batch \(1\)/i })).toBeVisible();
+
+    await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
+    await expect(page.getByRole("heading", { name: /Fork & Mutate Experiment Branch/i })).toBeHidden();
+
+    await expect(page.getByTestId("active-branch-pill")).toHaveText("Scaled DB Fork");
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await expect(page.locator(".badge-mutated").first()).toBeVisible();
+
+    // 4. Run Branch Comparison and verify metrics deltas, overlay charts, divergence & window toggle
+    await page
+      .getByTestId("branches-list")
+      .locator("li.item-card", { hasText: "Scaled DB Fork" })
+      .getByRole("button", { name: "Compare vs Trunk", exact: true })
+      .click();
+
+    await expect(page.getByTestId("branch-comparison-report")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("compare-methodology-banner")).toBeVisible();
+    await expect(page.getByTestId("compare-deltas-table")).toContainText("Resolved Failure Rate");
+    await expect(page.getByTestId("compare-deltas-table")).toContainText("Generated Failure Rate");
+    await expect(page.getByTestId("compare-chart-throughput")).toBeVisible();
+    await expect(page.getByTestId("compare-first-divergence")).toBeVisible();
+    await expect(page.getByTestId("compare-first-operational-divergence")).toBeVisible();
+
+    await page.getByTestId("compare-window-mode").selectOption("FULL_RUN");
+    await page.getByTestId("run-branch-compare-btn").click();
+    await expect(page.getByTestId("branch-comparison-report")).toContainText("FULL_RUN");
+
+    expect(externalRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("persists checkpoints and branches across IndexedDB v2 reload and Workspace Bundle v2 round-trip", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    // Step, checkpoint, fork and run counterfactual branch
+    for (let i = 0; i < 4; i++) {
+      await page.getByRole("button", { name: "Step", exact: true }).click();
+    }
+    await page.getByTestId("capture-checkpoint-btn").click();
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await page
+      .getByTestId("checkpoints-list")
+      .locator("li.item-card")
+      .first()
+      .getByRole("button", { name: "Fork & Mutate", exact: true })
+      .click();
+    await page.locator("#fork-branch-name-input").fill("Persist Fork");
+    await page.locator("#mut-cap-concurrency").fill("12");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+    await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
+
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    const persistHash = await page.getByTestId("worker-status-pill").getAttribute("data-canonical-hash");
+
+    // Save workspace to IndexedDB v2 before reload (metadata name input is locked after running)
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const savedCard = page
+      .locator("section", { hasText: "Local Saved (IndexedDB)" })
+      .locator("li.item-card", { hasText: "01 — Healthy 3-Tier Baseline" });
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    await expect(savedCard).toBeVisible();
+
+    // 1. Reload page, load saved workspace from IndexedDB v2, verify full tree restoration
+    await page.reload();
+    await expect(savedCard).toBeVisible();
+    await savedCard.getByRole("button", { name: "Load", exact: true }).click();
+
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await expect(page.getByTestId("branches-list").getByText("Persist Fork")).toBeVisible({
+      timeout: 15_000
+    });
+    await expect(page.getByTestId("checkpoints-list").locator("li.item-card")).toHaveCount(2);
+    // Resuming restored BRANCH_BASE snapshot reproduces exact terminal canonical hash
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-canonical-hash",
+      persistHash!
+    );
+
+    // Clean up saved IDB workspace item after verifying reload
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    await savedCard.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(savedCard).toHaveCount(0);
+
+    // 2. Download Workspace Bundle v2.0.0 -> replace workspace -> Upload & Re-import bundle file
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await page.getByRole("button", { name: "Import / Export" }).click();
+    await page.getByTestId("export-format-select").selectOption("workspace-v2");
+    const exportRegion = page.getByRole("region", { name: "Exported experiment JSON" });
+    await expect(exportRegion).toContainText('"bundleVersion": "2.0.0"', { timeout: 10_000 });
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: "Download .workspace.v2.json" }).click()
+    ]);
+    const bundleFilePath = await download.path();
+    expect(bundleFilePath).toBeTruthy();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+
+    // Load a different lab to clear current branches/checkpoints
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    await page
+      .locator("li.item-card", { hasText: "04 — Directional Link Partition & Silent Drops" })
+      .getByRole("button", { name: /Load Lab|Reload Lab/i })
+      .click();
+    await expect(page.locator("#exp-name-input")).toHaveValue(/Directional Link Partition/i);
+
+    // Re-import Workspace Bundle v2 via file input and confirm restored branch replays to identical hash
+    await page.getByRole("button", { name: "Import / Export" }).click();
+    await page.locator("#import-json-file").setInputFiles(bundleFilePath);
+    await expect(page.getByTestId("uploaded-bundle-status")).toBeVisible();
+    await page.getByRole("button", { name: "Validate & Load Experiment" }).click();
+
+    await expect(page.getByTestId("active-branch-pill")).toHaveText("Persist Fork");
+    await expect(page.getByTestId("branches-list").getByText("Persist Fork")).toBeVisible();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-canonical-hash",
+      persistHash!
+    );
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("supports lock-banner fork entry and checkpoint pin/cascade-delete lifecycle", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    // Capture manual checkpoint then resume trunk to completion
+    await page.getByRole("button", { name: "Step", exact: true }).click();
+    await page.getByTestId("capture-checkpoint-btn").click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    // Verify lock banner offers Fork & Mutate From Here
+    const forkFromHereBtn = page.getByRole("button", { name: "Fork & Mutate From Here", exact: true });
+    await expect(forkFromHereBtn).toBeVisible();
+    await forkFromHereBtn.click();
+    await expect(page.getByRole("heading", { name: /Fork & Mutate Experiment Branch/i })).toBeVisible();
+    await page.locator("#fork-branch-name-input").fill("Lifecycle Fork");
+    await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
+    await expect(page.getByTestId("active-branch-pill")).toHaveText("Lifecycle Fork");
+
+    // Verify Unpin / Pin toggle on manual checkpoint and cascade delete protection on fork parent checkpoint
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    const manualCkpt = page.getByTestId("checkpoints-list").locator("li.item-card").first();
+    await expect(manualCkpt).toContainText("PINNED");
+    await manualCkpt.getByRole("button", { name: "Unpin", exact: true }).click();
+    await expect(manualCkpt).not.toContainText("PINNED");
+    await manualCkpt.getByRole("button", { name: "Pin", exact: true }).click();
+    await expect(manualCkpt).toContainText("PINNED");
+
+    const forkParentCkpt = page
+      .getByTestId("checkpoints-list")
+      .locator("li.item-card", { hasText: /Fork point @/i });
+    await forkParentCkpt.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(
+      forkParentCkpt.getByRole("button", { name: "Confirm Cascade Delete", exact: true })
+    ).toBeVisible();
+    await forkParentCkpt.getByRole("button", { name: "Confirm Cascade Delete", exact: true }).click();
+
+    // Only the initial unlinked manual checkpoint remains and active branch reverts to trunk
+    await expect(page.getByTestId("checkpoints-list").locator("li.item-card")).toHaveCount(1);
+    await expect(page.getByTestId("active-branch-pill")).toHaveText(/trunk \(baseline\)/i);
     expect(consoleErrors).toEqual([]);
   });
 });

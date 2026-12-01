@@ -41,8 +41,8 @@ export interface HydratedSimulation {
   readonly engine: SimulationEngine;
   readonly trace: TraceStore;
   readonly metrics: MetricsCollector;
-  readonly links: ReadonlyMap<string, BidirectionalNetworkLinkComponent>;
-  readonly nodes: ReadonlyMap<string, HydratedNodeComponent>;
+  readonly links: Map<string, BidirectionalNetworkLinkComponent>;
+  readonly nodes: Map<string, HydratedNodeComponent>;
   readonly linkDirectory: LinkDirectory;
   readonly getNodeTelemetry: () => readonly NodeTelemetrySnapshot[];
   readonly getLinkTelemetry: () => readonly LinkTelemetrySnapshot[];
@@ -177,7 +177,8 @@ export function hydrateExperiment(
           routingPolicy: nodeDef.config.routingPolicy,
           healthCheck: nodeDef.config.healthCheck,
           noHealthyBackendPolicy: nodeDef.config.noHealthyBackendPolicy,
-          links: linkDirectory
+          links: linkDirectory,
+          metricsSink: metrics
         });
         break;
       case "app_server":

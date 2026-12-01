@@ -115,8 +115,17 @@ export interface TraceEventInput {
 
 export interface TraceRecorder {
   record(entry: TraceEventInput): void;
+  getAnchor?(): TraceAnchor;
+  restoreAnchor?(anchor: TraceAnchor): void;
   snapshot(): unknown;
   restore(state: unknown): void;
+}
+
+export interface TraceAnchor {
+  readonly nextTraceSeq: number;
+  readonly evictedCount: number;
+  readonly traceTruncated: boolean;
+  readonly tracePrefixDigest: string;
 }
 
 export interface MetricsHook {
@@ -148,15 +157,22 @@ export interface SimulationComponent {
   onExternalCommand?(command: RecordedCommand, ctx: SimulationContext): void;
   snapshot(): unknown;
   restore(state: unknown): void;
+  getPendingTimerEventIds?(): readonly string[];
   getGeneratedRequestsCount?(): number;
   isIdle?(): boolean;
 }
 
+export interface SnapshotIntegrity {
+  readonly algorithm: "SHA-256";
+  readonly snapshotDigest: string;
+}
+
 export interface SimulationSnapshot {
-  readonly snapshotFormatVersion: 1;
+  readonly snapshotFormatVersion: 2;
   readonly engineVersion: string;
   readonly experimentSchemaVersion: string;
   readonly masterSeed: string | number;
+  readonly integrity: SnapshotIntegrity;
   readonly virtualTimeUs: SimTimeUs;
   readonly lastProcessedSeq: number;
   readonly nextEventSeq: number;
@@ -164,12 +180,13 @@ export interface SimulationSnapshot {
   readonly nextCommandSeq: number;
   readonly eventsProcessed: number;
   readonly sameTimestampEventCount: number;
+  readonly atTimestampBoundary: boolean;
   readonly runStatus: RunStatus;
   readonly prngStates: Readonly<Record<string, PrngStateTuple>>;
   readonly pendingEvents: readonly SimulationEvent[];
   readonly componentsState: Readonly<Record<string, unknown>>;
   readonly recordedCommands: readonly RecordedCommand[];
   readonly replayCursor: number;
-  readonly traceState: unknown;
+  readonly traceAnchor: TraceAnchor;
   readonly metricsState: unknown;
 }

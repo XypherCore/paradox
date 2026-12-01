@@ -2,6 +2,8 @@ import {
   EventPriority,
   ParadoxError,
   addSimTimeUs,
+  assertSafeJsonStructure,
+  deepCloneJson,
   msToUs,
   type RecordedCommand,
   type SimulationComponent,
@@ -18,7 +20,8 @@ import {
   sendOverLink,
   type LinkDirectory,
   type NetworkEnvelope,
-  type NodeTelemetrySnapshot
+  type NodeTelemetrySnapshot,
+  type SimulationMetricsSink
 } from "./messages.js";
 
 export interface LoadBalancerOptions {
@@ -34,6 +37,7 @@ export interface LoadBalancerOptions {
   };
   readonly noHealthyBackendPolicy: "FAIL_FAST_503";
   readonly links: LinkDirectory;
+  readonly metricsSink?: SimulationMetricsSink | undefined;
 }
 
 interface BackendHealthState {
@@ -74,13 +78,14 @@ export class LoadBalancerComponent implements SimulationComponent {
   public readonly id: string;
   public readonly kind = "load_balancer";
 
-  private readonly targets: readonly string[];
-  private readonly healthCheckEnabled: boolean;
-  private readonly intervalUs: number;
-  private readonly probeTimeoutUs: number;
-  private readonly unhealthyThreshold: number;
-  private readonly healthyThreshold: number;
+  private targets: string[];
+  private healthCheckEnabled: boolean;
+  private intervalUs: number;
+  private probeTimeoutUs: number;
+  private unhealthyThreshold: number;
+  private healthyThreshold: number;
   private readonly links: LinkDirectory;
+  private readonly metricsSink: SimulationMetricsSink | undefined;
 
   private availability: "HEALTHY" | "CRASHED" = "HEALTHY";
   private rrCursor = 0;
@@ -99,10 +104,12 @@ export class LoadBalancerComponent implements SimulationComponent {
     this.unhealthyThreshold = options.healthCheck.unhealthyThreshold;
     this.healthyThreshold = options.healthCheck.healthyThreshold;
     this.links = options.links;
+    this.metricsSink = options.metricsSink;
     this.resetBackendHealth();
   }
 
   public init(ctx: SimulationContext): void {
+    this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, this.availability);
     this.scheduleNextProbeTick(ctx);
   }
 
@@ -148,10 +155,21 @@ export class LoadBalancerComponent implements SimulationComponent {
     };
   }
 
+  public getPendingTimerEventIds(): readonly string[] {
+    const ids: string[] = [];
+    if (this.nextProbeTimerId !== null) {
+      ids.push(this.nextProbeTimerId);
+    }
+    for (const probe of this.activeProbes.values()) {
+      ids.push(probe.timeoutEventId);
+    }
+    return ids;
+  }
+
   public snapshot(): LoadBalancerSerializedSnapshot {
     const healthOut: Record<string, BackendHealthState> = {};
     for (const id of [...this.backendHealth.keys()].sort()) {
-      healthOut[id] = { ...this.backendHealth.get(id)! };
+      healthOut[id] = deepCloneJson(this.backendHealth.get(id)!);
     }
     return {
       availability: this.availability,
@@ -159,36 +177,224 @@ export class LoadBalancerComponent implements SimulationComponent {
       probeSeq: this.probeSeq,
       nextProbeTimerId: this.nextProbeTimerId,
       backendHealth: healthOut,
-      activeRoutes: [...this.activeRoutes.values()].sort((a, b) => a.requestId.localeCompare(b.requestId)),
-      activeProbes: [...this.activeProbes.values()].sort((a, b) => a.probeId.localeCompare(b.probeId))
+      activeRoutes: [...this.activeRoutes.values()]
+        .sort((a, b) => a.requestId.localeCompare(b.requestId))
+        .map((r) => deepCloneJson(r)),
+      activeProbes: [...this.activeProbes.values()]
+        .sort((a, b) => a.probeId.localeCompare(b.probeId))
+        .map((p) => deepCloneJson(p))
     };
   }
 
   public restore(state: unknown): void {
-    const s = state as LoadBalancerSerializedSnapshot;
-    if (!s || !s.backendHealth || !Array.isArray(s.activeRoutes)) {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", `Invalid LoadBalancer snapshot for ${this.id}`);
     }
+    const s = state as Partial<LoadBalancerSerializedSnapshot>;
+    if (
+      (s.availability !== "HEALTHY" && s.availability !== "CRASHED") ||
+      !Number.isSafeInteger(s.rrCursor) ||
+      (s.rrCursor as number) < 0 ||
+      !Number.isSafeInteger(s.probeSeq) ||
+      (s.probeSeq as number) < 0 ||
+      (s.nextProbeTimerId !== null && typeof s.nextProbeTimerId !== "string") ||
+      !s.backendHealth ||
+      typeof s.backendHealth !== "object" ||
+      Array.isArray(s.backendHealth) ||
+      !Array.isArray(s.activeRoutes) ||
+      !Array.isArray(s.activeProbes)
+    ) {
+      throw new ParadoxError("INVALID_STATE", `Malformed LoadBalancer snapshot fields for ${this.id}`);
+    }
+
+    const nextHealth = new Map<string, BackendHealthState>();
+    for (const [k, raw] of Object.entries(s.backendHealth)) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new ParadoxError("INVALID_STATE", `Invalid backendHealth entry for ${k}`);
+      }
+      const v = deepCloneJson(raw) as Partial<BackendHealthState>;
+      if (
+        (v.status !== "HEALTHY" && v.status !== "UNHEALTHY") ||
+        !Number.isSafeInteger(v.consecutiveFailures) ||
+        (v.consecutiveFailures as number) < 0 ||
+        !Number.isSafeInteger(v.consecutiveSuccesses) ||
+        (v.consecutiveSuccesses as number) < 0
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Invalid backendHealth fields for ${k}`);
+      }
+      nextHealth.set(k, v as BackendHealthState);
+    }
+
+    const nextRoutes = new Map<string, ActiveRouteEntry>();
+    for (const raw of s.activeRoutes) {
+      const r = deepCloneJson(raw) as Partial<ActiveRouteEntry>;
+      if (
+        !r ||
+        typeof r !== "object" ||
+        typeof r.requestId !== "string" ||
+        typeof r.clientNodeId !== "string" ||
+        typeof r.backendId !== "string"
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Malformed activeRoute in LoadBalancer snapshot for ${this.id}`);
+      }
+      nextRoutes.set(r.requestId, r as ActiveRouteEntry);
+    }
+
+    const nextProbes = new Map<string, ActiveProbeEntry>();
+    for (const raw of s.activeProbes) {
+      const p = deepCloneJson(raw) as Partial<ActiveProbeEntry>;
+      if (
+        !p ||
+        typeof p !== "object" ||
+        typeof p.probeId !== "string" ||
+        typeof p.targetId !== "string" ||
+        typeof p.timeoutEventId !== "string"
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Malformed activeProbe in LoadBalancer snapshot for ${this.id}`);
+      }
+      nextProbes.set(p.probeId, p as ActiveProbeEntry);
+    }
+
     this.availability = s.availability;
-    this.rrCursor = s.rrCursor;
-    this.probeSeq = s.probeSeq;
+    this.rrCursor = s.rrCursor as number;
+    this.probeSeq = s.probeSeq as number;
     this.nextProbeTimerId = s.nextProbeTimerId;
     this.backendHealth.clear();
-    for (const [k, v] of Object.entries(s.backendHealth)) {
-      this.backendHealth.set(k, { ...v });
+    for (const [k, v] of nextHealth) {
+      this.backendHealth.set(k, v);
     }
     this.activeRoutes.clear();
-    for (const r of s.activeRoutes) {
-      this.activeRoutes.set(r.requestId, { ...r });
+    for (const [k, v] of nextRoutes) {
+      this.activeRoutes.set(k, v);
     }
     this.activeProbes.clear();
-    for (const p of s.activeProbes) {
-      this.activeProbes.set(p.probeId, { ...p });
+    for (const [k, v] of nextProbes) {
+      this.activeProbes.set(k, v);
     }
   }
 
   public isIdle(): boolean {
     return this.activeRoutes.size === 0;
+  }
+
+  /**
+   * Reconfigures load-balancer targets/health-checks while preserving live streaks for retained targets.
+   */
+  public reconfigure(
+    patch: {
+      readonly targets?: readonly string[] | undefined;
+      readonly healthCheck?:
+        | {
+            readonly enabled: boolean;
+            readonly intervalMs: number;
+            readonly timeoutMs: number;
+            readonly unhealthyThreshold: number;
+            readonly healthyThreshold: number;
+          }
+        | undefined;
+    },
+    ctx: SimulationContext
+  ): void {
+    if (patch.targets !== undefined) {
+      const nextTargets = [...patch.targets];
+      const nextSet = new Set(nextTargets);
+      const nextHealth = new Map<string, BackendHealthState>();
+      for (const targetId of nextTargets) {
+        const existing = this.backendHealth.get(targetId);
+        nextHealth.set(
+          targetId,
+          existing
+            ? { ...existing }
+            : { status: "HEALTHY", consecutiveFailures: 0, consecutiveSuccesses: 0 }
+        );
+      }
+      this.backendHealth.clear();
+      for (const [k, v] of nextHealth) {
+        this.backendHealth.set(k, v);
+      }
+      for (const [probeId, probe] of this.activeProbes.entries()) {
+        if (!nextSet.has(probe.targetId)) {
+          ctx.cancel(probe.timeoutEventId);
+          this.activeProbes.delete(probeId);
+        }
+      }
+      this.targets = nextTargets;
+      this.rrCursor = this.targets.length > 0 ? this.rrCursor % this.targets.length : 0;
+    }
+
+    if (patch.healthCheck !== undefined) {
+      if (this.nextProbeTimerId !== null) {
+        ctx.cancel(this.nextProbeTimerId);
+        this.nextProbeTimerId = null;
+      }
+      this.healthCheckEnabled = patch.healthCheck.enabled;
+      this.intervalUs = msToUs(patch.healthCheck.intervalMs);
+      this.probeTimeoutUs = msToUs(patch.healthCheck.timeoutMs);
+      this.unhealthyThreshold = patch.healthCheck.unhealthyThreshold;
+      this.healthyThreshold = patch.healthCheck.healthyThreshold;
+      if (!this.healthCheckEnabled) {
+        for (const probe of this.activeProbes.values()) {
+          ctx.cancel(probe.timeoutEventId);
+        }
+        this.activeProbes.clear();
+      }
+      this.scheduleNextProbeTick(ctx);
+    }
+  }
+
+  /**
+   * Prunes routes/probes targeting a removed backend so upstream clients time out cleanly without stalled routes.
+   */
+  public handleRemovedBackend(backendId: string, ctx: SimulationContext): void {
+    const nextTargets = this.targets.filter((t) => t !== backendId);
+    if (nextTargets.length !== this.targets.length) {
+      this.targets = nextTargets;
+      this.backendHealth.delete(backendId);
+      this.rrCursor = this.targets.length > 0 ? this.rrCursor % this.targets.length : 0;
+    }
+    for (const [probeId, probe] of this.activeProbes.entries()) {
+      if (probe.targetId === backendId) {
+        ctx.cancel(probe.timeoutEventId);
+        this.activeProbes.delete(probeId);
+      }
+    }
+    for (const [requestId, route] of this.activeRoutes.entries()) {
+      if (route.backendId === backendId) {
+        this.activeRoutes.delete(requestId);
+      }
+    }
+  }
+
+  /**
+   * Cancels health probe timers, drops tracked routes, and freezes availability metrics upon node removal.
+   */
+  public onRemoved(ctx: SimulationContext): void {
+    if (this.nextProbeTimerId !== null) {
+      ctx.cancel(this.nextProbeTimerId);
+      this.nextProbeTimerId = null;
+    }
+    for (const probe of this.activeProbes.values()) {
+      ctx.cancel(probe.timeoutEventId);
+    }
+    this.activeProbes.clear();
+    for (const route of this.activeRoutes.values()) {
+      ctx.emitTrace({
+        type: "BRANCH_MUTATION_ENTITY_REMOVED",
+        componentId: this.id,
+        requestId: route.requestId,
+        causalParentEventId: ctx.currentEventId,
+        failureReason: "ENTITY_REMOVED"
+      });
+    }
+    this.activeRoutes.clear();
+    this.metricsSink?.markComponentRemoved?.(this.id, ctx.virtualTimeUs);
+    ctx.emitTrace({
+      type: "BRANCH_MUTATION_ENTITY_REMOVED",
+      componentId: this.id,
+      causalParentEventId: ctx.currentEventId,
+      stateAfter: { removed: true }
+    });
   }
 
   private handleNetworkMessage(envelope: NetworkEnvelope, event: SimulationEvent, ctx: SimulationContext): void {
@@ -413,6 +619,7 @@ export class LoadBalancerComponent implements SimulationComponent {
   private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
     if (payload.type === "NODE_CRASH" && this.availability !== "CRASHED") {
       this.availability = "CRASHED";
+      this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "CRASHED");
       if (this.nextProbeTimerId !== null) {
         ctx.cancel(this.nextProbeTimerId);
         this.nextProbeTimerId = null;
@@ -434,6 +641,7 @@ export class LoadBalancerComponent implements SimulationComponent {
       });
     } else if (payload.type === "NODE_RECOVER" && this.availability !== "HEALTHY") {
       this.availability = "HEALTHY";
+      this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "HEALTHY");
       this.resetBackendHealth();
       this.scheduleNextProbeTick(ctx);
       ctx.emitTrace({

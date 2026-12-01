@@ -44,9 +44,12 @@ export {
   utf8ByteLength
 } from "./security.js";
 export {
+  assessExperimentEngineCompatibility,
+  migrateLegacyExperimentToCurrentEngine,
   parseAndValidateExperimentJson,
   serializeExperiment,
   validateExperiment,
+  type EngineCompatibilityAssessment,
   type ValidationIssue,
   type ValidationResult,
   type ValidationSeverity
@@ -54,5 +57,5 @@ export {
 
 export const SCHEMA_PACKAGE_INFO = {
   packageName: "@paradox/schema",
-  version: "0.1.0"
+  version: "0.2.0"
 } as const;

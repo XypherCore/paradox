@@ -2,6 +2,8 @@ import {
   EventPriority,
   ParadoxError,
   addSimTimeUs,
+  assertSafeJsonStructure,
+  deepCloneJson,
   msToUs,
   usToMs,
   type RecordedCommand,
@@ -19,6 +21,7 @@ import {
 } from "@paradox/faults";
 import {
   NODE_DELIVERY_EVENT_KIND,
+  cloneAndValidateEnvelope,
   type InFlightMessageTelemetry,
   type LinkDirectionTelemetry,
   type LinkTelemetrySnapshot,
@@ -75,6 +78,35 @@ interface LinkSerializedSnapshot {
   forward: DirectionRuntimeState;
   reverse: DirectionRuntimeState;
   inFlight: InFlightPacket[];
+  pendingCommandRestoreIds: string[];
+}
+
+function validateDirectionState(raw: unknown, label: string): DirectionRuntimeState {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ParadoxError("INVALID_STATE", `Malformed direction state in snapshot for ${label}`);
+  }
+  const d = deepCloneJson(raw) as Partial<DirectionRuntimeState>;
+  if (
+    (d.connectivity !== "CONNECTED" && d.connectivity !== "DISCONNECTED") ||
+    typeof d.baseLatencyUs !== "number" ||
+    !Number.isFinite(d.baseLatencyUs) ||
+    d.baseLatencyUs < 0 ||
+    typeof d.jitterUs !== "number" ||
+    !Number.isFinite(d.jitterUs) ||
+    d.jitterUs < 0 ||
+    typeof d.basePacketLossRate !== "number" ||
+    !Number.isFinite(d.basePacketLossRate) ||
+    d.basePacketLossRate < 0 ||
+    d.basePacketLossRate > 1 ||
+    typeof d.preserveFifoOrder !== "boolean" ||
+    !Number.isSafeInteger(d.lastDeliverAtUs) ||
+    (d.lastDeliverAtUs as number) < 0 ||
+    !Array.isArray(d.latencySpikes) ||
+    !Array.isArray(d.packetLossOverrides)
+  ) {
+    throw new ParadoxError("INVALID_STATE", `Invalid direction fields in snapshot for ${label}`);
+  }
+  return d as DirectionRuntimeState;
 }
 
 const LINK_DELIVER_EVENT = "paradox.link.deliver_packet" as const;
@@ -117,6 +149,7 @@ export class BidirectionalNetworkLinkComponent implements SimulationComponent, N
   private forward: DirectionRuntimeState;
   private reverse: DirectionRuntimeState;
   private readonly inFlight = new Map<string, InFlightPacket>();
+  private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: BidirectionalNetworkLinkOptions) {
     this.id = options.id;
@@ -209,6 +242,7 @@ export class BidirectionalNetworkLinkComponent implements SimulationComponent, N
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
     if (event.kind === FAULT_EVENT_KIND) {
+      this.pendingCommandRestoreIds.delete(event.eventId);
       this.applyFault(event.payload as FaultDispatchPayload, ctx);
       return;
     }
@@ -252,7 +286,10 @@ export class BidirectionalNetworkLinkComponent implements SimulationComponent, N
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
     const payload = externalCommandToFaultPayload(command);
     this.applyFault(payload, ctx);
-    scheduleCommandRestoreIfNeeded(payload, ctx);
+    const restoreEventId = scheduleCommandRestoreIfNeeded(payload, ctx);
+    if (restoreEventId !== null) {
+      this.pendingCommandRestoreIds.add(restoreEventId);
+    }
   }
 
   public getLinkTelemetry(): LinkTelemetrySnapshot {
@@ -297,47 +334,159 @@ export class BidirectionalNetworkLinkComponent implements SimulationComponent, N
     };
   }
 
+  public getPendingTimerEventIds(): readonly string[] {
+    const ids: string[] = [];
+    for (const pkt of this.inFlight.values()) {
+      ids.push(pkt.deliveryEventId);
+    }
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ids.push(restoreId);
+    }
+    return ids;
+  }
+
   public snapshot(): LinkSerializedSnapshot {
     return {
-      forward: {
-        ...this.forward,
-        latencySpikes: this.forward.latencySpikes.map((s) => ({ ...s })),
-        packetLossOverrides: this.forward.packetLossOverrides.map((o) => ({ ...o }))
-      },
-      reverse: {
-        ...this.reverse,
-        latencySpikes: this.reverse.latencySpikes.map((s) => ({ ...s })),
-        packetLossOverrides: this.reverse.packetLossOverrides.map((o) => ({ ...o }))
-      },
+      forward: deepCloneJson(this.forward),
+      reverse: deepCloneJson(this.reverse),
       inFlight: [...this.inFlight.values()]
         .sort((a, b) => a.envelope.messageId.localeCompare(b.envelope.messageId))
-        .map((pkt) => ({ ...pkt, envelope: { ...pkt.envelope } }))
+        .map((pkt) => deepCloneJson(pkt)),
+      pendingCommandRestoreIds: [...this.pendingCommandRestoreIds].sort()
     };
   }
 
   public restore(state: unknown): void {
-    const s = state as LinkSerializedSnapshot;
-    if (!s || !s.forward || !s.reverse || !Array.isArray(s.inFlight)) {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", `Invalid NetworkLink snapshot for ${this.id}`);
     }
-    this.forward = {
-      ...s.forward,
-      latencySpikes: s.forward.latencySpikes.map((x) => ({ ...x })),
-      packetLossOverrides: s.forward.packetLossOverrides.map((x) => ({ ...x }))
-    };
-    this.reverse = {
-      ...s.reverse,
-      latencySpikes: s.reverse.latencySpikes.map((x) => ({ ...x })),
-      packetLossOverrides: s.reverse.packetLossOverrides.map((x) => ({ ...x }))
-    };
+    const s = state as Partial<LinkSerializedSnapshot>;
+    if (!Array.isArray(s.inFlight) || !Array.isArray(s.pendingCommandRestoreIds)) {
+      throw new ParadoxError("INVALID_STATE", `Malformed NetworkLink snapshot fields for ${this.id}`);
+    }
+
+    const nextForward = validateDirectionState(s.forward, `${this.id}:forward`);
+    const nextReverse = validateDirectionState(s.reverse, `${this.id}:reverse`);
+
+    const nextInFlight = new Map<string, InFlightPacket>();
+    for (const raw of s.inFlight) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new ParadoxError("INVALID_STATE", `Malformed inFlight packet in NetworkLink snapshot for ${this.id}`);
+      }
+      const pkt = deepCloneJson(raw) as Partial<InFlightPacket>;
+      if (
+        typeof pkt.deliveryEventId !== "string" ||
+        pkt.deliveryEventId.length === 0 ||
+        (pkt.direction !== "FORWARD" && pkt.direction !== "REVERSE") ||
+        !Number.isSafeInteger(pkt.sentAtUs) ||
+        (pkt.sentAtUs as number) < 0 ||
+        !Number.isSafeInteger(pkt.deliverAtUs) ||
+        (pkt.deliverAtUs as number) < 0
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Invalid inFlight packet fields in snapshot for ${this.id}`);
+      }
+      const envelope = cloneAndValidateEnvelope(pkt.envelope, this.id);
+      nextInFlight.set(envelope.messageId, {
+        ...(pkt as InFlightPacket),
+        envelope
+      });
+    }
+
+    const nextRestores = new Set<string>();
+    for (const restoreId of s.pendingCommandRestoreIds) {
+      if (typeof restoreId !== "string" || restoreId.length === 0) {
+        throw new ParadoxError("INVALID_STATE", `Malformed pendingCommandRestoreId in snapshot for ${this.id}`);
+      }
+      nextRestores.add(restoreId);
+    }
+
+    this.forward = nextForward;
+    this.reverse = nextReverse;
     this.inFlight.clear();
-    for (const pkt of s.inFlight) {
-      this.inFlight.set(pkt.envelope.messageId, { ...pkt, envelope: { ...pkt.envelope } });
+    for (const [k, v] of nextInFlight) {
+      this.inFlight.set(k, v);
+    }
+    this.pendingCommandRestoreIds.clear();
+    for (const id of nextRestores) {
+      this.pendingCommandRestoreIds.add(id);
     }
   }
 
   public isIdle(): boolean {
     return this.inFlight.size === 0;
+  }
+
+  /**
+   * Updates directional latency/jitter/loss/FIFO/connectivity parameters atomically on a forked branch.
+   * Existing in-flight deliveries remain scheduled unless connectivity transitions to DISCONNECTED.
+   */
+  public reconfigureDirectionParams(
+    patch: {
+      readonly direction: FaultDirection;
+      readonly baseLatencyMs?: number | undefined;
+      readonly jitterMs?: number | undefined;
+      readonly packetLossRate?: number | undefined;
+      readonly preserveFifoOrder?: boolean | undefined;
+      readonly connectivity?: "CONNECTED" | "DISCONNECTED" | undefined;
+    },
+    ctx: SimulationContext
+  ): void {
+    const targets: ("FORWARD" | "REVERSE")[] =
+      patch.direction === "BOTH" ? ["FORWARD", "REVERSE"] : [patch.direction];
+
+    for (const dir of targets) {
+      const dirState = dir === "FORWARD" ? this.forward : this.reverse;
+      if (patch.baseLatencyMs !== undefined) {
+        dirState.baseLatencyUs = msToUs(patch.baseLatencyMs);
+      }
+      if (patch.jitterMs !== undefined) {
+        dirState.jitterUs = msToUs(patch.jitterMs);
+      }
+      if (patch.packetLossRate !== undefined) {
+        dirState.basePacketLossRate = patch.packetLossRate;
+      }
+      if (patch.preserveFifoOrder !== undefined) {
+        dirState.preserveFifoOrder = patch.preserveFifoOrder;
+      }
+      if (patch.connectivity === "DISCONNECTED") {
+        this.disconnectDirection(dir, dirState, "branch-mutation", ctx);
+      } else if (patch.connectivity === "CONNECTED" && dirState.connectivity !== "CONNECTED") {
+        this.reconnectDirection(dir, dirState, "branch-mutation", ctx);
+      }
+    }
+  }
+
+  /**
+   * Cancels all in-flight deliveries and pending command restores, marking packets dropped on link removal.
+   */
+  public onRemoved(ctx: SimulationContext): void {
+    this.forward.connectivity = "DISCONNECTED";
+    this.reverse.connectivity = "DISCONNECTED";
+    for (const pkt of this.inFlight.values()) {
+      ctx.cancel(pkt.deliveryEventId);
+      ctx.emitTrace({
+        type: "BRANCH_MUTATION_PACKET_DROPPED",
+        componentId: this.id,
+        targetId: pkt.envelope.targetNodeId,
+        requestId: pkt.envelope.requestId,
+        messageId: pkt.envelope.messageId,
+        causalParentEventId: ctx.currentEventId,
+        failureReason: "LINK_REMOVED_DROP",
+        details: { direction: pkt.direction }
+      });
+    }
+    this.inFlight.clear();
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ctx.cancel(restoreId);
+    }
+    this.pendingCommandRestoreIds.clear();
+    ctx.emitTrace({
+      type: "BRANCH_MUTATION_ENTITY_REMOVED",
+      componentId: this.id,
+      causalParentEventId: ctx.currentEventId,
+      stateAfter: { removed: true }
+    });
   }
 
   private resolveDirection(sourceNodeId: string, targetNodeId: string): "FORWARD" | "REVERSE" {
@@ -353,6 +502,62 @@ export class BidirectionalNetworkLinkComponent implements SimulationComponent, N
     );
   }
 
+  private disconnectDirection(
+    dir: "FORWARD" | "REVERSE",
+    dirState: DirectionRuntimeState,
+    faultId: string,
+    ctx: SimulationContext
+  ): void {
+    const prev = dirState.connectivity;
+    dirState.connectivity = "DISCONNECTED";
+    const droppedIds: string[] = [];
+    for (const [msgId, pkt] of this.inFlight.entries()) {
+      if (pkt.direction === dir) {
+        ctx.cancel(pkt.deliveryEventId);
+        droppedIds.push(msgId);
+        ctx.emitTrace({
+          type: "MESSAGE_DROPPED_LINK_DOWN",
+          componentId: this.id,
+          targetId: pkt.envelope.targetNodeId,
+          requestId: pkt.envelope.requestId,
+          messageId: msgId,
+          causalParentEventId: ctx.currentEventId,
+          failureReason: "LINK_DOWN_DROP",
+          details: { direction: dir, faultId, inFlightAborted: true }
+        });
+      }
+    }
+    for (const id of droppedIds) {
+      this.inFlight.delete(id);
+    }
+    ctx.emitTrace({
+      type: "LINK_DISCONNECTED",
+      componentId: this.id,
+      causalParentEventId: ctx.currentEventId,
+      stateBefore: { direction: dir, connectivity: prev },
+      stateAfter: { direction: dir, connectivity: "DISCONNECTED" },
+      details: { faultId, droppedInFlightCount: droppedIds.length }
+    });
+  }
+
+  private reconnectDirection(
+    dir: "FORWARD" | "REVERSE",
+    dirState: DirectionRuntimeState,
+    faultId: string,
+    ctx: SimulationContext
+  ): void {
+    const prev = dirState.connectivity;
+    dirState.connectivity = "CONNECTED";
+    ctx.emitTrace({
+      type: "LINK_RECONNECTED",
+      componentId: this.id,
+      causalParentEventId: ctx.currentEventId,
+      stateBefore: { direction: dir, connectivity: prev },
+      stateAfter: { direction: dir, connectivity: "CONNECTED" },
+      details: { faultId }
+    });
+  }
+
   private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
     const direction: FaultDirection = "direction" in payload ? payload.direction : "BOTH";
     const targets: ("FORWARD" | "REVERSE")[] =
@@ -361,52 +566,12 @@ export class BidirectionalNetworkLinkComponent implements SimulationComponent, N
     for (const dir of targets) {
       const dirState = dir === "FORWARD" ? this.forward : this.reverse;
       switch (payload.type) {
-        case "LINK_DISCONNECT": {
-          const prev = dirState.connectivity;
-          dirState.connectivity = "DISCONNECTED";
-          const droppedIds: string[] = [];
-          for (const [msgId, pkt] of this.inFlight.entries()) {
-            if (pkt.direction === dir) {
-              ctx.cancel(pkt.deliveryEventId);
-              droppedIds.push(msgId);
-              ctx.emitTrace({
-                type: "MESSAGE_DROPPED_LINK_DOWN",
-                componentId: this.id,
-                targetId: pkt.envelope.targetNodeId,
-                requestId: pkt.envelope.requestId,
-                messageId: msgId,
-                causalParentEventId: ctx.currentEventId,
-                failureReason: "LINK_DOWN_DROP",
-                details: { direction: dir, faultId: payload.faultId, inFlightAborted: true }
-              });
-            }
-          }
-          for (const id of droppedIds) {
-            this.inFlight.delete(id);
-          }
-          ctx.emitTrace({
-            type: "LINK_DISCONNECTED",
-            componentId: this.id,
-            causalParentEventId: ctx.currentEventId,
-            stateBefore: { direction: dir, connectivity: prev },
-            stateAfter: { direction: dir, connectivity: "DISCONNECTED" },
-            details: { faultId: payload.faultId, droppedInFlightCount: droppedIds.length }
-          });
+        case "LINK_DISCONNECT":
+          this.disconnectDirection(dir, dirState, payload.faultId, ctx);
           break;
-        }
-        case "LINK_RECONNECT": {
-          const prev = dirState.connectivity;
-          dirState.connectivity = "CONNECTED";
-          ctx.emitTrace({
-            type: "LINK_RECONNECTED",
-            componentId: this.id,
-            causalParentEventId: ctx.currentEventId,
-            stateBefore: { direction: dir, connectivity: prev },
-            stateAfter: { direction: dir, connectivity: "CONNECTED" },
-            details: { faultId: payload.faultId }
-          });
+        case "LINK_RECONNECT":
+          this.reconnectDirection(dir, dirState, payload.faultId, ctx);
           break;
-        }
         case "LINK_LATENCY_SPIKE": {
           const addedLatencyUs = msToUs(payload.addedLatencyMs);
           dirState.latencySpikes.push({ faultId: payload.faultId, addedLatencyUs });

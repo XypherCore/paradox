@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-11-30  
-**Active Version:** `v0.1.0` (Public Technical Preview — Phases P1.1–P1.7 Complete, Awaiting Merge Approval)  
-**Active Branch:** `release/v0.1.0`  
-**Repository Baseline:** `v0.0.1` merged to `main` and tagged `v0.0.1` / `docs-v1`; `release/v0.1.0` branched from `main`.
+**Last Updated:** 2026-12-01  
+**Active Version:** `v0.2.0` — Divergence (`release/v0.2.0` — Active)  
+**Active Branch:** `release/v0.2.0`  
+**Repository Baseline:** `v0.1.0` (Genesis) merged to `main` (`3d284eb`, tag `v0.1.0`); `release/v0.2.0` created from `main`.
 
 ---
 
@@ -11,16 +11,56 @@
 
 | Version | Branch | Target Nature | Status | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main`. |
-| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Ready for Review (P1.1–P1.7 Complete)** | All `v0.1.0` phases, Playwright E2E, CSP `_headers`, and release audit complete; awaiting maintainer approval before merge to `main` / tag. |
-| **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Planned** | Depends on `v0.1.0`. |
+| **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main` (`590e341`). |
+| **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Merged & Tagged (`v0.1.0` @ `3d284eb`)** | PR #1 merged cleanly; verified `23/23` Vitest (`53/53` tests) and `7/7` E2E on `main`. |
+| **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Release Candidate Ready (Phases P2.1–P2.5 Complete)** | Branched off `3d284eb` (`v0.1.0`); verified `28/28` Vitest (`71/71` tests) & `10/10` Chromium E2E; see [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md). |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination & Consensus | **Provisional** | Depends on `v0.4.0` and explicit design approval. |
 
 ---
 
-## Current Milestone Log: `v0.1.0` (`release/v0.1.0`)
+## Active Milestone Log: `v0.2.0` (`release/v0.2.0` — Divergence)
+
+### Phase P2.1 — Kernel Snapshot v2 Hardening, Integrity & Determinism Foundation (`Complete`)
+- [x] Upgraded `@paradox/core` to `PARADOX_CORE_VERSION = "0.2.0"` and `PARADOX_SNAPSHOT_FORMAT_VERSION = 2` (`snapshotFormatVersion: 2`) with SHA-256 `snapshotDigest` integrity envelope (`SNAPSHOT_INTEGRITY_FAILED`), `assertSafeJsonStructure` + `deepCloneJson` prototype-pollution/cycle guards, and decoupled `traceAnchor` (`O(1)` incremental FNV-1a mix + canonical SHA-256 digest without embedding bulk `TraceEvent[]` arrays).
+- [x] Hardened `IndexedEventMinHeap` (`cancelWhere`, `toArray`, deep-cloned event/payload snapshot & restore validation), `SimulationEngine.restore()` (staging validation + rollback safety, `engineVersion`/`experimentSchemaVersion`/`masterSeed` matching, 1-to-1 `componentsState` key verification, timer-ID heap referential checks, `isAtTimestampBoundary()`, dynamic component registration/unregistration, `runBranchMutation`).
+- [x] Hardened `@paradox/trace` (`TraceStore.restore` deep-cloning & overflow enforcement, `getAnchor`/`restoreAnchor`/`exportEvents`, `computeStitchedTraceDigest`, `computeTraceEventsDigest`), `@paradox/metrics` (time-weighted component `downtimeUs` / `availabilityPct` / `REMOVED` freeze & strict snapshot validation), `@paradox/faults` (tracked `scheduledDispatchIds`/`firedFaultIds`/`pendingRestoreIds`, future-only fault edit hooks), and all 5 `@paradox/components` + `LinkDirectory.unregisterLink`.
+- [x] Verification: `pnpm build`, `pnpm typecheck`, `pnpm lint` (0 errors, 0 warnings), and `pnpm test` (`23/23` files, `57/57` tests including 100k+ event benchmark at `1278ms`, 3x repeat restore non-aliasing, tamper rejection, same-timestamp mid-burst restore, and referential checks) all passed cleanly.
+- [x] **Known limitations / deviations at P2.1:** Schema `SUPPORTED_ENGINE_COMPATIBILITY`, `@paradox/branching` checkpoint/branch managers, mutation batch engine, IndexedDB `v2`, and Studio branching UI belong to Phases P2.2–P2.5; workspace `package.json` `"version"` fields stay `"0.1.0"` until `P2.2` lockfile sync.
+
+### Phase P2.2 — Schema Compatibility, Checkpoints & Branching Core (`Complete`)
+- [x] Upgraded `@paradox/schema` compatibility (`SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.3.0"`, `assessExperimentEngineCompatibility`, `migrateLegacyExperimentToCurrentEngine`, `safeParseExperimentJson` `maxBytes`, `SCHEMA_PACKAGE_INFO.version = "0.2.0"`), plus Genesis `v0.1.0` compatibility test coverage (`packages/schema/tests/validator.test.ts`).
+- [x] Added the ninth workspace package `@paradox/branching` (`packages/branching`, pure simulation ESLint isolation enforced) with `TraceLineageStore` (sealed immutable `TraceSegment` ancestry, stitched multi-branch trace materialization, reference-safe GC), `CheckpointManager` (immutable `SimulationSnapshotV2` capture/restore, `OFF` default auto-checkpointing, `ON_FAULT_INJECTION` / `INTERVAL_TIME` / `INTERVAL_EVENTS` triggers, `maxAuto = 20` FIFO eviction protecting `MANUAL`, `pinned`, and fork-parent checkpoints, `CHECKPOINT_HAS_CHILDREN` / `cascade` delete protection), `BranchManager` (isolated fork execution, `ABORTED_SAFETY_TIMEOUT` / `ABORTED_USER_CANCEL` checkpoint/fork guards), and `ExperimentWorkspaceBundleV2` SHA-256 serialization/tamper verification.
+- [x] Linked workspace offline via `pnpm install --offline` and verified `pnpm build`, `pnpm typecheck`, `pnpm lint` (0 errors/warnings), and `pnpm test` (`26/26` test files, `63/63` tests including 100k+ event benchmark at `1451ms` and uninterrupted vs restored/forked canonical parity) all passed cleanly.
+- [x] **Known limitations / deviations at P2.2:** Explicit 12-kind `BranchMutation` application (`applyBranchMutationBatch`), entity/link removal causal drain handlers, `compareBranches` analytics, and `@paradox/labs` branching tests belong to Phase P2.3; Studio IndexedDB `v2` and worker/UI branching workbench belong to Phases P2.4–P2.5.
+
+### Phase P2.3 — Explicit Branch Mutation Engine & Comparative Analytics (`Complete`)
+- [x] Extended `@paradox/core` (`peekNextEventTimestampUs`), `@paradox/schema` (mutable runtime maps on `HydratedSimulation`), and all 5 `@paradox/components` (`ClientWorkloadComponent.reconfigureWorkload`/`onRemoved`, `LoadBalancerComponent.reconfigure`/`handleRemovedBackend`/`onRemoved`, `ApplicationServerComponent.reconfigureCapacity` with FIFO queue backfill & non-destructive scale-down overflow guard/`reconfigureProcessing`/`onRemoved`, `DatabaseComponent.reconfigureCapacity` & scale-down guard/`reconfigureProcessing`/`onRemoved`, `BidirectionalNetworkLinkComponent.reconfigureDirectionParams`/`onRemoved`, and `LinkDirectory.wasRemoved` + `sendOverLink` post-removal packet drop tracing).
+- [x] Implemented `@paradox/branching/src/mutations.ts` (`applyBranchMutationBatch`, wired as default `BranchManager.forkBranch` applier, plus `exportBranchAsExperimentV1`) supporting all 12 allowlisted `BranchMutation` kinds with transactional projected-schema validation, `PAST_MUTATION_REJECTED` guards, causal cleanup & `BRANCH_MUTATION_APPLIED` / `BRANCH_MUTATION_ENTITY_REMOVED` / `BRANCH_MUTATION_PACKET_DROPPED` trace records.
+- [x] Implemented `@paradox/branching/src/comparison.ts` (`compareBranches`, `createBranchComparisonSession` cooperative sliced runner, `findFirstTraceDivergence`) with LCA fork anchoring, `FULL_RUN` (`WINDOW_MISMATCH_WARNING`) vs deterministic `SHARED_HORIZON` replay cutoff, explicit `resolvedFailureRate` / `generatedFailureRate` / `postForkThroughputRps` denominators, per-component availability & latency deltas, dual time-series overlay, and `PRNG_PATH_DIVERGENCE` / `NON_PRODUCTION_ESTIMATE` disclosures.
+- [x] Wired `@paradox/branching` into `@paradox/labs` and verified `pnpm build`, `pnpm typecheck`, `pnpm lint` (0 errors/warnings), and `pnpm test` (`28/28` test files, `69/69` tests including full mutation suite & counterfactual lab comparisons on `02-db-saturation-cascade`, `03-node-crash-failover`, and `04-network-partition-directional`).
+- [x] **Known limitations / deviations at P2.3:** Cooperative worker protocol commands (`COMPARE_BRANCHES`, `FORK_AND_MUTATE_BRANCH`, auto-checkpoint hooks), `paradox-studio-db` IndexedDB `v2` workspace storage, and Studio branching/comparison UI belong to Phases P2.4–P2.5.
+
+### Phase P2.4 — Worker Protocol Extension & IndexedDB `v2` Workspace Persistence (`Complete`)
+- [x] Upgraded `packages/studio/src/storage/indexeddb.ts` (`PARADOX_IDB_VERSION = 2`) adding `checkpoints`, `branches`, and `traceSegments` stores with `by_experiment` indexes while preserving `v1` `experiments` intact, synchronous IDB callback chaining for atomic multi-store `readwrite` transactions (`saveWorkspace`/`loadWorkspace`/`deleteExperiment`/`purgeOrphanedWorkspaceRecords`), `onblocked`/`onversionchange` locking handlers, SHA-256 verification on workspace load, and atomic `QuotaExceededError` rollback.
+- [x] Extended `@paradox/core` (`peekNextEventSummary`), `packages/studio/src/types/worker-protocol.ts` (`CheckpointSummary` stripping heavy kernel snapshots from 30 Hz telemetry ticks), `packages/studio/src/worker/simulation.worker.ts`, and `packages/studio/src/worker/worker-client.ts` with `SET_AUTO_CHECKPOINT_POLICY` (`OFF` default, pre-fault `ON_FAULT_INJECTION`, `INTERVAL_TIME`, `INTERVAL_EVENTS`), `CAPTURE_CHECKPOINT`, `RESTORE_CHECKPOINT`, `SET_CHECKPOINT_PINNED`, `DELETE_CHECKPOINT`, `FORK_AND_MUTATE_BRANCH`, `SWITCH_BRANCH` (with worker-local branch snapshot cache), `DELETE_BRANCH`, `<= 8 ms` sliced `COMPARE_BRANCHES` (`COMPARE_PROGRESS` / `COMPARE_RESULT`), `EXPORT_WORKSPACE_BUNDLE`, `LOAD_WORKSPACE_BUNDLE`, `EXPORT_BRANCH_EXPERIMENT`, and stitched cross-boundary `QUERY_TRACE` / `GET_CAUSAL_CHAIN` while preserving offline `network-lockdown.ts`.
+- [x] Integrated branching, comparison, and atomic workspace storage actions into `packages/studio/src/state/studio-store.ts` (`activeEffectiveConfig` synced separately from base `draftExperiment`, abort-state checkpoint/fork guards).
+- [x] Verified `pnpm build`, `pnpm typecheck` (including `src/worker/tsconfig.json`), `pnpm lint` (0 errors/warnings), and `pnpm test` (`28/28` test files, `71/71` tests including `@vitest/web-worker` pre-fault auto-checkpoint + fork + sliced comparison + bundle reload parity and IDB `v1->v2` upgrade / orphan sweep / quota rollback / corruption checks) all passed cleanly.
+- [x] **Known limitations / deviations at P2.4:** Visual branching tree sidebar, `Fork & Mutate` accessible dialog, `Branch Compare` workbench tab/charts, `ImportExportModal` bundle v2 UI, Chromium E2E tests, and updated release/verification docs belong to Phase P2.5.
+
+### Phase P2.5 — PARADOX Studio Branching Workbench, Full E2E & Release Docs (`Complete`)
+- [x] Implemented complete `v0.2.0` Studio branching workbench: `TopToolbar` checkpoint (`C` shortcut) + auto-checkpoint policy selector (`OFF` default) + `active-branch-pill`, `LeftSidebar` interactive SVG Timeline & Fork Tree + Branch/Checkpoint Pin/Restore/Fork/Cascade-Delete management, `TopologyCanvas` / `InfrastructureNode` / `NetworkLinkEdge` effective-config sync (`MOD` badges) preserving smooth node dragging, lock-banner `"Fork & Mutate From Here"` entry, accessible `<dialog>` `ForkMutateModal`, `BranchCompareTab` (`SHARED_HORIZON`/`FULL_RUN`, explicit failure-rate denominators, dual SVG overlays, `firstDivergence`/`firstOperationalDivergence` inspector, `NON_PRODUCTION_ESTIMATE`/`PRNG_PATH_DIVERGENCE`/`WINDOW_MISMATCH_WARNING`), checkpoint markers on `MetricsTimelineTab`, and `ImportExportModal` (`Experiment v1`, `Workspace Bundle v2`, `Active Branch v1`, 64 KiB preview cap & file-buffer upload).
+- [x] Expanded `packages/studio/e2e/studio.spec.ts` to `10/10` Playwright Chromium E2E tests covering `ON_FAULT_INJECTION` pre-fault auto-checkpoints, `Fork & Mutate` DB scale-up, offline `Branch Compare` deltas/divergence, `IndexedDB v2` reload continuation parity, `Workspace Bundle v2.0.0` download/file-upload round-trip, lock-banner fork entry, Pin/Cascade-Delete protection, strict CSP (`0` violations / `0` external calls), `1024x768` responsive layout, and smooth drag regression.
+- [x] Synchronized workspace versions (`0.2.0`) and release documentation (`ARCHITECTURE.md`, `BRANCHING_COMPARISON_SPEC.md`, `COMPONENT_MODELS.md`, `ENGINE_SPEC.md`, `EXPERIMENT_SCHEMA.md`, `FAULT_MODEL.md`, `INFRASTRUCTURE.md`, `KNOWN_LIMITATIONS.md`, `PRODUCT.md`, `RELEASES.md`, `ROADMAP.md`, `SECURITY.md`, `STUDIO_SPEC.md`, `TESTING.md`, `VERSIONING.md`, `CONTRIBUTING.md`, `README.md`, `CHANGELOG.md`), ran empirical snapshot/lineage/108k-event benchmarks (`17.33x` storage savings across 20 checkpoints; `788.03 ms` for `108,150` events), excluded production `.js.map` source maps (`sourcemap: false`), deduplicated modal close actions (`ModelDocsModal`, `ImportExportModal`, `ForkMutateModal`), tracked synchronous comparison digest as a post-`v0.2.0` optimization item, and published [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md).
+- [x] **Known limitations / deviations at P2.5:** Branch persistence stores explicit/`BRANCH_BASE` checkpoints rather than redundant ephemeral terminal snapshots (reloaded branches deterministically replay from `BRANCH_BASE` to identical terminal hashes); final stitched-trace SHA-256 report digest runs synchronously at comparison completion (tracked optimization task in `ROADMAP.md`); production source maps are intentionally excluded (`sourcemap: false`) while repository remains private.
+
+### Next Gate (`v0.2.0`)
+- Maintainer review and explicit approval of `release/v0.2.0` (Phases P2.1–P2.5) before merging to `main`, tagging `v0.2.0`, creating a GitHub Release, or deploying publicly (`AGENTS.md` §2).
+
+---
+
+## Completed Milestone Archive: `v0.1.0` (`release/v0.1.0`)
 
 ### Phase P1.1 — Workspace Scaffold & Runtime Toolchain Verification (Complete)
 - [x] Root workspace configured: `package.json`, `pnpm-workspace.yaml` (local `.pnpm-store`, `verifyDepsBeforeRun: false`), `.npmrc`, `pnpm-lock.yaml`, `tsconfig.base.json` (no `baseUrl`, explicit `types`), `tsconfig.json`, `eslint.config.mjs` (forbidding non-deterministic/DOM APIs in simulation packages), `vitest.config.ts`.

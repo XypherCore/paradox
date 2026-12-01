@@ -3,6 +3,8 @@ import {
   MAX_VIRTUAL_TIME_US,
   ParadoxError,
   addSimTimeUs,
+  assertSafeJsonStructure,
+  deepCloneJson,
   msToUs,
   type SimTimeUs,
   type SimulationComponent,
@@ -49,6 +51,7 @@ interface ClientSerializedSnapshot {
   completed: number;
   failed: number;
   arrivalsStopped: boolean;
+  nextArrivalEventId: string | null;
   pending: PendingRequestEntry[];
 }
 
@@ -63,9 +66,9 @@ export class ClientWorkloadComponent implements SimulationComponent {
   public readonly kind = "client";
 
   private readonly targetId: string;
-  private readonly arrivalPattern: "constant" | "poisson" | "burst" | "finite_batch";
-  private readonly rateRps: number;
-  private readonly burstConfig:
+  private arrivalPattern: "constant" | "poisson" | "burst" | "finite_batch";
+  private rateRps: number;
+  private burstConfig:
     | {
         readonly burstRateUs: number;
         readonly quietRateUs: number;
@@ -74,9 +77,9 @@ export class ClientWorkloadComponent implements SimulationComponent {
         readonly burstRateRps: number;
       }
     | undefined;
-  private readonly maxRequests: number | undefined;
-  private readonly timeoutUs: SimTimeUs;
-  private readonly readRatio: number;
+  private maxRequests: number | undefined;
+  private timeoutUs: SimTimeUs;
+  private readRatio: number;
   private readonly links: LinkDirectory;
   private readonly metricsSink: SimulationMetricsSink | undefined;
 
@@ -84,6 +87,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
   private completed = 0;
   private failed = 0;
   private arrivalsStopped = false;
+  private nextArrivalEventId: string | null = null;
   private readonly pending = new Map<string, PendingRequestEntry>();
 
   public constructor(options: ClientWorkloadOptions) {
@@ -92,15 +96,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
     this.arrivalPattern = options.arrivalPattern;
     this.rateRps = options.rateRps;
     if (options.burstConfig) {
-      const burstDurationUs = msToUs(options.burstConfig.burstDurationMs);
-      const quietDurationUs = msToUs(options.burstConfig.quietDurationMs);
-      this.burstConfig = {
-        burstRateRps: options.burstConfig.burstRateRps,
-        burstRateUs: Math.max(1, Math.round(1_000_000 / options.burstConfig.burstRateRps)),
-        quietRateUs: Math.max(1, Math.round(1_000_000 / options.rateRps)),
-        burstDurationUs,
-        cycleUs: burstDurationUs + quietDurationUs
-      };
+      this.burstConfig = this.computeBurstParams(options.burstConfig, options.rateRps);
     }
     this.maxRequests = options.maxRequests;
     this.timeoutUs = msToUs(options.requestTimeoutMs);
@@ -109,9 +105,25 @@ export class ClientWorkloadComponent implements SimulationComponent {
     this.metricsSink = options.metricsSink;
   }
 
+  private computeBurstParams(
+    burstCfg: { readonly burstRateRps: number; readonly burstDurationMs: number; readonly quietDurationMs: number },
+    quietRateRps: number
+  ): NonNullable<ClientWorkloadComponent["burstConfig"]> {
+    const burstDurationUs = msToUs(burstCfg.burstDurationMs);
+    const quietDurationUs = msToUs(burstCfg.quietDurationMs);
+    return {
+      burstRateRps: burstCfg.burstRateRps,
+      burstRateUs: Math.max(1, Math.round(1_000_000 / burstCfg.burstRateRps)),
+      quietRateUs: Math.max(1, Math.round(1_000_000 / quietRateRps)),
+      burstDurationUs,
+      cycleUs: burstDurationUs + quietDurationUs
+    };
+  }
+
   public init(ctx: SimulationContext): void {
     if (this.maxRequests !== undefined && this.maxRequests <= 0) {
       this.arrivalsStopped = true;
+      this.nextArrivalEventId = null;
       return;
     }
     const deltaUs =
@@ -121,10 +133,11 @@ export class ClientWorkloadComponent implements SimulationComponent {
 
     if (ctx.virtualTimeUs + deltaUs > MAX_VIRTUAL_TIME_US) {
       this.arrivalsStopped = true;
+      this.nextArrivalEventId = null;
       return;
     }
 
-    ctx.schedule({
+    this.nextArrivalEventId = ctx.schedule({
       timestampUs: addSimTimeUs(ctx.virtualTimeUs, deltaUs),
       priority: EventPriority.WORKLOAD_ARRIVAL,
       kind: CLIENT_ARRIVAL_EVENT,
@@ -164,28 +177,75 @@ export class ClientWorkloadComponent implements SimulationComponent {
     };
   }
 
+  public getPendingTimerEventIds(): readonly string[] {
+    const ids: string[] = [];
+    if (this.nextArrivalEventId !== null) {
+      ids.push(this.nextArrivalEventId);
+    }
+    for (const entry of this.pending.values()) {
+      ids.push(entry.timeoutEventId);
+    }
+    return ids;
+  }
+
   public snapshot(): ClientSerializedSnapshot {
     return {
       generated: this.generated,
       completed: this.completed,
       failed: this.failed,
       arrivalsStopped: this.arrivalsStopped,
-      pending: [...this.pending.values()].sort((a, b) => a.requestId.localeCompare(b.requestId))
+      nextArrivalEventId: this.nextArrivalEventId,
+      pending: [...this.pending.values()]
+        .sort((a, b) => a.requestId.localeCompare(b.requestId))
+        .map((p) => deepCloneJson(p))
     };
   }
 
   public restore(state: unknown): void {
-    const s = state as ClientSerializedSnapshot;
-    if (!s || typeof s.generated !== "number" || !Array.isArray(s.pending)) {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", `Invalid Client snapshot for ${this.id}`);
     }
-    this.generated = s.generated;
-    this.completed = s.completed;
-    this.failed = s.failed;
+    const s = state as Partial<ClientSerializedSnapshot>;
+    if (
+      !Number.isSafeInteger(s.generated) ||
+      (s.generated as number) < 0 ||
+      !Number.isSafeInteger(s.completed) ||
+      (s.completed as number) < 0 ||
+      !Number.isSafeInteger(s.failed) ||
+      (s.failed as number) < 0 ||
+      typeof s.arrivalsStopped !== "boolean" ||
+      (s.nextArrivalEventId !== null && typeof s.nextArrivalEventId !== "string") ||
+      !Array.isArray(s.pending)
+    ) {
+      throw new ParadoxError("INVALID_STATE", `Malformed Client snapshot fields for ${this.id}`);
+    }
+    const nextPending = new Map<string, PendingRequestEntry>();
+    for (const raw of s.pending) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new ParadoxError("INVALID_STATE", `Malformed pending request entry for ${this.id}`);
+      }
+      const p = deepCloneJson(raw) as Partial<PendingRequestEntry>;
+      if (
+        typeof p.requestId !== "string" ||
+        p.requestId.length === 0 ||
+        !Number.isSafeInteger(p.sentAtUs) ||
+        (p.sentAtUs as number) < 0 ||
+        typeof p.timeoutEventId !== "string" ||
+        p.timeoutEventId.length === 0
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Invalid pending entry in Client snapshot for ${this.id}`);
+      }
+      nextPending.set(p.requestId, p as PendingRequestEntry);
+    }
+    this.generated = s.generated as number;
+    this.completed = s.completed as number;
+    this.failed = s.failed as number;
     this.arrivalsStopped = s.arrivalsStopped;
+    this.nextArrivalEventId = s.nextArrivalEventId;
     this.pending.clear();
-    for (const p of s.pending) {
-      this.pending.set(p.requestId, { ...p });
+    for (const [k, v] of nextPending) {
+      this.pending.set(k, v);
     }
   }
 
@@ -197,7 +257,108 @@ export class ClientWorkloadComponent implements SimulationComponent {
     return this.pending.size === 0 && this.arrivalsStopped;
   }
 
+  /**
+   * Applies explicit branch-fork workload changes while leaving already in-flight request timeouts intact.
+   */
+  public reconfigureWorkload(
+    patch: {
+      readonly arrivalPattern?: "constant" | "poisson" | "burst" | "finite_batch" | undefined;
+      readonly rateRps?: number | undefined;
+      readonly burstConfig?:
+        | {
+            readonly burstRateRps: number;
+            readonly burstDurationMs: number;
+            readonly quietDurationMs: number;
+          }
+        | undefined;
+      readonly maxRequests?: number | undefined;
+      readonly requestTimeoutMs?: number | undefined;
+      readonly readRatio?: number | undefined;
+    },
+    ctx: SimulationContext
+  ): void {
+    if (patch.arrivalPattern !== undefined) {
+      this.arrivalPattern = patch.arrivalPattern;
+    }
+    if (patch.rateRps !== undefined) {
+      this.rateRps = patch.rateRps;
+    }
+    if (patch.burstConfig !== undefined) {
+      this.burstConfig = this.computeBurstParams(patch.burstConfig, this.rateRps);
+    } else if (patch.rateRps !== undefined && this.burstConfig) {
+      this.burstConfig = {
+        ...this.burstConfig,
+        quietRateUs: Math.max(1, Math.round(1_000_000 / this.rateRps))
+      };
+    }
+    if (patch.maxRequests !== undefined) {
+      this.maxRequests = patch.maxRequests;
+    }
+    if (patch.requestTimeoutMs !== undefined) {
+      this.timeoutUs = msToUs(patch.requestTimeoutMs);
+    }
+    if (patch.readRatio !== undefined) {
+      this.readRatio = patch.readRatio;
+    }
+
+    if (this.nextArrivalEventId !== null) {
+      ctx.cancel(this.nextArrivalEventId);
+      this.nextArrivalEventId = null;
+    }
+
+    if (this.maxRequests !== undefined && this.generated >= this.maxRequests) {
+      this.arrivalsStopped = true;
+      return;
+    }
+
+    this.arrivalsStopped = false;
+    const nextDeltaUs = this.computeNextInterArrivalUs(ctx);
+    if (ctx.virtualTimeUs + nextDeltaUs > MAX_VIRTUAL_TIME_US) {
+      this.arrivalsStopped = true;
+      this.nextArrivalEventId = null;
+      return;
+    }
+    this.nextArrivalEventId = ctx.schedule({
+      timestampUs: addSimTimeUs(ctx.virtualTimeUs, nextDeltaUs),
+      priority: EventPriority.WORKLOAD_ARRIVAL,
+      kind: CLIENT_ARRIVAL_EVENT,
+      targetComponentId: this.id,
+      causalParentEventId: ctx.currentEventId
+    });
+  }
+
+  /**
+   * Cancels pending arrivals/timeouts and marks active client requests aborted upon causal node removal.
+   */
+  public onRemoved(ctx: SimulationContext): void {
+    if (this.nextArrivalEventId !== null) {
+      ctx.cancel(this.nextArrivalEventId);
+      this.nextArrivalEventId = null;
+    }
+    this.arrivalsStopped = true;
+    for (const entry of this.pending.values()) {
+      ctx.cancel(entry.timeoutEventId);
+      this.failed += 1;
+      this.metricsSink?.recordRequestFailed(entry.requestId, ctx.virtualTimeUs, "ENTITY_REMOVED");
+      ctx.emitTrace({
+        type: "BRANCH_MUTATION_ENTITY_REMOVED",
+        componentId: this.id,
+        requestId: entry.requestId,
+        causalParentEventId: ctx.currentEventId,
+        failureReason: "ENTITY_REMOVED"
+      });
+    }
+    this.pending.clear();
+    ctx.emitTrace({
+      type: "BRANCH_MUTATION_ENTITY_REMOVED",
+      componentId: this.id,
+      causalParentEventId: ctx.currentEventId,
+      stateAfter: { removed: true }
+    });
+  }
+
   private handleArrival(event: SimulationEvent, ctx: SimulationContext): void {
+    this.nextArrivalEventId = null;
     if (this.maxRequests !== undefined && this.generated >= this.maxRequests) {
       this.arrivalsStopped = true;
       return;
@@ -254,9 +415,10 @@ export class ClientWorkloadComponent implements SimulationComponent {
     const nextDeltaUs = this.computeNextInterArrivalUs(ctx);
     if (ctx.virtualTimeUs + nextDeltaUs > MAX_VIRTUAL_TIME_US) {
       this.arrivalsStopped = true;
+      this.nextArrivalEventId = null;
       return;
     }
-    ctx.schedule({
+    this.nextArrivalEventId = ctx.schedule({
       timestampUs: addSimTimeUs(ctx.virtualTimeUs, nextDeltaUs),
       priority: EventPriority.WORKLOAD_ARRIVAL,
       kind: CLIENT_ARRIVAL_EVENT,

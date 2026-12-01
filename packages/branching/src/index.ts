@@ -1,0 +1,72 @@
+export {
+  BranchManager,
+  type BranchManagerOptions,
+  type BranchMutationApplier,
+  type ForkBranchInput,
+  type ForkBranchResult
+} from "./branch-manager.js";
+export {
+  BranchMutationSchema,
+  ExperimentWorkspaceBundleV2Schema,
+  parseAndValidateWorkspaceBundleJson,
+  serializeWorkspaceBundle,
+  type WorkspaceBundleValidationResult
+} from "./bundle-schema.js";
+export {
+  CheckpointManager,
+  shouldTriggerAutoCheckpoint,
+  type CaptureCheckpointInput,
+  type CaptureCheckpointResult,
+  type CheckpointManagerOptions
+} from "./checkpoint-manager.js";
+export {
+  compareBranches,
+  createBranchComparisonSession,
+  findFirstTraceDivergence,
+  type BranchComparisonEntry,
+  type BranchComparisonReport,
+  type BranchComparisonSession,
+  type BranchComparisonWarning,
+  type CompareBranchesInput,
+  type ComparisonMetricSummary,
+  type ComparisonObservationWindow,
+  type ComparisonSliceResult,
+  type ComparisonTimeSeriesPoint,
+  type ComponentComparisonDelta,
+  type DivergenceEventTuple,
+  type FailureReasonDelta,
+  type TraceDivergenceSummary
+} from "./comparison.js";
+export {
+  applyBranchMutationBatch,
+  exportBranchAsExperimentV1
+} from "./mutations.js";
+export {
+  captureSnapshotV2,
+  computeSnapshotV2Digest,
+  deepFreeze,
+  verifyAndRestoreSnapshotV2,
+  type CaptureSnapshotV2Input,
+  type CapturedSnapshotResult
+} from "./snapshot-v2.js";
+export { TraceLineageStore, buildForkBoundary } from "./trace-lineage.js";
+export {
+  BRANCHING_LIMITS,
+  type AutoCheckpointPolicy,
+  type BranchMutation,
+  type BranchMutationRecord,
+  type BranchOutcomeSummary,
+  type CheckpointKind,
+  type CheckpointRecord,
+  type ExperimentBranch,
+  type ForkBoundaryMarker,
+  type MaterializedBranchTrace,
+  type SimulationSnapshotV2,
+  type TraceSegmentRecord,
+  type ExperimentWorkspaceBundleV2
+} from "./types.js";
+
+export const BRANCHING_PACKAGE_INFO = {
+  packageName: "@paradox/branching",
+  version: "0.2.0"
+} as const;

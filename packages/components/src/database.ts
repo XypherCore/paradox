@@ -2,6 +2,8 @@ import {
   EventPriority,
   ParadoxError,
   addSimTimeUs,
+  assertSafeJsonStructure,
+  deepCloneJson,
   msToUs,
   type RecordedCommand,
   type SimulationComponent,
@@ -15,6 +17,7 @@ import {
 } from "@paradox/faults";
 import {
   NODE_DELIVERY_EVENT_KIND,
+  cloneAndValidateEnvelope,
   sendOverLink,
   type LinkDirectory,
   type NetworkEnvelope,
@@ -56,11 +59,11 @@ export class DatabaseComponent implements SimulationComponent {
   public readonly id: string;
   public readonly kind = "database";
 
-  private readonly readLatencyUs: number;
-  private readonly writeLatencyUs: number;
-  private readonly jitterUs: number;
-  private readonly maxConnections: number;
-  private readonly maxQueueDepth: number;
+  private readLatencyUs: number;
+  private writeLatencyUs: number;
+  private jitterUs: number;
+  private maxConnections: number;
+  private maxQueueDepth: number;
   private readonly links: LinkDirectory;
   private readonly metricsSink: SimulationMetricsSink | undefined;
 
@@ -82,6 +85,7 @@ export class DatabaseComponent implements SimulationComponent {
 
   public init(ctx: SimulationContext): void {
     this.reportMetrics(ctx);
+    this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, this.availability);
   }
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
@@ -116,33 +120,126 @@ export class DatabaseComponent implements SimulationComponent {
     };
   }
 
+  public getPendingTimerEventIds(): readonly string[] {
+    return [...this.activeOps.values()].map((op) => op.timerId);
+  }
+
   public snapshot(): DatabaseSerializedSnapshot {
     return {
       availability: this.availability,
       generation: this.generation,
       activeOps: [...this.activeOps.values()]
         .sort((a, b) => a.requestId.localeCompare(b.requestId))
-        .map((op) => ({ ...op, envelope: { ...op.envelope } })),
-      queue: this.queue.map((env) => ({ ...env }))
+        .map((op) => deepCloneJson(op)),
+      queue: this.queue.map((env) => deepCloneJson(env))
     };
   }
 
   public restore(state: unknown): void {
-    const s = state as DatabaseSerializedSnapshot;
-    if (!s || !Array.isArray(s.activeOps) || !Array.isArray(s.queue)) {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", `Invalid Database snapshot for ${this.id}`);
     }
-    this.availability = s.availability;
-    this.generation = s.generation;
-    this.activeOps.clear();
-    for (const op of s.activeOps) {
-      this.activeOps.set(op.requestId, { ...op, envelope: { ...op.envelope } });
+    const s = state as Partial<DatabaseSerializedSnapshot>;
+    if (
+      (s.availability !== "HEALTHY" && s.availability !== "CRASHED") ||
+      !Number.isSafeInteger(s.generation) ||
+      (s.generation as number) < 1 ||
+      !Array.isArray(s.activeOps) ||
+      !Array.isArray(s.queue)
+    ) {
+      throw new ParadoxError("INVALID_STATE", `Malformed Database snapshot fields for ${this.id}`);
     }
-    this.queue = s.queue.map((env) => ({ ...env }));
+
+    const nextOps = new Map<string, ActiveDbOp>();
+    for (const raw of s.activeOps) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new ParadoxError("INVALID_STATE", `Malformed activeOp in Database snapshot for ${this.id}`);
+      }
+      const op = deepCloneJson(raw) as Partial<ActiveDbOp>;
+      if (
+        typeof op.requestId !== "string" ||
+        op.requestId.length === 0 ||
+        !Number.isSafeInteger(op.generation) ||
+        (op.generation as number) < 1 ||
+        typeof op.timerId !== "string" ||
+        op.timerId.length === 0
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Invalid activeOp fields in Database snapshot for ${this.id}`);
+      }
+      const envelope = cloneAndValidateEnvelope(op.envelope, this.id);
+      nextOps.set(op.requestId, {
+        ...(op as ActiveDbOp),
+        envelope
+      });
+    }
+
+    const nextQueue = s.queue.map((raw) => cloneAndValidateEnvelope(raw, this.id));
+
+    this.availability = s.availability;
+    this.generation = s.generation as number;
+    this.activeOps.clear();
+    for (const [k, v] of nextOps) {
+      this.activeOps.set(k, v);
+    }
+    this.queue = nextQueue;
   }
 
   public isIdle(): boolean {
     return this.activeOps.size === 0 && this.queue.length === 0;
+  }
+
+  /**
+   * Scales DB connections/queue depth: scale-up admits FIFO queue items; scale-down drains naturally.
+   */
+  public reconfigureCapacity(
+    patch: { readonly maxConnections?: number | undefined; readonly maxQueueDepth?: number | undefined },
+    ctx: SimulationContext
+  ): void {
+    if (patch.maxQueueDepth !== undefined) {
+      this.maxQueueDepth = patch.maxQueueDepth;
+    }
+    if (patch.maxConnections !== undefined) {
+      this.maxConnections = patch.maxConnections;
+      while (this.availability === "HEALTHY" && this.activeOps.size < this.maxConnections && this.queue.length > 0) {
+        const next = this.queue.shift()!;
+        this.startOp(next, ctx.currentEventId, ctx);
+      }
+    }
+    this.reportMetrics(ctx);
+  }
+
+  /**
+   * Updates DB latency/jitter settings for subsequent operations.
+   */
+  public reconfigureProcessing(patch: {
+    readonly readLatencyMs?: number | undefined;
+    readonly writeLatencyMs?: number | undefined;
+    readonly latencyJitterMs?: number | undefined;
+  }): void {
+    if (patch.readLatencyMs !== undefined) {
+      this.readLatencyUs = msToUs(patch.readLatencyMs);
+    }
+    if (patch.writeLatencyMs !== undefined) {
+      this.writeLatencyUs = msToUs(patch.writeLatencyMs);
+    }
+    if (patch.latencyJitterMs !== undefined) {
+      this.jitterUs = msToUs(patch.latencyJitterMs);
+    }
+  }
+
+  /**
+   * Cancels active DB op timers, clears queue with causal removal trace events, and freezes component metrics.
+   */
+  public onRemoved(ctx: SimulationContext): void {
+    this.drainActiveAndQueued("ENTITY_REMOVED", "BRANCH_MUTATION_ENTITY_REMOVED", "BRANCH_MUTATION_ENTITY_REMOVED", ctx);
+    this.metricsSink?.markComponentRemoved?.(this.id, ctx.virtualTimeUs);
+    ctx.emitTrace({
+      type: "BRANCH_MUTATION_ENTITY_REMOVED",
+      componentId: this.id,
+      causalParentEventId: ctx.currentEventId,
+      stateAfter: { removed: true }
+    });
   }
 
   private handleNetworkMessage(envelope: NetworkEnvelope, event: SimulationEvent, ctx: SimulationContext): void {
@@ -204,7 +301,7 @@ export class DatabaseComponent implements SimulationComponent {
     });
   }
 
-  private startOp(envelope: NetworkEnvelope, causalEventId: string, ctx: SimulationContext): void {
+  private startOp(envelope: NetworkEnvelope, causalEventId: string | null, ctx: SimulationContext): void {
     const baseUs = envelope.operation === "READ" ? this.readLatencyUs : this.writeLatencyUs;
     const jitterDelta = this.jitterUs > 0 ? ctx.getPrng(this.id).nextInt(0, this.jitterUs + 1) : 0;
     const doneAtUs = addSimTimeUs(ctx.virtualTimeUs, baseUs + jitterDelta);
@@ -264,7 +361,7 @@ export class DatabaseComponent implements SimulationComponent {
       causalParentEventId: event.eventId
     });
 
-    if (this.queue.length > 0 && this.availability === "HEALTHY") {
+    if (this.queue.length > 0 && this.availability === "HEALTHY" && this.activeOps.size < this.maxConnections) {
       const next = this.queue.shift()!;
       this.startOp(next, event.eventId, ctx);
     } else {
@@ -272,32 +369,42 @@ export class DatabaseComponent implements SimulationComponent {
     }
   }
 
+  private drainActiveAndQueued(
+    reason: string,
+    activeTraceType: string,
+    queuedTraceType: string,
+    ctx: SimulationContext
+  ): void {
+    for (const op of this.activeOps.values()) {
+      ctx.cancel(op.timerId);
+      ctx.emitTrace({
+        type: activeTraceType,
+        componentId: this.id,
+        requestId: op.requestId,
+        causalParentEventId: ctx.currentEventId,
+        failureReason: reason
+      });
+    }
+    this.activeOps.clear();
+
+    for (const queued of this.queue) {
+      ctx.emitTrace({
+        type: queuedTraceType,
+        componentId: this.id,
+        requestId: queued.requestId,
+        causalParentEventId: ctx.currentEventId,
+        failureReason: reason
+      });
+    }
+    this.queue = [];
+    this.reportMetrics(ctx);
+  }
+
   private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
     if (payload.type === "NODE_CRASH" && this.availability !== "CRASHED") {
       this.availability = "CRASHED";
-      for (const op of this.activeOps.values()) {
-        ctx.cancel(op.timerId);
-        ctx.emitTrace({
-          type: "OPERATION_ABORTED_CRASH",
-          componentId: this.id,
-          requestId: op.requestId,
-          causalParentEventId: ctx.currentEventId,
-          failureReason: "NODE_CRASHED_DROP"
-        });
-      }
-      this.activeOps.clear();
-
-      for (const queued of this.queue) {
-        ctx.emitTrace({
-          type: "REQUEST_LOST_IN_CRASH",
-          componentId: this.id,
-          requestId: queued.requestId,
-          causalParentEventId: ctx.currentEventId,
-          failureReason: "NODE_CRASHED_DROP"
-        });
-      }
-      this.queue = [];
-      this.reportMetrics(ctx);
+      this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "CRASHED");
+      this.drainActiveAndQueued("NODE_CRASHED_DROP", "OPERATION_ABORTED_CRASH", "REQUEST_LOST_IN_CRASH", ctx);
 
       ctx.emitTrace({
         type: "NODE_CRASHED",
@@ -310,6 +417,7 @@ export class DatabaseComponent implements SimulationComponent {
     } else if (payload.type === "NODE_RECOVER" && this.availability !== "HEALTHY") {
       this.availability = "HEALTHY";
       this.generation += 1;
+      this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "HEALTHY");
       this.reportMetrics(ctx);
       ctx.emitTrace({
         type: "NODE_RECOVERED",

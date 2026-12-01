@@ -1,4 +1,4 @@
-import { canonicalStringify, sha256Hex } from "./canonical.js";
+import { assertSafeJsonStructure, canonicalStringify, deepCloneJson, sha256Hex } from "./canonical.js";
 import { asSimTimeUs, MIN_VIRTUAL_TIME_US, type SimTimeUs } from "./clock.js";
 import { ParadoxError } from "./errors.js";
 import { IndexedEventMinHeap } from "./event-queue.js";
@@ -18,6 +18,7 @@ import {
   type SimulationEvent,
   type SimulationSnapshot,
   type TerminationCondition,
+  type TraceAnchor,
   type TraceEventInput,
   type TraceRecorder
 } from "./types.js";
@@ -163,6 +164,92 @@ export class SimulationEngine {
 
   public getComponent(componentId: string): SimulationComponent | undefined {
     return this.components.get(componentId);
+  }
+
+  public getComponentIds(): readonly string[] {
+    return [...this.componentOrder];
+  }
+
+  public isAtTimestampBoundary(): boolean {
+    const peek = this.heap.peekMin();
+    return !peek || peek.timestampUs > this.virtualTimeUs;
+  }
+
+  public peekNextEventTimestampUs(): SimTimeUs | undefined {
+    return this.heap.peekMin()?.timestampUs;
+  }
+
+  public peekNextEventSummary():
+    | {
+        readonly timestampUs: SimTimeUs;
+        readonly kind: string;
+        readonly priority: EventPriority;
+        readonly targetComponentId: string;
+      }
+    | undefined {
+    const next = this.heap.peekMin();
+    if (!next) {
+      return undefined;
+    }
+    return {
+      timestampUs: next.timestampUs,
+      kind: next.kind,
+      priority: next.priority,
+      targetComponentId: next.targetComponentId
+    };
+  }
+
+  public registerDynamicComponent(component: SimulationComponent): void {
+    if (this.currentEventId !== null) {
+      throw new ParadoxError("INVALID_STATE", "Cannot register dynamic component mid-event execution");
+    }
+    if (this.components.has(component.id)) {
+      throw new ParadoxError("INVALID_TOPOLOGY", `Duplicate component id: ${component.id}`);
+    }
+    if (this.components.size >= this.limits.maxNodes + this.limits.maxLinks) {
+      throw new ParadoxError("RESOURCE_LIMIT_EXCEEDED", "Exceeded maximum registered entity count");
+    }
+    this.components.set(component.id, component);
+    this.componentOrder.push(component.id);
+    if (this.initialized) {
+      component.init(this.createContext());
+    }
+  }
+
+  public unregisterDynamicComponent(componentId: string): boolean {
+    if (this.currentEventId !== null) {
+      throw new ParadoxError("INVALID_STATE", "Cannot unregister dynamic component mid-event execution");
+    }
+    if (!this.components.has(componentId)) {
+      return false;
+    }
+    this.components.delete(componentId);
+    const idx = this.componentOrder.indexOf(componentId);
+    if (idx !== -1) {
+      this.componentOrder.splice(idx, 1);
+    }
+    return true;
+  }
+
+  public cancelPendingEvents(predicate: (event: SimulationEvent) => boolean): readonly SimulationEvent[] {
+    if (this.currentEventId !== null) {
+      throw new ParadoxError("INVALID_STATE", "Cannot batch-cancel events mid-event execution");
+    }
+    return this.heap.cancelWhere(predicate);
+  }
+
+  public runBranchMutation<T>(fn: (ctx: SimulationContext) => T): T {
+    if (!this.initialized) {
+      throw new ParadoxError("INVALID_STATE", "Cannot run branch mutation before initialization");
+    }
+    if (this.currentEventId !== null) {
+      throw new ParadoxError("INVALID_STATE", "Cannot run branch mutation mid-event execution");
+    }
+    return fn(this.createContext());
+  }
+
+  public evaluateIdleCompletionNow(): void {
+    this.evaluateTerminationPostStep();
   }
 
   public getVirtualTimeUs(): SimTimeUs {
@@ -443,13 +530,29 @@ export class SimulationEngine {
   }
 
   public snapshot(): SimulationSnapshot {
+    if (this.currentEventId !== null) {
+      throw new ParadoxError(
+        "INVALID_STATE",
+        "Cannot capture simulation snapshot while an event transition is in progress"
+      );
+    }
     this.metricsHook?.onBeforeSnapshot?.();
     const componentsState: Record<string, unknown> = {};
     for (const id of [...this.componentOrder].sort()) {
-      componentsState[id] = this.components.get(id)!.snapshot();
+      componentsState[id] = deepCloneJson(this.components.get(id)!.snapshot());
     }
-    return {
-      snapshotFormatVersion: 1,
+
+    const traceAnchor: TraceAnchor = this.traceRecorder?.getAnchor
+      ? deepCloneJson(this.traceRecorder.getAnchor())
+      : {
+          nextTraceSeq: 1,
+          evictedCount: 0,
+          traceTruncated: false,
+          tracePrefixDigest: sha256Hex("")
+        };
+
+    const bodyWithoutIntegrity = {
+      snapshotFormatVersion: 2 as const,
       engineVersion: this.engineVersion,
       experimentSchemaVersion: this.experimentSchemaVersion,
       masterSeed: this.masterSeed,
@@ -460,55 +563,235 @@ export class SimulationEngine {
       nextCommandSeq: this.nextCommandSeq,
       eventsProcessed: this.eventsProcessed,
       sameTimestampEventCount: this.sameTimestampEventCount,
+      atTimestampBoundary: this.isAtTimestampBoundary(),
       runStatus: this.runStatus,
-      prngStates: this.prngRegistry.snapshot(),
+      prngStates: deepCloneJson(this.prngRegistry.snapshot()),
       pendingEvents: this.heap.snapshot(),
       componentsState,
-      recordedCommands: this.recordedCommands.map((c) => ({ ...c, action: { ...c.action, params: { ...c.action.params } } })),
+      recordedCommands: this.recordedCommands.map((c) => deepCloneJson(c)),
       replayCursor: this.replayCursor,
-      traceState: this.traceRecorder ? this.traceRecorder.snapshot() : null,
-      metricsState: this.metricsHook ? this.metricsHook.snapshot() : null
+      traceAnchor,
+      metricsState: this.metricsHook ? deepCloneJson(this.metricsHook.snapshot()) : null
+    };
+
+    const snapshotDigest = sha256Hex(canonicalStringify(bodyWithoutIntegrity));
+
+    return {
+      ...bodyWithoutIntegrity,
+      integrity: {
+        algorithm: "SHA-256",
+        snapshotDigest
+      }
     };
   }
 
   public restore(snapshot: SimulationSnapshot): void {
-    if (snapshot.snapshotFormatVersion !== 1 || snapshot.engineVersion !== this.engineVersion) {
+    if (this.currentEventId !== null) {
+      throw new ParadoxError(
+        "INVALID_STATE",
+        "Cannot restore simulation snapshot while an event transition is in progress"
+      );
+    }
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+      throw new ParadoxError("INVALID_STATE", "Snapshot payload must be an object");
+    }
+    assertSafeJsonStructure(snapshot);
+
+    if (
+      snapshot.snapshotFormatVersion !== 2 ||
+      snapshot.engineVersion !== this.engineVersion ||
+      snapshot.experimentSchemaVersion !== this.experimentSchemaVersion
+    ) {
       throw new ParadoxError(
         "INCOMPATIBLE_SNAPSHOT_VERSION",
-        `Snapshot format=${String(snapshot.snapshotFormatVersion)} engine=${snapshot.engineVersion} is incompatible with current engine=${this.engineVersion}`,
+        `Snapshot format=${String((snapshot as { snapshotFormatVersion?: unknown }).snapshotFormatVersion)} engine=${String(snapshot.engineVersion)} schema=${String(snapshot.experimentSchemaVersion)} is incompatible with engine=${this.engineVersion} schema=${this.experimentSchemaVersion}`,
         {
-          snapshotFormatVersion: snapshot.snapshotFormatVersion,
+          snapshotFormatVersion: (snapshot as { snapshotFormatVersion?: unknown }).snapshotFormatVersion,
           snapshotEngineVersion: snapshot.engineVersion,
-          currentEngineVersion: this.engineVersion
+          snapshotSchemaVersion: snapshot.experimentSchemaVersion,
+          currentEngineVersion: this.engineVersion,
+          currentSchemaVersion: this.experimentSchemaVersion
         }
       );
     }
-    this.virtualTimeUs = asSimTimeUs(snapshot.virtualTimeUs);
-    this.lastProcessedSeq = snapshot.lastProcessedSeq;
-    this.nextEventSeq = snapshot.nextEventSeq;
-    this.nextEntitySeq = snapshot.nextEntitySeq;
-    this.nextCommandSeq = snapshot.nextCommandSeq;
-    this.eventsProcessed = snapshot.eventsProcessed;
-    this.sameTimestampEventCount = snapshot.sameTimestampEventCount;
-    this.runStatus = snapshot.runStatus;
-    this.initialized = true;
-    this.lastError = undefined;
-    this.prngRegistry.restore(snapshot.prngStates);
-    this.heap.restore(snapshot.pendingEvents);
-    this.recordedCommands = [...snapshot.recordedCommands];
-    this.replayCursor = snapshot.replayCursor;
 
+    if (snapshot.masterSeed !== this.masterSeed) {
+      throw new ParadoxError(
+        "INVALID_STATE",
+        `Snapshot masterSeed "${String(snapshot.masterSeed)}" does not match engine seed "${String(this.masterSeed)}"`
+      );
+    }
+
+    if (
+      !snapshot.integrity ||
+      snapshot.integrity.algorithm !== "SHA-256" ||
+      typeof snapshot.integrity.snapshotDigest !== "string" ||
+      !/^[0-9a-f]{64}$/.test(snapshot.integrity.snapshotDigest)
+    ) {
+      throw new ParadoxError("SNAPSHOT_INTEGRITY_FAILED", "Snapshot is missing a valid SHA-256 integrity envelope");
+    }
+
+    const { integrity, ...bodyWithoutIntegrity } = snapshot;
+    const expectedDigest = sha256Hex(canonicalStringify(bodyWithoutIntegrity));
+    if (expectedDigest !== integrity.snapshotDigest) {
+      throw new ParadoxError(
+        "SNAPSHOT_INTEGRITY_FAILED",
+        "Snapshot SHA-256 digest mismatch — payload may be corrupted or tampered",
+        { expectedDigest, actualDigest: integrity.snapshotDigest }
+      );
+    }
+
+    const validStatuses: ReadonlySet<RunStatus> = new Set([
+      "IDLE",
+      "RUNNING",
+      "PAUSED",
+      "COMPLETED_BY_CONDITION",
+      "ABORTED_LIMIT_EXCEEDED",
+      "ABORTED_SAFETY_TIMEOUT",
+      "ABORTED_USER_CANCEL"
+    ]);
+    if (!validStatuses.has(snapshot.runStatus)) {
+      throw new ParadoxError("INVALID_STATE", `Invalid snapshot runStatus: ${String(snapshot.runStatus)}`);
+    }
+
+    const virtualTimeUs = asSimTimeUs(snapshot.virtualTimeUs);
+    if (virtualTimeUs > this.limits.maxVirtualTimeUs) {
+      throw new ParadoxError(
+        "RESOURCE_LIMIT_EXCEEDED",
+        `Snapshot virtualTimeUs (${String(virtualTimeUs)}) exceeds limit (${String(this.limits.maxVirtualTimeUs)})`
+      );
+    }
+    if (
+      !Number.isSafeInteger(snapshot.lastProcessedSeq) ||
+      snapshot.lastProcessedSeq < 0 ||
+      !Number.isSafeInteger(snapshot.nextEventSeq) ||
+      snapshot.nextEventSeq < 1 ||
+      !Number.isSafeInteger(snapshot.nextEntitySeq) ||
+      snapshot.nextEntitySeq < 1 ||
+      !Number.isSafeInteger(snapshot.nextCommandSeq) ||
+      snapshot.nextCommandSeq < 1 ||
+      !Number.isSafeInteger(snapshot.eventsProcessed) ||
+      snapshot.eventsProcessed < 0 ||
+      !Number.isSafeInteger(snapshot.sameTimestampEventCount) ||
+      snapshot.sameTimestampEventCount < 0
+    ) {
+      throw new ParadoxError("INVALID_STATE", "Invalid clock/sequence counter in snapshot");
+    }
+
+    if (!Array.isArray(snapshot.recordedCommands) || !Number.isSafeInteger(snapshot.replayCursor)) {
+      throw new ParadoxError("INVALID_STATE", "Invalid recordedCommands or replayCursor in snapshot");
+    }
+    if (snapshot.replayCursor < 0 || snapshot.replayCursor > snapshot.recordedCommands.length) {
+      throw new ParadoxError("INVALID_STATE", "Snapshot replayCursor out of bounds");
+    }
+
+    const stateObj = snapshot.componentsState;
+    if (!stateObj || typeof stateObj !== "object" || Array.isArray(stateObj)) {
+      throw new ParadoxError("INVALID_STATE", "Snapshot componentsState must be an object");
+    }
+    const stateKeys = Object.keys(stateObj);
+    const expectedSet = new Set(this.componentOrder);
     for (const id of this.componentOrder) {
-      if (!(id in snapshot.componentsState)) {
+      if (!(id in stateObj)) {
         throw new ParadoxError("INVALID_STATE", `Snapshot missing state for component: ${id}`);
       }
-      this.components.get(id)!.restore(snapshot.componentsState[id]);
     }
-    if (this.traceRecorder && snapshot.traceState !== null) {
-      this.traceRecorder.restore(snapshot.traceState);
+    for (const key of stateKeys) {
+      if (!expectedSet.has(key)) {
+        throw new ParadoxError("INVALID_STATE", `Snapshot contains unexpected component state: ${key}`);
+      }
     }
-    if (this.metricsHook && snapshot.metricsState !== null) {
-      this.metricsHook.restore(snapshot.metricsState);
+
+    if (
+      !snapshot.traceAnchor ||
+      typeof snapshot.traceAnchor !== "object" ||
+      !Number.isSafeInteger(snapshot.traceAnchor.nextTraceSeq) ||
+      snapshot.traceAnchor.nextTraceSeq < 1 ||
+      !Number.isSafeInteger(snapshot.traceAnchor.evictedCount) ||
+      snapshot.traceAnchor.evictedCount < 0 ||
+      typeof snapshot.traceAnchor.traceTruncated !== "boolean" ||
+      typeof snapshot.traceAnchor.tracePrefixDigest !== "string"
+    ) {
+      throw new ParadoxError("INVALID_STATE", "Invalid traceAnchor in snapshot");
+    }
+
+    // Stage pendingEvents & PRNG validation before mutating active engine state
+    const stagingHeap = new IndexedEventMinHeap(this.limits.maxPendingEvents);
+    stagingHeap.restore(snapshot.pendingEvents);
+    for (const ev of stagingHeap.toArray()) {
+      if (ev.timestampUs < virtualTimeUs) {
+        throw new ParadoxError(
+          "CAUSAL_TIME_VIOLATION",
+          `Snapshot pending event ${ev.eventId} scheduled before virtualTimeUs`
+        );
+      }
+      if (ev.timestampUs > this.limits.maxVirtualTimeUs) {
+        throw new ParadoxError(
+          "RESOURCE_LIMIT_EXCEEDED",
+          `Snapshot pending event ${ev.eventId} exceeds maxVirtualTimeUs`
+        );
+      }
+      if (!this.components.has(ev.targetComponentId)) {
+        throw new ParadoxError(
+          "UNKNOWN_COMPONENT",
+          `Snapshot pending event ${ev.eventId} references missing component ${ev.targetComponentId}`
+        );
+      }
+    }
+
+    const stagingPrng = new PrngRegistry(this.masterSeed);
+    stagingPrng.restore(snapshot.prngStates);
+
+    const stagedCommands = (snapshot.recordedCommands as readonly RecordedCommand[]).map((c) => deepCloneJson(c));
+
+    // Backup active state in case a component restore fails midway
+    const hadPreviousState = this.initialized;
+    const backup = hadPreviousState ? this.snapshot() : null;
+
+    try {
+      this.virtualTimeUs = virtualTimeUs;
+      this.lastProcessedSeq = snapshot.lastProcessedSeq;
+      this.nextEventSeq = snapshot.nextEventSeq;
+      this.nextEntitySeq = snapshot.nextEntitySeq;
+      this.nextCommandSeq = snapshot.nextCommandSeq;
+      this.eventsProcessed = snapshot.eventsProcessed;
+      this.sameTimestampEventCount = snapshot.sameTimestampEventCount;
+      this.runStatus = snapshot.runStatus;
+      this.initialized = true;
+      this.lastError = undefined;
+      this.prngRegistry.restore(stagingPrng.snapshot());
+      this.heap.restore(stagingHeap.snapshot());
+      this.recordedCommands = stagedCommands;
+      this.replayCursor = snapshot.replayCursor;
+
+      for (const id of this.componentOrder) {
+        const comp = this.components.get(id)!;
+        comp.restore(deepCloneJson(stateObj[id]));
+        if (comp.getPendingTimerEventIds) {
+          for (const timerId of comp.getPendingTimerEventIds()) {
+            if (!this.heap.has(timerId)) {
+              throw new ParadoxError(
+                "INVALID_STATE",
+                `Component "${id}" references missing pending timer/delivery eventId "${timerId}"`
+              );
+            }
+          }
+        }
+      }
+
+      if (this.traceRecorder) {
+        if (this.traceRecorder.restoreAnchor) {
+          this.traceRecorder.restoreAnchor(deepCloneJson(snapshot.traceAnchor));
+        }
+      }
+      if (this.metricsHook && snapshot.metricsState !== null) {
+        this.metricsHook.restore(deepCloneJson(snapshot.metricsState));
+      }
+    } catch (err) {
+      if (backup) {
+        this.restore(backup);
+      }
+      throw err;
     }
   }
 

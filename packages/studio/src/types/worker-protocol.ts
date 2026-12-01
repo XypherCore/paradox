@@ -1,3 +1,14 @@
+import type {
+  AutoCheckpointPolicy,
+  BranchComparisonReport,
+  BranchMutation,
+  CheckpointKind,
+  CheckpointRecord,
+  ComparisonObservationWindow,
+  ExperimentBranch,
+  ExperimentWorkspaceBundleV2,
+  ForkBoundaryMarker
+} from "@paradox/branching";
 import type { InFlightMessageTelemetry, LinkTelemetrySnapshot, NodeTelemetrySnapshot } from "@paradox/components";
 import type { ParadoxErrorCode, RecordedCommand, RunStatus, SimTimeUs } from "@paradox/core";
 import type { LiveFaultInput } from "@paradox/faults";
@@ -49,6 +60,65 @@ export interface WorkerErrorInfo {
   readonly issues?: readonly ValidationIssue[] | undefined;
 }
 
+/**
+ * Compact checkpoint summary streamed to the Studio UI without carrying heavy SimulationSnapshotV2 payloads.
+ */
+export interface CheckpointSummary {
+  readonly checkpointId: string;
+  readonly experimentId: string;
+  readonly branchId: string;
+  readonly parentCheckpointId: string | null;
+  readonly kind: CheckpointKind;
+  readonly label: string;
+  readonly createdAtIso: string;
+  readonly pinned: boolean;
+  readonly virtualTimeUs: SimTimeUs;
+  readonly lastProcessedSeq: number;
+  readonly eventsProcessed: number;
+  readonly atTimestampBoundary: boolean;
+  readonly canonicalStateHash: string;
+  readonly snapshotDigest: string;
+  readonly traceCutoffSeq: number;
+  readonly traceSegmentIds: readonly string[];
+  readonly snapshotByteSize: number;
+  readonly metricsSummary: MetricsSnapshot | null;
+  readonly effectiveConfigSummary: {
+    readonly nodeCount: number;
+    readonly linkCount: number;
+    readonly faultCount: number;
+    readonly appliedMutationsCount: number;
+  };
+}
+
+export function toCheckpointSummary(record: CheckpointRecord): CheckpointSummary {
+  return {
+    checkpointId: record.checkpointId,
+    experimentId: record.experimentId,
+    branchId: record.branchId,
+    parentCheckpointId: record.parentCheckpointId,
+    kind: record.kind,
+    label: record.label,
+    createdAtIso: record.createdAtIso,
+    pinned: record.pinned,
+    virtualTimeUs: record.virtualTimeUs,
+    lastProcessedSeq: record.lastProcessedSeq,
+    eventsProcessed: record.eventsProcessed,
+    atTimestampBoundary: record.atTimestampBoundary,
+    canonicalStateHash: record.canonicalStateHash,
+    snapshotDigest: record.snapshotDigest,
+    traceCutoffSeq: record.traceCutoffSeq,
+    traceSegmentIds: record.traceSegmentIds,
+    snapshotByteSize: record.snapshotByteSize,
+    metricsSummary: record.metricsSummary,
+    effectiveConfigSummary: {
+      nodeCount: record.snapshot.effectiveConfig.nodes.length,
+      linkCount: record.snapshot.effectiveConfig.links.length,
+      faultCount: record.snapshot.effectiveConfig.faults.length,
+      appliedMutationsCount: record.snapshot.branchMutationsApplied.length
+    }
+  };
+}
+
 export interface SimulationTelemetrySnapshot {
   readonly runStatus: RunStatus;
   readonly virtualTimeUs: SimTimeUs;
@@ -68,6 +138,12 @@ export interface SimulationTelemetrySnapshot {
   readonly canonicalStateHash?: string | undefined;
   readonly error?: WorkerErrorInfo | undefined;
   readonly networkLockdownActive: boolean;
+  readonly activeBranchId: string;
+  readonly activeEffectiveConfig: ExperimentDefinitionV1 | null;
+  readonly autoCheckpointPolicy: AutoCheckpointPolicy;
+  readonly checkpoints: readonly CheckpointSummary[];
+  readonly branches: readonly ExperimentBranch[];
+  readonly forkBoundaries: readonly ForkBoundaryMarker[];
 }
 
 export type WorkerCommand =
@@ -118,6 +194,77 @@ export type WorkerCommand =
   | {
       readonly type: "PING";
       readonly requestId: string;
+    }
+  | {
+      readonly type: "SET_AUTO_CHECKPOINT_POLICY";
+      readonly requestId: string;
+      readonly policy: AutoCheckpointPolicy;
+    }
+  | {
+      readonly type: "CAPTURE_CHECKPOINT";
+      readonly requestId: string;
+      readonly label?: string | undefined;
+      readonly pinned?: boolean | undefined;
+      readonly createdAtIso?: string | undefined;
+    }
+  | {
+      readonly type: "SET_CHECKPOINT_PINNED";
+      readonly requestId: string;
+      readonly checkpointId: string;
+      readonly pinned: boolean;
+    }
+  | {
+      readonly type: "DELETE_CHECKPOINT";
+      readonly requestId: string;
+      readonly checkpointId: string;
+      readonly cascade?: boolean | undefined;
+    }
+  | {
+      readonly type: "RESTORE_CHECKPOINT";
+      readonly requestId: string;
+      readonly checkpointId: string;
+    }
+  | {
+      readonly type: "FORK_AND_MUTATE_BRANCH";
+      readonly requestId: string;
+      readonly parentCheckpointId: string;
+      readonly name: string;
+      readonly mutations: readonly BranchMutation[];
+      readonly nowIso?: string | undefined;
+    }
+  | {
+      readonly type: "SWITCH_BRANCH";
+      readonly requestId: string;
+      readonly branchId: string;
+    }
+  | {
+      readonly type: "DELETE_BRANCH";
+      readonly requestId: string;
+      readonly branchId: string;
+      readonly cascade?: boolean | undefined;
+    }
+  | {
+      readonly type: "COMPARE_BRANCHES";
+      readonly requestId: string;
+      readonly branchIdA: string;
+      readonly branchIdB: string;
+      readonly windowMode: ComparisonObservationWindow;
+    }
+  | {
+      readonly type: "EXPORT_WORKSPACE_BUNDLE";
+      readonly requestId: string;
+      readonly exportedAtIso?: string | undefined;
+    }
+  | {
+      readonly type: "LOAD_WORKSPACE_BUNDLE";
+      readonly requestId: string;
+      readonly bundle: ExperimentWorkspaceBundleV2;
+      readonly activeBranchId?: string | undefined;
+    }
+  | {
+      readonly type: "EXPORT_BRANCH_EXPERIMENT";
+      readonly requestId: string;
+      readonly branchId: string;
     };
 
 export type WorkerOutboundMessage =
@@ -154,6 +301,37 @@ export type WorkerOutboundMessage =
       readonly type: "PONG";
       readonly requestId: string;
       readonly lockdownActive: boolean;
+    }
+  | {
+      readonly type: "CHECKPOINT_CAPTURED";
+      readonly requestId: string;
+      readonly checkpoint: CheckpointSummary;
+    }
+  | {
+      readonly type: "BRANCH_FORKED";
+      readonly requestId: string;
+      readonly branch: ExperimentBranch;
+      readonly baseCheckpoint: CheckpointSummary;
+    }
+  | {
+      readonly type: "COMPARE_PROGRESS";
+      readonly requestId: string;
+      readonly progressFraction: number;
+    }
+  | {
+      readonly type: "COMPARE_RESULT";
+      readonly requestId: string;
+      readonly report: BranchComparisonReport;
+    }
+  | {
+      readonly type: "WORKSPACE_BUNDLE_EXPORTED";
+      readonly requestId: string;
+      readonly bundle: ExperimentWorkspaceBundleV2;
+    }
+  | {
+      readonly type: "BRANCH_EXPERIMENT_EXPORTED";
+      readonly requestId: string;
+      readonly experiment: ExperimentDefinitionV1;
     };
 
 export type { InFlightMessageTelemetry, LinkTelemetrySnapshot, NodeTelemetrySnapshot };

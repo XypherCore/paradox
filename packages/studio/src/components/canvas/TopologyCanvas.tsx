@@ -10,7 +10,7 @@ import {
   type OnNodesChange
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { useStudioStore } from "../../state/studio-store.js";
+import { selectEffectiveExperiment, useStudioStore } from "../../state/studio-store.js";
 import { InfrastructureNode, type InfraFlowNode } from "./InfrastructureNode.js";
 import { NetworkLinkEdge, type NetworkFlowEdge } from "./NetworkLinkEdge.js";
 
@@ -23,7 +23,9 @@ const EDGE_TYPES: EdgeTypes = {
 };
 
 export function TopologyCanvas() {
-  const draftExperiment = useStudioStore((s) => s.draftExperiment);
+  const effectiveExperiment = useStudioStore(selectEffectiveExperiment);
+  const activeBranchId = useStudioStore((s) => s.activeBranchId);
+  const branches = useStudioStore((s) => s.branches);
   const validation = useStudioStore((s) => s.validation);
   const runStatus = useStudioStore((s) => s.runStatus);
   const virtualTimeUs = useStudioStore((s) => s.virtualTimeUs);
@@ -48,7 +50,21 @@ export function TopologyCanvas() {
     Record<string, { readonly width?: number; readonly height?: number }>
   >({});
 
-  const isIdle = runStatus === "IDLE";
+  const isEditable = runStatus === "IDLE" && activeBranchId === "trunk";
+
+  const mutatedIds = useMemo(() => {
+    const ids = new Set<string>();
+    const activeBranch = branches.find((b) => b.branchId === activeBranchId);
+    if (!activeBranch) return ids;
+    for (const rec of activeBranch.appliedMutations) {
+      const m = rec.mutation;
+      if ("targetId" in m) ids.add(m.targetId);
+      else if ("node" in m) ids.add(m.node.id);
+      else if ("link" in m) ids.add(m.link.id);
+      else if ("fault" in m) ids.add(m.fault.targetId);
+    }
+    return ids;
+  }, [branches, activeBranchId]);
 
   const errorEntityIds = useMemo(() => {
     const ids = new Set<string>();
@@ -62,7 +78,7 @@ export function TopologyCanvas() {
 
   const baseNodes: InfraFlowNode[] = useMemo(
     () =>
-      draftExperiment.nodes.map((nodeDef) => {
+      effectiveExperiment.nodes.map((nodeDef) => {
         const measured = measuredMap[nodeDef.id];
         return {
           id: nodeDef.id,
@@ -70,15 +86,16 @@ export function TopologyCanvas() {
           position: nodeDef.position,
           ...(measured !== undefined ? { measured } : {}),
           selected: selectedNodeId === nodeDef.id,
-          draggable: isIdle,
+          draggable: isEditable,
           data: {
             nodeDef,
             telemetry: nodeTelemetryById[nodeDef.id],
-            hasErrorIssue: errorEntityIds.has(nodeDef.id)
+            hasErrorIssue: errorEntityIds.has(nodeDef.id),
+            isMutated: mutatedIds.has(nodeDef.id)
           }
         };
       }),
-    [draftExperiment.nodes, measuredMap, selectedNodeId, isIdle, nodeTelemetryById, errorEntityIds]
+    [effectiveExperiment.nodes, measuredMap, selectedNodeId, isEditable, nodeTelemetryById, errorEntityIds, mutatedIds]
   );
 
   const nodes: InfraFlowNode[] = useMemo(() => {
@@ -94,7 +111,7 @@ export function TopologyCanvas() {
 
   const edges: NetworkFlowEdge[] = useMemo(
     () =>
-      draftExperiment.links.map((linkDef) => ({
+      effectiveExperiment.links.map((linkDef) => ({
         id: linkDef.id,
         type: "networkLink",
         source: linkDef.sourceId,
@@ -104,10 +121,11 @@ export function TopologyCanvas() {
           linkDef,
           telemetry: linkTelemetryById[linkDef.id],
           virtualTimeUs,
+          isMutated: mutatedIds.has(linkDef.id),
           onSelectLink: selectLink
         }
       })),
-    [draftExperiment.links, selectedLinkId, linkTelemetryById, virtualTimeUs, selectLink]
+    [effectiveExperiment.links, selectedLinkId, linkTelemetryById, virtualTimeUs, mutatedIds, selectLink]
   );
 
   const handleNodesChange: OnNodesChange<InfraFlowNode> = useCallback(
@@ -134,7 +152,7 @@ export function TopologyCanvas() {
         });
       }
 
-      if (!isIdle) return;
+      if (!isEditable) return;
       for (const ch of changes.getByType("position")) {
         if (ch.position) {
           const nextPos = ch.position;
@@ -151,11 +169,11 @@ export function TopologyCanvas() {
         }
       }
     },
-    [isIdle, moveNodePosition]
+    [isEditable, moveNodePosition]
   );
 
   const handleConnect = (conn: Connection) => {
-    if (!isIdle || !conn.source || !conn.target) return;
+    if (!isEditable || !conn.source || !conn.target) return;
     addLink(conn.source, conn.target);
   };
 
@@ -187,8 +205,8 @@ export function TopologyCanvas() {
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
         onNodesChange={handleNodesChange}
-        nodesDraggable={isIdle}
-        nodesConnectable={isIdle}
+        nodesDraggable={isEditable}
+        nodesConnectable={isEditable}
         elementsSelectable
         deleteKeyCode={null}
         fitView

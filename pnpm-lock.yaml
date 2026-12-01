@@ -219,6 +219,30 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.0(@types/node@26.6.11))
 
+  packages/branching:
+    dependencies:
+      '@paradox/components':
+        specifier: workspace:*
+        version: link:../components
+      '@paradox/core':
+        specifier: workspace:*
+        version: link:../core
+      '@paradox/faults':
+        specifier: workspace:*
+        version: link:../faults
+      '@paradox/metrics':
+        specifier: workspace:*
+        version: link:../metrics
+      '@paradox/schema':
+        specifier: workspace:*
+        version: link:../schema
+      '@paradox/trace':
+        specifier: workspace:*
+        version: link:../trace
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   packages/components:
     dependencies:
       '@paradox/core':
@@ -241,6 +265,9 @@ importers:
 
   packages/labs:
     dependencies:
+      '@paradox/branching':
+        specifier: workspace:*
+        version: link:../branching
       '@paradox/components':
         specifier: workspace:*
         version: link:../components
@@ -292,6 +319,9 @@ importers:
 
   packages/studio:
     dependencies:
+      '@paradox/branching':
+        specifier: workspace:*
+        version: link:../branching
       '@paradox/components':
         specifier: workspace:*
         version: link:../components

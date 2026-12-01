@@ -1,6 +1,8 @@
 import {
   ParadoxError,
   asSimTimeUs,
+  assertSafeJsonStructure,
+  deepCloneJson,
   MIN_VIRTUAL_TIME_US,
   type MetricsHook,
   type SimTimeUs
@@ -14,6 +16,9 @@ import type {
 } from "./types.js";
 
 interface ComponentIntegrationState {
+  availability: "HEALTHY" | "CRASHED";
+  startedAtUs: SimTimeUs;
+  removedAtUs: SimTimeUs | null;
   activeSlots: number;
   maxConcurrency: number;
   queueDepth: number;
@@ -21,6 +26,7 @@ interface ComponentIntegrationState {
   lastUpdateUs: SimTimeUs;
   busySlotUs: number;
   capacitySlotUs: number;
+  downtimeUs: number;
 }
 
 interface CollectorSerializedState {
@@ -162,27 +168,87 @@ export class MetricsCollector implements MetricsHook {
     const existing = this.components.get(componentId);
     if (!existing) {
       this.components.set(componentId, {
+        availability: "HEALTHY",
+        startedAtUs: atTimeUs,
+        removedAtUs: null,
         activeSlots,
         maxConcurrency,
         queueDepth,
         maxQueueDepth: queueDepth,
         lastUpdateUs: atTimeUs,
         busySlotUs: 0,
-        capacitySlotUs: 0
+        capacitySlotUs: 0,
+        downtimeUs: 0
       });
       return;
     }
-
-    const deltaUs = Math.max(0, atTimeUs - existing.lastUpdateUs);
-    if (deltaUs > 0 && existing.maxConcurrency > 0) {
-      existing.busySlotUs += existing.activeSlots * deltaUs;
-      existing.capacitySlotUs += existing.maxConcurrency * deltaUs;
+    if (existing.removedAtUs !== null) {
+      return;
     }
+
+    this.advanceComponentTo(existing, atTimeUs);
     existing.activeSlots = activeSlots;
     existing.maxConcurrency = maxConcurrency;
     existing.queueDepth = queueDepth;
     existing.maxQueueDepth = Math.max(existing.maxQueueDepth, queueDepth);
-    existing.lastUpdateUs = atTimeUs;
+  }
+
+  public recordComponentAvailability(
+    componentId: string,
+    atTimeUs: SimTimeUs,
+    availability: "HEALTHY" | "CRASHED"
+  ): void {
+    this.advanceClock(atTimeUs);
+    const existing = this.components.get(componentId);
+    if (!existing) {
+      this.components.set(componentId, {
+        availability,
+        startedAtUs: atTimeUs,
+        removedAtUs: null,
+        activeSlots: 0,
+        maxConcurrency: 0,
+        queueDepth: 0,
+        maxQueueDepth: 0,
+        lastUpdateUs: atTimeUs,
+        busySlotUs: 0,
+        capacitySlotUs: 0,
+        downtimeUs: 0
+      });
+      return;
+    }
+    if (existing.removedAtUs !== null) {
+      return;
+    }
+    this.advanceComponentTo(existing, atTimeUs);
+    existing.availability = availability;
+  }
+
+  public markComponentRemoved(componentId: string, atTimeUs: SimTimeUs): void {
+    this.advanceClock(atTimeUs);
+    const existing = this.components.get(componentId);
+    if (!existing || existing.removedAtUs !== null) {
+      return;
+    }
+    this.advanceComponentTo(existing, atTimeUs);
+    existing.activeSlots = 0;
+    existing.queueDepth = 0;
+    existing.removedAtUs = atTimeUs;
+  }
+
+  private advanceComponentTo(st: ComponentIntegrationState, atTimeUs: SimTimeUs): void {
+    const endUs: SimTimeUs =
+      st.removedAtUs !== null && st.removedAtUs < atTimeUs ? st.removedAtUs : atTimeUs;
+    const deltaUs = Math.max(0, endUs - st.lastUpdateUs);
+    if (deltaUs > 0) {
+      if (st.maxConcurrency > 0) {
+        st.busySlotUs += st.activeSlots * deltaUs;
+        st.capacitySlotUs += st.maxConcurrency * deltaUs;
+      }
+      if (st.availability === "CRASHED") {
+        st.downtimeUs += deltaUs;
+      }
+      st.lastUpdateUs = endUs;
+    }
   }
 
   public sample(atTimeUs: SimTimeUs): void {
@@ -194,7 +260,7 @@ export class MetricsCollector implements MetricsHook {
     let utilCount = 0;
     for (const comp of compList) {
       totalQueueDepth += comp.queueDepth;
-      if (comp.maxConcurrency > 0) {
+      if (comp.availability !== "REMOVED" && comp.maxConcurrency > 0) {
         utilSum += comp.utilization;
         utilCount += 1;
       }
@@ -253,16 +319,26 @@ export class MetricsCollector implements MetricsHook {
     const componentsOut: Record<string, ComponentMetricSummary> = {};
     for (const id of [...this.components.keys()].sort()) {
       const st = this.components.get(id)!;
-      const deltaUs = Math.max(0, atTimeUs - st.lastUpdateUs);
+      const effectiveEnd = st.removedAtUs !== null ? Math.min(atTimeUs, st.removedAtUs) : atTimeUs;
+      const deltaUs = Math.max(0, effectiveEnd - st.lastUpdateUs);
       const totalBusy = st.busySlotUs + (st.maxConcurrency > 0 ? st.activeSlots * deltaUs : 0);
       const totalCap = st.capacitySlotUs + (st.maxConcurrency > 0 ? st.maxConcurrency * deltaUs : 0);
+      const totalDowntimeUs = st.downtimeUs + (st.availability === "CRASHED" ? deltaUs : 0);
+      const activeSpanUs = Math.max(0, effectiveEnd - st.startedAtUs);
+      const availabilityPct =
+        activeSpanUs > 0
+          ? Math.max(0, Math.min(1, (activeSpanUs - totalDowntimeUs) / activeSpanUs))
+          : 1;
       componentsOut[id] = {
         componentId: id,
+        availability: st.removedAtUs !== null ? "REMOVED" : st.availability,
         activeSlots: st.activeSlots,
         maxConcurrency: st.maxConcurrency,
         queueDepth: st.queueDepth,
         maxQueueDepth: st.maxQueueDepth,
-        utilization: totalCap > 0 ? totalBusy / totalCap : 0
+        utilization: totalCap > 0 ? totalBusy / totalCap : 0,
+        downtimeMs: totalDowntimeUs / 1000,
+        availabilityPct
       };
     }
 
@@ -309,42 +385,129 @@ export class MetricsCollector implements MetricsHook {
       recentFailedUs: this.recentFailedUs.slice(this.recentFailedHead),
       components: [...this.components.entries()]
         .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([k, v]) => [k, { ...v }]),
-      timeSeries: [...this.timeSeries]
+        .map(([k, v]) => [k, deepCloneJson(v)]),
+      timeSeries: this.timeSeries.map((pt) => deepCloneJson(pt))
     };
   }
 
   public restore(state: unknown): void {
-    const s = state as CollectorSerializedState;
-    if (!s || typeof s.generatedRequests !== "number") {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
       throw new ParadoxError("INVALID_STATE", "Invalid MetricsCollector snapshot");
     }
-    this.currentTimeUs = asSimTimeUs(s.currentTimeUs);
-    this.generatedRequests = s.generatedRequests;
-    this.completedRequests = s.completedRequests;
-    this.failedRequests = s.failedRequests;
+    const s = state as Partial<CollectorSerializedState>;
+    if (
+      typeof s.currentTimeUs !== "number" ||
+      !Number.isSafeInteger(s.generatedRequests) ||
+      (s.generatedRequests as number) < 0 ||
+      !Number.isSafeInteger(s.completedRequests) ||
+      (s.completedRequests as number) < 0 ||
+      !Number.isSafeInteger(s.failedRequests) ||
+      (s.failedRequests as number) < 0 ||
+      typeof s.latencySampleTruncated !== "boolean" ||
+      typeof s.sumLatencyUs !== "number" ||
+      !Number.isFinite(s.sumLatencyUs) ||
+      s.sumLatencyUs < 0 ||
+      !Array.isArray(s.inFlightStartEntries) ||
+      !s.failedByReason ||
+      typeof s.failedByReason !== "object" ||
+      !Array.isArray(s.completedLatenciesUs) ||
+      !Array.isArray(s.recentCompletedUs) ||
+      !Array.isArray(s.recentFailedUs) ||
+      !Array.isArray(s.components) ||
+      !Array.isArray(s.timeSeries)
+    ) {
+      throw new ParadoxError("INVALID_STATE", "Malformed MetricsCollector snapshot");
+    }
+
+    const nextTimeUs = asSimTimeUs(s.currentTimeUs);
+    const nextInFlight = new Map<string, SimTimeUs>();
+    for (const rawEntry of s.inFlightStartEntries as readonly unknown[]) {
+      if (!Array.isArray(rawEntry) || rawEntry.length !== 2) {
+        throw new ParadoxError("INVALID_STATE", "Malformed inFlightStartEntries in MetricsCollector snapshot");
+      }
+      const pair = rawEntry as readonly unknown[];
+      if (typeof pair[0] !== "string" || typeof pair[1] !== "number") {
+        throw new ParadoxError("INVALID_STATE", "Malformed inFlightStartEntries tuple in MetricsCollector snapshot");
+      }
+      nextInFlight.set(pair[0], asSimTimeUs(pair[1]));
+    }
+
+    const nextFailedByReason = new Map<string, number>();
+    for (const [k, v] of Object.entries(s.failedByReason)) {
+      if (!Number.isSafeInteger(v) || v < 0) {
+        throw new ParadoxError("INVALID_STATE", `Invalid failure reason count for ${k}`);
+      }
+      nextFailedByReason.set(k, v);
+    }
+
+    const nextComponents = new Map<string, ComponentIntegrationState>();
+    for (const entry of s.components) {
+      if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || !entry[1] || typeof entry[1] !== "object") {
+        throw new ParadoxError("INVALID_STATE", "Malformed component metric state in snapshot");
+      }
+      const st = deepCloneJson(entry[1]) as Partial<ComponentIntegrationState>;
+      if (
+        (st.availability !== "HEALTHY" && st.availability !== "CRASHED") ||
+        !Number.isSafeInteger(st.startedAtUs) ||
+        (st.startedAtUs as number) < 0 ||
+        (st.removedAtUs !== null && (!Number.isSafeInteger(st.removedAtUs) || (st.removedAtUs as number) < 0)) ||
+        !Number.isSafeInteger(st.activeSlots) ||
+        (st.activeSlots as number) < 0 ||
+        !Number.isSafeInteger(st.maxConcurrency) ||
+        (st.maxConcurrency as number) < 0 ||
+        !Number.isSafeInteger(st.queueDepth) ||
+        (st.queueDepth as number) < 0 ||
+        !Number.isSafeInteger(st.maxQueueDepth) ||
+        (st.maxQueueDepth as number) < 0 ||
+        !Number.isSafeInteger(st.lastUpdateUs) ||
+        (st.lastUpdateUs as number) < 0 ||
+        typeof st.busySlotUs !== "number" ||
+        !Number.isFinite(st.busySlotUs) ||
+        st.busySlotUs < 0 ||
+        typeof st.capacitySlotUs !== "number" ||
+        !Number.isFinite(st.capacitySlotUs) ||
+        st.capacitySlotUs < 0 ||
+        typeof st.downtimeUs !== "number" ||
+        !Number.isFinite(st.downtimeUs) ||
+        st.downtimeUs < 0
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Malformed metrics fields for component ${entry[0]}`);
+      }
+      nextComponents.set(entry[0], st as ComponentIntegrationState);
+    }
+
+    this.currentTimeUs = nextTimeUs;
+    this.generatedRequests = s.generatedRequests as number;
+    this.completedRequests = s.completedRequests as number;
+    this.failedRequests = s.failedRequests as number;
     this.inFlightStartUs.clear();
-    for (const [k, v] of s.inFlightStartEntries) {
-      this.inFlightStartUs.set(k, asSimTimeUs(v));
+    for (const [k, v] of nextInFlight) {
+      this.inFlightStartUs.set(k, v);
     }
     this.failedByReason.clear();
-    for (const [k, v] of Object.entries(s.failedByReason)) {
+    for (const [k, v] of nextFailedByReason) {
       this.failedByReason.set(k, v);
     }
-    this.completedLatenciesUs = [...s.completedLatenciesUs];
+    this.completedLatenciesUs = s.completedLatenciesUs.map((v) => {
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0) {
+        throw new ParadoxError("INVALID_STATE", "Invalid latency sample in MetricsCollector snapshot");
+      }
+      return v;
+    });
     this.latencySampleTruncated = s.latencySampleTruncated;
-    this.minLatencyUs = s.minLatencyUs;
-    this.maxLatencyUs = s.maxLatencyUs;
+    this.minLatencyUs = s.minLatencyUs ?? null;
+    this.maxLatencyUs = s.maxLatencyUs ?? null;
     this.sumLatencyUs = s.sumLatencyUs;
-    this.recentCompletedUs = [...s.recentCompletedUs];
+    this.recentCompletedUs = (s.recentCompletedUs as readonly number[]).map((t) => asSimTimeUs(t));
     this.recentCompletedHead = 0;
-    this.recentFailedUs = [...s.recentFailedUs];
+    this.recentFailedUs = (s.recentFailedUs as readonly number[]).map((t) => asSimTimeUs(t));
     this.recentFailedHead = 0;
     this.components.clear();
-    for (const [k, v] of s.components) {
-      this.components.set(k, { ...v });
+    for (const [k, v] of nextComponents) {
+      this.components.set(k, v);
     }
-    this.timeSeries = [...s.timeSeries];
+    this.timeSeries = (s.timeSeries as readonly TimeSeriesPoint[]).map((pt) => deepCloneJson(pt));
   }
 
   private trimWindowQueues(nowUs: SimTimeUs): void {

@@ -5,7 +5,7 @@ import { z } from "zod";
 z.config({ jitless: true });
 
 export const EXPERIMENT_SCHEMA_VERSION = "1.0.0" as const;
-export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.2.0" as const;
+export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.3.0" as const;
 
 const NonEmptyId = z.string().trim().min(1).max(128);
 const FiniteNonNegative = z.number().finite().min(0);
