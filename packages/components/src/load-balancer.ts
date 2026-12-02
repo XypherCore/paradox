@@ -462,6 +462,7 @@ export class LoadBalancerComponent implements SimulationComponent {
         sourceNodeId: this.id,
         targetNodeId: backendId,
         replyToNodeId: this.id,
+        ...(envelope.meta !== undefined ? { meta: deepCloneJson(envelope.meta) } : {}),
         causalParentEventId: event.eventId
       });
       return;
@@ -483,6 +484,7 @@ export class LoadBalancerComponent implements SimulationComponent {
         replyToNodeId: this.id,
         ok: envelope.ok,
         failureReason: envelope.failureReason,
+        ...(envelope.meta !== undefined ? { meta: deepCloneJson(envelope.meta) } : {}),
         causalParentEventId: event.eventId
       });
     }

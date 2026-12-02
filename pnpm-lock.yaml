@@ -296,6 +296,24 @@ importers:
         specifier: workspace:*
         version: link:../trace
 
+  packages/protocols:
+    dependencies:
+      '@paradox/components':
+        specifier: workspace:*
+        version: link:../components
+      '@paradox/core':
+        specifier: workspace:*
+        version: link:../core
+      '@paradox/faults':
+        specifier: workspace:*
+        version: link:../faults
+      '@paradox/metrics':
+        specifier: workspace:*
+        version: link:../metrics
+      '@paradox/trace':
+        specifier: workspace:*
+        version: link:../trace
+
   packages/schema:
     dependencies:
       '@paradox/components':

@@ -1,11 +1,22 @@
-export { ApplicationServerComponent, type ApplicationServerOptions } from "./app-server.js";
-export { ClientWorkloadComponent, type ClientWorkloadOptions } from "./client.js";
+export {
+  ApplicationServerComponent,
+  type AppReadRoutingPolicy,
+  type ApplicationServerOptions
+} from "./app-server.js";
+export {
+  ClientWorkloadComponent,
+  type ClientWorkloadOptions,
+  type SessionWatermarkEntry
+} from "./client.js";
 export { DatabaseComponent, type DatabaseOptions } from "./database.js";
 export { LoadBalancerComponent, type LoadBalancerOptions } from "./load-balancer.js";
 export {
   LinkDirectory,
   NODE_DELIVERY_EVENT_KIND,
+  cloneAndValidateEnvelope,
   sendOverLink,
+  type ClientReplicationObservation,
+  type ClientReplicationSink,
   type InFlightMessageTelemetry,
   type LinkDirectionTelemetry,
   type LinkTelemetrySnapshot,
@@ -14,6 +25,9 @@ export {
   type NetworkTransmitter,
   type NodeTelemetrySnapshot,
   type OperationKind,
+  type ReplicationConsistencyMode,
+  type ReplicationEnvelopeMeta,
+  type ReplicationLogEntryMeta,
   type SimulationMetricsSink
 } from "./messages.js";
 export { COMPONENT_MODEL_DOCS, type ComponentModelDoc } from "./model-docs.js";

@@ -490,7 +490,7 @@ export class SimulationEngine {
       this.currentSeq = 0;
     }
 
-    this.lastProcessedSeq = event.seq;
+    this.lastProcessedSeq += 1;
     this.eventsProcessed += 1;
     this.flushReplayCommandsForCurrentSeq();
     this.evaluateTerminationPostStep();

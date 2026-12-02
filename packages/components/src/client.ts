@@ -14,10 +14,12 @@ import {
 import {
   NODE_DELIVERY_EVENT_KIND,
   sendOverLink,
+  type ClientReplicationSink,
   type LinkDirectory,
   type NetworkEnvelope,
   type NodeTelemetrySnapshot,
   type OperationKind,
+  type ReplicationConsistencyMode,
   type SimulationMetricsSink
 } from "./messages.js";
 
@@ -36,14 +38,40 @@ export interface ClientWorkloadOptions {
   readonly maxRequests?: number | undefined;
   readonly requestTimeoutMs: number;
   readonly readRatio: number;
+  readonly keySpaceSize?: number | undefined;
+  readonly sessionCount?: number | undefined;
+  readonly operationConsistency?: ReplicationConsistencyMode | undefined;
   readonly links: LinkDirectory;
   readonly metricsSink?: SimulationMetricsSink | undefined;
+  readonly replicationSink?: ClientReplicationSink | undefined;
+}
+
+export interface SessionWatermarkEntry {
+  sessionId: string;
+  nextClientRequestSeq: number;
+  highestAckedWriteEpoch: number;
+  highestAckedWriteLsn: number;
+  highestCompletedReadEpoch: number;
+  highestCompletedReadLsn: number;
+}
+
+interface PendingSessionMeta {
+  operation: OperationKind;
+  sessionId: string;
+  key: string;
+  clientRequestSeq: number;
+  consistency: ReplicationConsistencyMode;
+  requiredMinWriteEpoch: number;
+  requiredMinWriteLsn: number;
+  requiredMinReadEpoch: number;
+  requiredMinReadLsn: number;
 }
 
 interface PendingRequestEntry {
   requestId: string;
   sentAtUs: SimTimeUs;
   timeoutEventId: string;
+  sessionMeta?: PendingSessionMeta | undefined;
 }
 
 interface ClientSerializedSnapshot {
@@ -53,6 +81,23 @@ interface ClientSerializedSnapshot {
   arrivalsStopped: boolean;
   nextArrivalEventId: string | null;
   pending: PendingRequestEntry[];
+  operationConsistency?: ReplicationConsistencyMode;
+  sessions?: SessionWatermarkEntry[];
+}
+
+function isNewerLogPosition(epoch: number, lsn: number, baseEpoch: number, baseLsn: number): boolean {
+  return epoch !== baseEpoch ? epoch > baseEpoch : lsn > baseLsn;
+}
+
+const VALID_CONSISTENCY_MODES = new Set<string>([
+  "EVENTUAL",
+  "MONOTONIC_READS",
+  "READ_YOUR_WRITES",
+  "PRIMARY_LOCAL_READ"
+]);
+
+function isNonNegativeInt(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
 const CLIENT_ARRIVAL_EVENT = "paradox.client.arrival" as const;
@@ -80,8 +125,12 @@ export class ClientWorkloadComponent implements SimulationComponent {
   private maxRequests: number | undefined;
   private timeoutUs: SimTimeUs;
   private readRatio: number;
+  private readonly keySpaceSize: number | undefined;
+  private readonly sessionCount: number | undefined;
+  private operationConsistency: ReplicationConsistencyMode | undefined;
   private readonly links: LinkDirectory;
   private readonly metricsSink: SimulationMetricsSink | undefined;
+  private readonly replicationSink: ClientReplicationSink | undefined;
 
   private generated = 0;
   private completed = 0;
@@ -89,6 +138,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
   private arrivalsStopped = false;
   private nextArrivalEventId: string | null = null;
   private readonly pending = new Map<string, PendingRequestEntry>();
+  private readonly sessions = new Map<string, SessionWatermarkEntry>();
 
   public constructor(options: ClientWorkloadOptions) {
     this.id = options.id;
@@ -101,8 +151,31 @@ export class ClientWorkloadComponent implements SimulationComponent {
     this.maxRequests = options.maxRequests;
     this.timeoutUs = msToUs(options.requestTimeoutMs);
     this.readRatio = options.readRatio;
+    this.keySpaceSize = options.keySpaceSize;
+    this.sessionCount = options.sessionCount;
+    this.operationConsistency = options.operationConsistency;
     this.links = options.links;
     this.metricsSink = options.metricsSink;
+    this.replicationSink = options.replicationSink;
+  }
+
+  private hasReplicationTracking(): boolean {
+    return (
+      this.keySpaceSize !== undefined ||
+      this.sessionCount !== undefined ||
+      this.operationConsistency !== undefined ||
+      this.replicationSink !== undefined
+    );
+  }
+
+  public reconfigureConsistency(consistency: ReplicationConsistencyMode): void {
+    this.operationConsistency = consistency;
+  }
+
+  public getSessionWatermarks(): readonly SessionWatermarkEntry[] {
+    return [...this.sessions.values()]
+      .sort((a, b) => a.sessionId.localeCompare(b.sessionId))
+      .map((s) => deepCloneJson(s));
   }
 
   private computeBurstParams(
@@ -189,7 +262,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
   }
 
   public snapshot(): ClientSerializedSnapshot {
-    return {
+    const snap: ClientSerializedSnapshot = {
       generated: this.generated,
       completed: this.completed,
       failed: this.failed,
@@ -199,6 +272,13 @@ export class ClientWorkloadComponent implements SimulationComponent {
         .sort((a, b) => a.requestId.localeCompare(b.requestId))
         .map((p) => deepCloneJson(p))
     };
+    if (this.hasReplicationTracking() || this.sessions.size > 0) {
+      if (this.operationConsistency !== undefined) {
+        snap.operationConsistency = this.operationConsistency;
+      }
+      snap.sessions = this.getSessionWatermarks().map((s) => deepCloneJson(s));
+    }
+    return snap;
   }
 
   public restore(state: unknown): void {
@@ -229,23 +309,83 @@ export class ClientWorkloadComponent implements SimulationComponent {
       if (
         typeof p.requestId !== "string" ||
         p.requestId.length === 0 ||
-        !Number.isSafeInteger(p.sentAtUs) ||
-        (p.sentAtUs as number) < 0 ||
+        !isNonNegativeInt(p.sentAtUs) ||
         typeof p.timeoutEventId !== "string" ||
         p.timeoutEventId.length === 0
       ) {
         throw new ParadoxError("INVALID_STATE", `Invalid pending entry in Client snapshot for ${this.id}`);
       }
+      if (p.sessionMeta !== undefined) {
+        const sm = p.sessionMeta as Partial<PendingSessionMeta>;
+        if (
+          !sm ||
+          typeof sm !== "object" ||
+          Array.isArray(sm) ||
+          (sm.operation !== "READ" && sm.operation !== "WRITE") ||
+          typeof sm.sessionId !== "string" ||
+          sm.sessionId.length === 0 ||
+          typeof sm.key !== "string" ||
+          !Number.isSafeInteger(sm.clientRequestSeq) ||
+          (sm.clientRequestSeq as number) < 1 ||
+          typeof sm.consistency !== "string" ||
+          !VALID_CONSISTENCY_MODES.has(sm.consistency) ||
+          !isNonNegativeInt(sm.requiredMinWriteEpoch) ||
+          !isNonNegativeInt(sm.requiredMinWriteLsn) ||
+          !isNonNegativeInt(sm.requiredMinReadEpoch) ||
+          !isNonNegativeInt(sm.requiredMinReadLsn)
+        ) {
+          throw new ParadoxError("INVALID_STATE", `Invalid pending sessionMeta in Client snapshot for ${this.id}`);
+        }
+      }
       nextPending.set(p.requestId, p as PendingRequestEntry);
     }
+    if (
+      s.operationConsistency !== undefined &&
+      (typeof s.operationConsistency !== "string" || !VALID_CONSISTENCY_MODES.has(s.operationConsistency))
+    ) {
+      throw new ParadoxError("INVALID_STATE", `Invalid operationConsistency in Client snapshot for ${this.id}`);
+    }
+    const nextSessions = new Map<string, SessionWatermarkEntry>();
+    if (s.sessions !== undefined) {
+      if (!Array.isArray(s.sessions)) {
+        throw new ParadoxError("INVALID_STATE", `Malformed sessions in Client snapshot for ${this.id}`);
+      }
+      for (const raw of s.sessions) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+          throw new ParadoxError("INVALID_STATE", `Malformed session entry in Client snapshot for ${this.id}`);
+        }
+        const se = deepCloneJson(raw) as Partial<SessionWatermarkEntry>;
+        if (
+          typeof se.sessionId !== "string" ||
+          se.sessionId.length === 0 ||
+          !Number.isSafeInteger(se.nextClientRequestSeq) ||
+          (se.nextClientRequestSeq as number) < 1 ||
+          !isNonNegativeInt(se.highestAckedWriteEpoch) ||
+          !isNonNegativeInt(se.highestAckedWriteLsn) ||
+          !isNonNegativeInt(se.highestCompletedReadEpoch) ||
+          !isNonNegativeInt(se.highestCompletedReadLsn)
+        ) {
+          throw new ParadoxError("INVALID_STATE", `Invalid session watermark fields in Client snapshot for ${this.id}`);
+        }
+        nextSessions.set(se.sessionId, se as SessionWatermarkEntry);
+      }
+    }
+
     this.generated = s.generated as number;
     this.completed = s.completed as number;
     this.failed = s.failed as number;
     this.arrivalsStopped = s.arrivalsStopped;
     this.nextArrivalEventId = s.nextArrivalEventId;
+    if (s.operationConsistency !== undefined) {
+      this.operationConsistency = s.operationConsistency;
+    }
     this.pending.clear();
     for (const [k, v] of nextPending) {
       this.pending.set(k, v);
+    }
+    this.sessions.clear();
+    for (const [k, v] of nextSessions) {
+      this.sessions.set(k, v);
     }
   }
 
@@ -369,6 +509,54 @@ export class ClientWorkloadComponent implements SimulationComponent {
     const prng = ctx.getPrng(this.id);
     const operation: OperationKind = prng.nextFloat() < this.readRatio ? "READ" : "WRITE";
 
+    let sessionMeta: PendingSessionMeta | undefined;
+    let envelopeMeta: NetworkEnvelope["meta"];
+    if (this.hasReplicationTracking()) {
+      const kCount = Math.max(1, this.keySpaceSize ?? 1);
+      const keyIdx = kCount > 1 ? prng.nextInt(1, kCount + 1) : 1;
+      const key = `k${String(keyIdx)}`;
+      const sCount = Math.max(1, this.sessionCount ?? 1);
+      const sessionIdx = ((this.generated - 1) % sCount) + 1;
+      const sessionId = `${this.id}:s-${String(sessionIdx)}`;
+      let sess = this.sessions.get(sessionId);
+      if (!sess) {
+        sess = {
+          sessionId,
+          nextClientRequestSeq: 1,
+          highestAckedWriteEpoch: 0,
+          highestAckedWriteLsn: 0,
+          highestCompletedReadEpoch: 0,
+          highestCompletedReadLsn: 0
+        };
+        this.sessions.set(sessionId, sess);
+      }
+      const clientRequestSeq = sess.nextClientRequestSeq;
+      sess.nextClientRequestSeq += 1;
+      const consistency = this.operationConsistency ?? "EVENTUAL";
+      sessionMeta = {
+        operation,
+        sessionId,
+        key,
+        clientRequestSeq,
+        consistency,
+        requiredMinWriteEpoch: sess.highestAckedWriteEpoch,
+        requiredMinWriteLsn: sess.highestAckedWriteLsn,
+        requiredMinReadEpoch: sess.highestCompletedReadEpoch,
+        requiredMinReadLsn: sess.highestCompletedReadLsn
+      };
+      envelopeMeta = {
+        key,
+        ...(operation === "WRITE" ? { value: `${this.id}#${String(this.generated)}` } : {}),
+        sessionId,
+        clientRequestSeq,
+        consistency,
+        minWriteEpoch: sess.highestAckedWriteEpoch,
+        minWriteLsn: sess.highestAckedWriteLsn,
+        minReadEpoch: sess.highestCompletedReadEpoch,
+        minReadLsn: sess.highestCompletedReadLsn
+      };
+    }
+
     const timeoutAtUs = addSimTimeUs(ctx.virtualTimeUs, this.timeoutUs);
     const timeoutEventId = ctx.schedule({
       timestampUs: timeoutAtUs,
@@ -382,7 +570,8 @@ export class ClientWorkloadComponent implements SimulationComponent {
     this.pending.set(requestId, {
       requestId,
       sentAtUs: ctx.virtualTimeUs,
-      timeoutEventId
+      timeoutEventId,
+      ...(sessionMeta !== undefined ? { sessionMeta } : {})
     });
     this.metricsSink?.recordRequestGenerated(requestId, ctx.virtualTimeUs);
 
@@ -392,7 +581,13 @@ export class ClientWorkloadComponent implements SimulationComponent {
       targetId: this.targetId,
       requestId,
       causalParentEventId: event.causalParentEventId,
-      details: { operation, timeoutAtUs }
+      details: {
+        operation,
+        timeoutAtUs,
+        ...(sessionMeta !== undefined
+          ? { key: sessionMeta.key, sessionId: sessionMeta.sessionId, consistency: sessionMeta.consistency }
+          : {})
+      }
     });
 
     const messageId = ctx.nextEntityId("msg");
@@ -404,6 +599,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
       sourceNodeId: this.id,
       targetNodeId: this.targetId,
       replyToNodeId: this.id,
+      ...(envelopeMeta !== undefined ? { meta: envelopeMeta } : {}),
       causalParentEventId: event.eventId
     });
 
@@ -446,18 +642,90 @@ export class ClientWorkloadComponent implements SimulationComponent {
     if (envelope.ok) {
       this.completed += 1;
       this.metricsSink?.recordRequestCompleted(envelope.requestId, ctx.virtualTimeUs);
+      if (entry.sessionMeta && envelope.meta?.lsn !== undefined) {
+        const obsEpoch = envelope.meta.epoch ?? 0;
+        const obsLsn = envelope.meta.lsn;
+        const sess = this.sessions.get(entry.sessionMeta.sessionId);
+        if (sess) {
+          if (entry.sessionMeta.operation === "WRITE") {
+            if (isNewerLogPosition(obsEpoch, obsLsn, sess.highestAckedWriteEpoch, sess.highestAckedWriteLsn)) {
+              sess.highestAckedWriteEpoch = obsEpoch;
+              sess.highestAckedWriteLsn = obsLsn;
+            }
+          } else if (isNewerLogPosition(obsEpoch, obsLsn, sess.highestCompletedReadEpoch, sess.highestCompletedReadLsn)) {
+            sess.highestCompletedReadEpoch = obsEpoch;
+            sess.highestCompletedReadLsn = obsLsn;
+          }
+        }
+      }
+      if (entry.sessionMeta) {
+        this.replicationSink?.recordClientResponse?.(
+          {
+            clientId: this.id,
+            requestId: envelope.requestId,
+            operation: entry.sessionMeta.operation,
+            sessionId: entry.sessionMeta.sessionId,
+            key: entry.sessionMeta.key,
+            clientRequestSeq: entry.sessionMeta.clientRequestSeq,
+            consistency: entry.sessionMeta.consistency,
+            sentAtUs: entry.sentAtUs,
+            respondedAtUs: ctx.virtualTimeUs,
+            ok: true,
+            requiredMinWriteEpoch: entry.sessionMeta.requiredMinWriteEpoch,
+            requiredMinWriteLsn: entry.sessionMeta.requiredMinWriteLsn,
+            requiredMinReadEpoch: entry.sessionMeta.requiredMinReadEpoch,
+            requiredMinReadLsn: entry.sessionMeta.requiredMinReadLsn,
+            observedEpoch: envelope.meta?.epoch,
+            observedLsn: envelope.meta?.lsn,
+            observedValue: envelope.meta?.value,
+            servedByNodeId: envelope.meta?.replicaId ?? envelope.sourceNodeId
+          },
+          ctx
+        );
+      }
       ctx.emitTrace({
         type: "REQUEST_COMPLETED",
         componentId: this.id,
         requestId: envelope.requestId,
         messageId: envelope.messageId,
         causalParentEventId: event.causalParentEventId,
-        details: { latencyUs: ctx.virtualTimeUs - entry.sentAtUs }
+        details: {
+          latencyUs: ctx.virtualTimeUs - entry.sentAtUs,
+          ...(envelope.meta?.lsn !== undefined
+            ? { epoch: envelope.meta.epoch, lsn: envelope.meta.lsn, key: envelope.meta.key }
+            : {})
+        }
       });
     } else {
       const reason = envelope.failureReason ?? "REJECTED";
       this.failed += 1;
       this.metricsSink?.recordRequestFailed(envelope.requestId, ctx.virtualTimeUs, reason);
+      if (entry.sessionMeta) {
+        this.replicationSink?.recordClientResponse?.(
+          {
+            clientId: this.id,
+            requestId: envelope.requestId,
+            operation: entry.sessionMeta.operation,
+            sessionId: entry.sessionMeta.sessionId,
+            key: entry.sessionMeta.key,
+            clientRequestSeq: entry.sessionMeta.clientRequestSeq,
+            consistency: entry.sessionMeta.consistency,
+            sentAtUs: entry.sentAtUs,
+            respondedAtUs: ctx.virtualTimeUs,
+            ok: false,
+            failureReason: reason,
+            requiredMinWriteEpoch: entry.sessionMeta.requiredMinWriteEpoch,
+            requiredMinWriteLsn: entry.sessionMeta.requiredMinWriteLsn,
+            requiredMinReadEpoch: entry.sessionMeta.requiredMinReadEpoch,
+            requiredMinReadLsn: entry.sessionMeta.requiredMinReadLsn,
+            observedEpoch: envelope.meta?.epoch,
+            observedLsn: envelope.meta?.lsn,
+            servedByNodeId: envelope.meta?.replicaId ?? envelope.sourceNodeId,
+            uncertainTimeout: envelope.meta?.uncertainTimeout
+          },
+          ctx
+        );
+      }
       ctx.emitTrace({
         type: "REQUEST_FAILED",
         componentId: this.id,

@@ -4,6 +4,7 @@ import {
   addSimTimeUs,
   assertSafeJsonStructure,
   deepCloneJson,
+  fnv1a32,
   msToUs,
   type RecordedCommand,
   type SimulationComponent,
@@ -25,6 +26,12 @@ import {
   type SimulationMetricsSink
 } from "./messages.js";
 
+export type AppReadRoutingPolicy =
+  | "PRIMARY_ONLY"
+  | "REPLICAS_ROUND_ROBIN"
+  | "PRIMARY_AND_REPLICAS_RR"
+  | "SESSION_STICKY_REPLICA";
+
 export interface ApplicationServerOptions {
   readonly id: string;
   readonly serviceTimeMs: number;
@@ -33,6 +40,9 @@ export interface ApplicationServerOptions {
   readonly maxQueueDepth: number;
   readonly downstreamTargetId?: string | undefined;
   readonly downstreamTimeoutMs?: number | undefined;
+  readonly downstreamWriteTargetId?: string | undefined;
+  readonly downstreamReadTargets?: readonly string[] | undefined;
+  readonly readRoutingPolicy?: AppReadRoutingPolicy | undefined;
   readonly links: LinkDirectory;
   readonly metricsSink?: SimulationMetricsSink | undefined;
 }
@@ -51,6 +61,7 @@ interface AppServerSerializedSnapshot {
   generation: number;
   activeSlots: ActiveWorkerSlot[];
   queue: NetworkEnvelope[];
+  readRrCursor?: number;
 }
 
 const APP_LOCAL_DONE_EVENT = "paradox.app.local_done" as const;
@@ -69,11 +80,15 @@ export class ApplicationServerComponent implements SimulationComponent {
   private maxQueueDepth: number;
   private downstreamTargetId: string | undefined;
   private downstreamTimeoutUs: number | undefined;
+  private downstreamWriteTargetId: string | undefined;
+  private downstreamReadTargets: string[];
+  private readRoutingPolicy: AppReadRoutingPolicy;
   private readonly links: LinkDirectory;
   private readonly metricsSink: SimulationMetricsSink | undefined;
 
   private availability: "HEALTHY" | "CRASHED" = "HEALTHY";
   private generation = 1;
+  private readRrCursor = 0;
   private readonly activeSlots = new Map<string, ActiveWorkerSlot>();
   private queue: NetworkEnvelope[] = [];
 
@@ -86,6 +101,9 @@ export class ApplicationServerComponent implements SimulationComponent {
     this.downstreamTargetId = options.downstreamTargetId;
     this.downstreamTimeoutUs =
       options.downstreamTimeoutMs !== undefined ? msToUs(options.downstreamTimeoutMs) : undefined;
+    this.downstreamWriteTargetId = options.downstreamWriteTargetId;
+    this.downstreamReadTargets = options.downstreamReadTargets ? [...options.downstreamReadTargets] : [];
+    this.readRoutingPolicy = options.readRoutingPolicy ?? "PRIMARY_ONLY";
     this.links = options.links;
     this.metricsSink = options.metricsSink;
   }
@@ -142,7 +160,7 @@ export class ApplicationServerComponent implements SimulationComponent {
   }
 
   public snapshot(): AppServerSerializedSnapshot {
-    return {
+    const snap: AppServerSerializedSnapshot = {
       availability: this.availability,
       generation: this.generation,
       activeSlots: [...this.activeSlots.values()]
@@ -150,6 +168,10 @@ export class ApplicationServerComponent implements SimulationComponent {
         .map((slot) => deepCloneJson(slot)),
       queue: this.queue.map((env) => deepCloneJson(env))
     };
+    if (this.downstreamWriteTargetId !== undefined || this.downstreamReadTargets.length > 0) {
+      snap.readRrCursor = this.readRrCursor;
+    }
+    return snap;
   }
 
   public restore(state: unknown): void {
@@ -194,13 +216,35 @@ export class ApplicationServerComponent implements SimulationComponent {
 
     const nextQueue = s.queue.map((raw) => cloneAndValidateEnvelope(raw, this.id));
 
+    if (s.readRrCursor !== undefined && (!Number.isSafeInteger(s.readRrCursor) || s.readRrCursor < 0)) {
+      throw new ParadoxError("INVALID_STATE", `Invalid readRrCursor in ApplicationServer snapshot for ${this.id}`);
+    }
+
     this.availability = s.availability;
     this.generation = s.generation as number;
+    this.readRrCursor = s.readRrCursor ?? 0;
     this.activeSlots.clear();
     for (const [k, v] of nextSlots) {
       this.activeSlots.set(k, v);
     }
     this.queue = nextQueue;
+  }
+
+  public reconfigureReadSplit(patch: {
+    readonly downstreamWriteTargetId?: string | undefined;
+    readonly downstreamReadTargets?: readonly string[] | undefined;
+    readonly readRoutingPolicy?: AppReadRoutingPolicy | undefined;
+  }): void {
+    if ("downstreamWriteTargetId" in patch) {
+      this.downstreamWriteTargetId = patch.downstreamWriteTargetId;
+    }
+    if (patch.downstreamReadTargets !== undefined) {
+      this.downstreamReadTargets = [...patch.downstreamReadTargets];
+      this.readRrCursor = 0;
+    }
+    if (patch.readRoutingPolicy !== undefined) {
+      this.readRoutingPolicy = patch.readRoutingPolicy;
+    }
   }
 
   public isIdle(): boolean {
@@ -392,7 +436,8 @@ export class ApplicationServerComponent implements SimulationComponent {
     }
     slot.workTimerId = undefined;
 
-    if (this.downstreamTargetId !== undefined) {
+    const resolvedTargetId = this.selectDownstreamTarget(slot.envelope);
+    if (resolvedTargetId !== undefined) {
       slot.phase = "AWAITING_DB";
       if (this.downstreamTimeoutUs !== undefined) {
         slot.downstreamTimeoutId = ctx.schedule({
@@ -411,15 +456,43 @@ export class ApplicationServerComponent implements SimulationComponent {
         requestId,
         operation: slot.envelope.operation,
         sourceNodeId: this.id,
-        targetNodeId: this.downstreamTargetId,
+        targetNodeId: resolvedTargetId,
         replyToNodeId: this.id,
         correlationTag: String(this.generation),
+        ...(slot.envelope.meta !== undefined ? { meta: deepCloneJson(slot.envelope.meta) } : {}),
         causalParentEventId: event.eventId
       });
       return;
     }
 
-    this.finishAndReleaseSlot(slot, true, undefined, event.eventId, ctx);
+    this.finishAndReleaseSlot(slot, true, undefined, undefined, event.eventId, ctx);
+  }
+
+  private selectDownstreamTarget(envelope: NetworkEnvelope): string | undefined {
+    const writeTarget = this.downstreamWriteTargetId ?? this.downstreamTargetId;
+    if (this.downstreamWriteTargetId === undefined && this.downstreamReadTargets.length === 0) {
+      return this.downstreamTargetId;
+    }
+    if (envelope.operation === "WRITE") {
+      return writeTarget;
+    }
+    if (this.readRoutingPolicy === "PRIMARY_ONLY" || this.downstreamReadTargets.length === 0) {
+      return writeTarget;
+    }
+    if (this.readRoutingPolicy === "SESSION_STICKY_REPLICA") {
+      const key = envelope.meta?.sessionId ?? envelope.requestId;
+      const idx = fnv1a32(key) % this.downstreamReadTargets.length;
+      return this.downstreamReadTargets[idx];
+    }
+    if (this.readRoutingPolicy === "PRIMARY_AND_REPLICAS_RR") {
+      const pool = writeTarget ? [writeTarget, ...this.downstreamReadTargets] : this.downstreamReadTargets;
+      const target = pool[this.readRrCursor % pool.length];
+      this.readRrCursor = (this.readRrCursor + 1) % pool.length;
+      return target;
+    }
+    const target = this.downstreamReadTargets[this.readRrCursor % this.downstreamReadTargets.length];
+    this.readRrCursor = (this.readRrCursor + 1) % this.downstreamReadTargets.length;
+    return target;
   }
 
   private handleDatabaseResponse(
@@ -450,7 +523,7 @@ export class ApplicationServerComponent implements SimulationComponent {
       ctx.cancel(slot.downstreamTimeoutId);
       slot.downstreamTimeoutId = undefined;
     }
-    this.finishAndReleaseSlot(slot, envelope.ok ?? false, envelope.failureReason, event.eventId, ctx);
+    this.finishAndReleaseSlot(slot, envelope.ok ?? false, envelope.failureReason, envelope.meta, event.eventId, ctx);
   }
 
   private handleDownstreamTimeout(
@@ -467,13 +540,14 @@ export class ApplicationServerComponent implements SimulationComponent {
       return;
     }
     slot.downstreamTimeoutId = undefined;
-    this.finishAndReleaseSlot(slot, false, "DOWNSTREAM_TIMEOUT_504", event.eventId, ctx);
+    this.finishAndReleaseSlot(slot, false, "DOWNSTREAM_TIMEOUT_504", undefined, event.eventId, ctx);
   }
 
   private finishAndReleaseSlot(
     slot: ActiveWorkerSlot,
     ok: boolean,
     failureReason: string | undefined,
+    responseMeta: NetworkEnvelope["meta"] | undefined,
     causalEventId: string,
     ctx: SimulationContext
   ): void {
@@ -489,6 +563,7 @@ export class ApplicationServerComponent implements SimulationComponent {
       replyToNodeId: this.id,
       ok,
       failureReason,
+      ...(responseMeta !== undefined ? { meta: deepCloneJson(responseMeta) } : {}),
       causalParentEventId: causalEventId
     });
 

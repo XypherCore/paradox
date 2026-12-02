@@ -8,6 +8,17 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added / Changed (`v0.3.0` — Replication on `release/v0.3.0`, Phase P3.2 `@paradox/protocols`)
+- **`@paradox/protocols` (Tenth Workspace Package — Layer 3 Acyclic Engine):**
+  - Added pure-ES2022 fixed-primary replication & consistency package (`@paradox/protocols@0.3.0`, `"private": true`, zero external dependencies) enforcing strict ESLint simulation determinism rules.
+  - Implemented `validateReplicationPolicyConfig()` rejecting contradictory mode/ack pairings, `ABORT_UNAPPLIED`, and consensus-dependent recovery modes (`CONSENSUS_REQUIRED_FOR_RECOVERY`).
+  - Implemented `ReplicatedPrimaryComponent` (`(epoch, lsn)` monotonic log/KV, `ASYNC` / `SEMI_SYNC` / `SYNC_ALL`, distinct `LOG_RECEIVED` vs `APPLIED` ack stages, Option A `RETURN_TIMEOUT_KEEP_LOCAL` uncertain write ack timeouts without synthetic rollback, `DURABLE_WAL` vs `VOLATILE_TAIL_LOSS` + periodic WAL flushing, epoch-fenced crash recovery & batch catch-up) and `ReplicatedReplicaComponent` (`receivedLsn` vs asynchronous applier `appliedLsn`, `PERSISTENT_KV` vs `VOLATILE_RESET`, `REPL_NACK_GAP` + bounded out-of-order buffer, duplicate idempotency, divergent suffix truncation/replay, `SERVE_ANYWAY` / `FAIL_UNMET_503` / `WAIT_FOR_LSN` / `FORWARD_TO_PRIMARY` read consistency policies), plus `PROTOCOL_MODEL_DOCS`.
+  - Implemented `ReplicationConsistencyMonitor` tracking expected stale reads, weak-mode session anomalies, enforced contract violations (`READ_YOUR_WRITES`, `MONOTONIC_READS`, `PRIMARY_LOCAL_READ`, `CONSISTENT_PREFIX`), and `ACKED_WRITE_LOST` with full deterministic `snapshot()` / `restore()`.
+- **`@paradox/components` & `@paradox/core` Extensions:**
+  - Extended `NetworkEnvelope` (`meta`, `REPL_*` message kinds), `LoadBalancerComponent`, `ApplicationServerComponent` (`readRoutingPolicy` read-split routing), and `ClientWorkloadComponent` (dispatch-time per-session watermark capture, backward-compatible optional snapshot fields).
+  - Fixed non-monotonic `SimulationEngine.lastProcessedSeq` updates (`+= 1` on executed step rather than overwriting with schedule-time `event.seq`) so recorded live commands replay safely alongside long-horizon periodic timers.
+  - Verified clean frozen offline install, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `31/31` Vitest (`86/86` tests including `12` `@paradox/protocols` policy/fault/counterexample/3× snapshot parity tests), and `11/11` Playwright Chromium E2E tests.
+
 ### Added / Changed (`v0.3.0` — Replication on `release/v0.3.0`, Phase P3.1 Baseline Hardening)
 - **Architecture & Governance Docs (`DEC-020`–`DEC-026`, `UQ-006`–`UQ-011`):** Recorded confirmed `v0.3.0` decisions & all 11 mandatory architectural corrections in [`docs/DECISIONS.md`](./docs/DECISIONS.md); resolved `v0.2.0` documentation drift (`BRANCHING_LIMITS` `16` default / `32` hard branch caps, `6,000 ms` / `10,000 ms` watchdogs, exact 12 `BranchMutation` kinds, `v0.2.0` merged status @ `497bac3`).
 - **`@paradox/core`, `@paradox/trace`, `@paradox/branching` (Digest & Comparison Remediation):**
