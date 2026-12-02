@@ -111,14 +111,14 @@ Validation executes in strict deterministic order:
 
 ---
 
-## 4. `v0.2.0` Workspace Bundle (`ExperimentWorkspaceBundleV2`) & Branch Mutations
+## 4. `v0.2.0` / `v0.3.0` Workspace Bundle (`ExperimentWorkspaceBundleV2`) & Branch Mutations
 
-- **Engine Compatibility Range (`SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.3.0"`):** `v0.1.0` `ExperimentDefinitionV1` exports remain cleanly importable on `v0.2.0` via `assessExperimentEngineCompatibility()` and optional `migrateLegacyExperimentToCurrentEngine()`, with an explicit advisory noting that cross-version execution is not promised bit-for-bit identical across engine minor releases (`DEC-017`).
+- **Engine Compatibility Range (`SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.4.0"`):** `v0.1.0` and `v0.2.0` `ExperimentDefinitionV1` (`schemaVersion: "1.0.0"`) exports remain cleanly importable on `v0.3.0` via `assessExperimentEngineCompatibility()` and optional `migrateLegacyExperimentToCurrentEngine()`, with an explicit advisory noting that cross-version execution is not promised bit-for-bit identical across engine minor releases (`DEC-018`). Replication-enabled experiments require upcoming `schemaVersion: "1.1.0"` (`v0.3.0` Phase P3.3).
 - **Workspace Bundle v2 (`bundleVersion: "2.0.0"`):**
   - Parsed via `parseAndValidateWorkspaceBundleJson` with a **`16_777_216` byte (16 MiB)** ceiling and `maxJsonDepth <= 32` prototype-pollution guard (`z.config({ jitless: true })` enforced).
-  - Contains `baseExperiment` (`ExperimentDefinitionV1`), `checkpoints[]` (`SimulationSnapshotV2` entries capped at `100` with SHA-256 `snapshotDigest` verification), `branches[]` (capped at `24`), and ancestry-shared `traceSegments[]` (with SHA-256 `segmentDigest` integrity verification).
-  - **Allowlisted Declarative `BranchMutation` Payloads (12 Kinds):** `UPDATE_NODE_CAPACITY`, `UPDATE_NODE_PROCESSING`, `UPDATE_WORKLOAD`, `UPDATE_LB_TARGETS`, `UPDATE_LINK_PARAMS`, `ADD_SCHEDULED_FAULT`, `REMOVE_SCHEDULED_FAULT`, `ADD_NODE`, `REMOVE_NODE`, `ADD_LINK`, `REMOVE_LINK`, `UPDATE_TERMINATION` — validated against projected post-mutation topology and rejected cleanly on past timestamps (`PAST_MUTATION_REJECTED`).
-- **`SimulationSnapshotV2` (`snapshotFormatVersion: 2`):** Explicitly locked to matching `engineVersion: "0.2.0"` and `experimentSchemaVersion: "1.0.0"` (`INCOMPATIBLE_SNAPSHOT_VERSION` on mismatch).
+  - Contains `baseExperiment` (`ExperimentDefinitionV1`), `checkpoints[]` (`SimulationSnapshotV2` entries capped at `hardMaxCheckpointsPerExperiment = 100` with SHA-256 `snapshotDigest` verification), `branches[]` (`maxBranchesPerExperiment = 16` default, `hardMaxBranchesPerExperiment = 32` hard cap), and ancestry-shared `traceSegments[]` (with SHA-256 `segmentDigest` integrity verification).
+  - **Allowlisted Declarative `BranchMutation` Payloads (12 Kinds):** `UPDATE_NODE_CAPACITY`, `UPDATE_NODE_PROCESSING`, `UPDATE_LB_CONFIG`, `UPDATE_WORKLOAD_CONFIG`, `UPDATE_LINK_PARAMS`, `ADD_FUTURE_FAULT`, `REMOVE_FUTURE_FAULT`, `MODIFY_FUTURE_FAULT`, `ADD_NODE`, `ADD_LINK`, `REMOVE_NODE`, `REMOVE_LINK` — validated against projected post-mutation topology and rejected cleanly on past timestamps (`PAST_MUTATION_REJECTED`).
+- **`SimulationSnapshotV2` (`snapshotFormatVersion: 2`):** Explicitly locked to matching active `engineVersion` (`"0.3.0"` on `release/v0.3.0`, `"0.2.0"` on `v0.2.0`) and `experimentSchemaVersion` (`INCOMPATIBLE_SNAPSHOT_VERSION` on mismatch).
 
 ---
 

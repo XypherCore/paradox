@@ -46,6 +46,7 @@ export type BranchMutation =
       readonly serviceTimeMs?: number;
       readonly serviceJitterMs?: number;
       readonly downstreamTargetId?: string;
+      readonly clearDownstreamTarget?: boolean;
       readonly downstreamTimeoutMs?: number;
       readonly readLatencyMs?: number;
       readonly writeLatencyMs?: number;

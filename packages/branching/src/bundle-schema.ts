@@ -38,6 +38,7 @@ export const BranchMutationSchema = z.discriminatedUnion("kind", [
     serviceTimeMs: z.number().finite().min(0).optional(),
     serviceJitterMs: z.number().finite().min(0).optional(),
     downstreamTargetId: NonEmptyId.optional(),
+    clearDownstreamTarget: z.boolean().optional(),
     downstreamTimeoutMs: z.number().finite().gt(0).optional(),
     readLatencyMs: z.number().finite().min(0).optional(),
     writeLatencyMs: z.number().finite().min(0).optional(),

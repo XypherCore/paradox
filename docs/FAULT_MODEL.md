@@ -49,7 +49,7 @@ Every link fault accepts `direction?: 'BOTH' | 'FORWARD' | 'REVERSE'` (schema & 
 
 1. **Strict Pre-Fault Auto-Checkpointing (`ON_FAULT_INJECTION`):** When enabled (`OFF` by default per `DEC-015`), the worker runtime evaluates `peekNextEventSummary()` / `shouldTriggerAutoCheckpoint()` **strictly before** applying an impending `SYSTEM_FAULT` or live injected command so engineers can fork cleanly immediately prior to impact. Repeatedly resuming from that boundary never duplicates the auto-checkpoint for the same fault event.
 2. **Counterfactual Fault Schedule Mutations (`@paradox/branching`):**
-   - `ADD_SCHEDULED_FAULT` and `REMOVE_SCHEDULED_FAULT` allow forked branches to modify scheduled faults **strictly at or after** the fork checkpoint timestamp (`atTimeUs >= forkTimeUs`); past fault edits are rejected with `PAST_MUTATION_REJECTED`.
+   - `ADD_FUTURE_FAULT`, `REMOVE_FUTURE_FAULT`, and `MODIFY_FUTURE_FAULT` allow forked branches to modify scheduled faults **strictly at or after** the fork checkpoint timestamp (`atTimeUs >= forkTimeUs`); past fault edits are rejected with `PAST_MUTATION_REJECTED`.
 
 ---
 

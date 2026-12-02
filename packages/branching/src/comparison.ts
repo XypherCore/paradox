@@ -13,7 +13,12 @@ import {
   type HydrateOptions,
   type HydratedSimulation
 } from "@paradox/schema";
-import { computeTraceEventsDigest, type TraceEvent } from "@paradox/trace";
+import {
+  createIncrementalTraceDigestRunner,
+  type IncrementalTraceDigestRunner,
+  type TraceEvent,
+  type TraceOverflowPolicy
+} from "@paradox/trace";
 import type { BranchManager } from "./branch-manager.js";
 import type { CheckpointManager } from "./checkpoint-manager.js";
 import type { TraceLineageStore } from "./trace-lineage.js";
@@ -380,56 +385,26 @@ function resolveBranchTerminal(
   );
 }
 
-function collectStitchedEventsForBranch(input: {
+interface RawBranchTraceInput {
+  readonly events: readonly TraceEvent[];
+  readonly forkBoundaries: readonly ForkBoundaryMarker[];
+  readonly overflowPolicy: TraceOverflowPolicy;
+  readonly traceTruncated: boolean;
+  readonly truncatedCount: number;
+}
+
+function collectRawTraceForBranch(input: {
   readonly branch: ExperimentBranch;
   readonly branchManager: BranchManager;
   readonly traceLineage: TraceLineageStore;
   readonly liveSim?: HydratedSimulation;
-}): {
-  readonly events: readonly TraceEvent[];
-  readonly forkBoundaries: readonly ForkBoundaryMarker[];
-  readonly traceTruncated: boolean;
-  readonly truncatedCount: number;
-  readonly traceDigest: string;
-} {
+}): RawBranchTraceInput {
   const markers = input.branchManager.getForkBoundariesForBranch(input.branch.branchId);
-  const materialized = input.traceLineage.materializeBranchTrace({
+  return input.traceLineage.collectRawBranchTrace({
     branch: input.branch,
-    ancestryForkMarkers: markers
+    ancestryForkMarkers: markers,
+    ...(input.liveSim ? { liveTailTraceStore: input.liveSim.trace } : {})
   });
-
-  if (!input.liveSim) {
-    return materialized;
-  }
-
-  const liveEvents = input.liveSim.trace.exportEvents();
-  const seenSeq = new Set<number>(materialized.events.map((e) => e.traceSeq));
-  const combined: TraceEvent[] = [...materialized.events];
-
-  for (const ev of liveEvents) {
-    if (seenSeq.has(ev.traceSeq)) {
-      continue;
-    }
-    seenSeq.add(ev.traceSeq);
-    combined.push(ev);
-  }
-
-  combined.sort((a, b) => a.traceSeq - b.traceSeq);
-  const anchor = input.liveSim.trace.getAnchor();
-  const traceTruncated = materialized.traceTruncated || anchor.traceTruncated;
-  const truncatedCount = Math.max(materialized.truncatedCount, anchor.evictedCount);
-  return {
-    events: combined,
-    forkBoundaries: markers,
-    traceTruncated,
-    truncatedCount,
-    traceDigest: computeTraceEventsDigest(
-      combined,
-      input.liveSim.trace.overflowPolicy,
-      traceTruncated,
-      truncatedCount
-    )
-  };
 }
 
 function buildComparisonMetricSummary(input: {
@@ -477,6 +452,186 @@ function toDivergenceTuple(
   };
 }
 
+function matchesDivergenceFilter(
+  e: TraceEvent,
+  forkTraceSeq: number,
+  maxTimeUs: SimTimeUs | undefined,
+  ignoreBranchMutationMarkers: boolean
+): boolean {
+  if (e.traceSeq <= forkTraceSeq) return false;
+  if (maxTimeUs !== undefined && e.virtualTimeUs > maxTimeUs) return false;
+  if (
+    ignoreBranchMutationMarkers &&
+    e.type === "BRANCH_MUTATION_APPLIED" &&
+    e.componentId === "__paradox_branch_manager__"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+interface IncrementalDivergenceScanner {
+  stepSlice(
+    maxWallClockMs?: number,
+    nowMs?: () => number
+  ): {
+    readonly done: boolean;
+    readonly scannedFraction: number;
+    readonly result: TraceDivergenceSummary | null;
+  };
+}
+
+function createIncrementalTraceDivergenceScanner(input: {
+  readonly eventsA: readonly TraceEvent[];
+  readonly eventsB: readonly TraceEvent[];
+  readonly forkTraceSeq: number;
+  readonly forkTimeUs: SimTimeUs;
+  readonly maxTimeUs?: SimTimeUs;
+  readonly ignoreBranchMutationMarkers?: boolean;
+}): IncrementalDivergenceScanner {
+  const ignoreMarkers = Boolean(input.ignoreBranchMutationMarkers);
+  const totalLen = Math.max(1, input.eventsA.length + input.eventsB.length);
+  let idxA = 0;
+  let idxB = 0;
+  let relativeSeq = 0;
+  let done = false;
+  let result: TraceDivergenceSummary | null = null;
+
+  return {
+    stepSlice(
+      maxWallClockMs = Number.POSITIVE_INFINITY,
+      nowMs?: () => number
+    ): {
+      readonly done: boolean;
+      readonly scannedFraction: number;
+      readonly result: TraceDivergenceSummary | null;
+    } {
+      if (done) {
+        return { done: true, scannedFraction: 1, result };
+      }
+
+      const startMs = nowMs ? nowMs() : 0;
+      let workUnits = 0;
+      const shouldYield = (): boolean =>
+        Boolean(nowMs && workUnits >= 256 && nowMs() - startMs >= maxWallClockMs);
+
+      while (!done) {
+        while (
+          idxA < input.eventsA.length &&
+          !matchesDivergenceFilter(input.eventsA[idxA]!, input.forkTraceSeq, input.maxTimeUs, ignoreMarkers)
+        ) {
+          idxA += 1;
+          workUnits += 1;
+          if (shouldYield()) {
+            return {
+              done: false,
+              scannedFraction: Math.min(0.99, (idxA + idxB) / totalLen),
+              result: null
+            };
+          }
+        }
+        while (
+          idxB < input.eventsB.length &&
+          !matchesDivergenceFilter(input.eventsB[idxB]!, input.forkTraceSeq, input.maxTimeUs, ignoreMarkers)
+        ) {
+          idxB += 1;
+          workUnits += 1;
+          if (shouldYield()) {
+            return {
+              done: false,
+              scannedFraction: Math.min(0.99, (idxA + idxB) / totalLen),
+              result: null
+            };
+          }
+        }
+
+        const a = idxA < input.eventsA.length ? input.eventsA[idxA++] : undefined;
+        const b = idxB < input.eventsB.length ? input.eventsB[idxB++] : undefined;
+        if (!a && !b) {
+          result = null;
+          done = true;
+          break;
+        }
+
+        relativeSeq += 1;
+        if (!a && b) {
+          result = {
+            relativeSeq,
+            virtualTimeUs: b.virtualTimeUs,
+            relativeTimeMs: usToMs((b.virtualTimeUs - input.forkTimeUs) as SimTimeUs),
+            reason: `Branch B emitted extra event ${b.type} on ${b.componentId} where Branch A stream ended`,
+            eventA: null,
+            eventB: toDivergenceTuple(b, relativeSeq, input.forkTimeUs)
+          };
+          done = true;
+          break;
+        }
+        if (a && !b) {
+          result = {
+            relativeSeq,
+            virtualTimeUs: a.virtualTimeUs,
+            relativeTimeMs: usToMs((a.virtualTimeUs - input.forkTimeUs) as SimTimeUs),
+            reason: `Branch A emitted extra event ${a.type} on ${a.componentId} where Branch B stream ended`,
+            eventA: toDivergenceTuple(a, relativeSeq, input.forkTimeUs),
+            eventB: null
+          };
+          done = true;
+          break;
+        }
+        if (a && b) {
+          const tupleA = toDivergenceTuple(a, relativeSeq, input.forkTimeUs);
+          const tupleB = toDivergenceTuple(b, relativeSeq, input.forkTimeUs);
+          if (
+            tupleA.virtualTimeUs !== tupleB.virtualTimeUs ||
+            tupleA.type !== tupleB.type ||
+            tupleA.componentId !== tupleB.componentId ||
+            tupleA.requestId !== tupleB.requestId ||
+            tupleA.failureReason !== tupleB.failureReason
+          ) {
+            const diffReasons: string[] = [];
+            if (tupleA.type !== tupleB.type) diffReasons.push(`type ${tupleA.type} vs ${tupleB.type}`);
+            if (tupleA.componentId !== tupleB.componentId) {
+              diffReasons.push(`component ${tupleA.componentId} vs ${tupleB.componentId}`);
+            }
+            if (tupleA.virtualTimeUs !== tupleB.virtualTimeUs) {
+              diffReasons.push(
+                `time +${String(tupleA.relativeTimeMs)}ms vs +${String(tupleB.relativeTimeMs)}ms`
+              );
+            }
+            if (tupleA.requestId !== tupleB.requestId) {
+              diffReasons.push(`request ${String(tupleA.requestId)} vs ${String(tupleB.requestId)}`);
+            }
+            if (tupleA.failureReason !== tupleB.failureReason) {
+              diffReasons.push(`reason ${String(tupleA.failureReason)} vs ${String(tupleB.failureReason)}`);
+            }
+            result = {
+              relativeSeq,
+              virtualTimeUs: Math.min(tupleA.virtualTimeUs, tupleB.virtualTimeUs) as SimTimeUs,
+              relativeTimeMs: Math.min(tupleA.relativeTimeMs, tupleB.relativeTimeMs),
+              reason: `Post-fork event #${String(relativeSeq)} diverged (${diffReasons.join("; ")})`,
+              eventA: tupleA,
+              eventB: tupleB
+            };
+            done = true;
+            break;
+          }
+        }
+
+        workUnits += 1;
+        if (shouldYield()) {
+          return {
+            done: false,
+            scannedFraction: Math.min(0.99, (idxA + idxB) / totalLen),
+            result: null
+          };
+        }
+      }
+
+      return { done: true, scannedFraction: 1, result };
+    }
+  };
+}
+
 /**
  * Finds the exact first post-fork causal trace divergence between two branch event streams.
  */
@@ -488,86 +643,7 @@ export function findFirstTraceDivergence(input: {
   readonly maxTimeUs?: SimTimeUs;
   readonly ignoreBranchMutationMarkers?: boolean;
 }): TraceDivergenceSummary | null {
-  const filterEvents = (events: readonly TraceEvent[]): TraceEvent[] =>
-    events.filter((e) => {
-      if (e.traceSeq <= input.forkTraceSeq) return false;
-      if (input.maxTimeUs !== undefined && e.virtualTimeUs > input.maxTimeUs) return false;
-      if (
-        input.ignoreBranchMutationMarkers &&
-        e.type === "BRANCH_MUTATION_APPLIED" &&
-        e.componentId === "__paradox_branch_manager__"
-      ) {
-        return false;
-      }
-      return true;
-    });
-
-  const postA = filterEvents(input.eventsA);
-  const postB = filterEvents(input.eventsB);
-  const len = Math.max(postA.length, postB.length);
-
-  for (let i = 0; i < len; i++) {
-    const a = postA[i];
-    const b = postB[i];
-    const relativeSeq = i + 1;
-
-    if (!a && b) {
-      return {
-        relativeSeq,
-        virtualTimeUs: b.virtualTimeUs,
-        relativeTimeMs: usToMs((b.virtualTimeUs - input.forkTimeUs) as SimTimeUs),
-        reason: `Branch B emitted extra event ${b.type} on ${b.componentId} where Branch A stream ended`,
-        eventA: null,
-        eventB: toDivergenceTuple(b, relativeSeq, input.forkTimeUs)
-      };
-    }
-    if (a && !b) {
-      return {
-        relativeSeq,
-        virtualTimeUs: a.virtualTimeUs,
-        relativeTimeMs: usToMs((a.virtualTimeUs - input.forkTimeUs) as SimTimeUs),
-        reason: `Branch A emitted extra event ${a.type} on ${a.componentId} where Branch B stream ended`,
-        eventA: toDivergenceTuple(a, relativeSeq, input.forkTimeUs),
-        eventB: null
-      };
-    }
-    if (a && b) {
-      const tupleA = toDivergenceTuple(a, relativeSeq, input.forkTimeUs);
-      const tupleB = toDivergenceTuple(b, relativeSeq, input.forkTimeUs);
-      if (
-        tupleA.virtualTimeUs !== tupleB.virtualTimeUs ||
-        tupleA.type !== tupleB.type ||
-        tupleA.componentId !== tupleB.componentId ||
-        tupleA.requestId !== tupleB.requestId ||
-        tupleA.failureReason !== tupleB.failureReason
-      ) {
-        const diffReasons: string[] = [];
-        if (tupleA.type !== tupleB.type) diffReasons.push(`type ${tupleA.type} vs ${tupleB.type}`);
-        if (tupleA.componentId !== tupleB.componentId) {
-          diffReasons.push(`component ${tupleA.componentId} vs ${tupleB.componentId}`);
-        }
-        if (tupleA.virtualTimeUs !== tupleB.virtualTimeUs) {
-          diffReasons.push(`time +${String(tupleA.relativeTimeMs)}ms vs +${String(tupleB.relativeTimeMs)}ms`);
-        }
-        if (tupleA.requestId !== tupleB.requestId) {
-          diffReasons.push(`request ${String(tupleA.requestId)} vs ${String(tupleB.requestId)}`);
-        }
-        if (tupleA.failureReason !== tupleB.failureReason) {
-          diffReasons.push(`reason ${String(tupleA.failureReason)} vs ${String(tupleB.failureReason)}`);
-        }
-        return {
-          relativeSeq,
-          virtualTimeUs: Math.min(tupleA.virtualTimeUs, tupleB.virtualTimeUs) as SimTimeUs,
-          relativeTimeMs: Math.min(tupleA.relativeTimeMs, tupleB.relativeTimeMs),
-          reason: `Post-fork event #${String(relativeSeq)} diverged (${diffReasons.join("; ")})`,
-          eventA: tupleA,
-          eventB: tupleB
-        };
-      }
-    }
-  }
-
-  return null;
+  return createIncrementalTraceDivergenceScanner(input).stepSlice().result;
 }
 
 function buildTimeSeriesOverlay(
@@ -636,12 +712,7 @@ interface PendingHorizonReplayTask {
     readonly eventsProcessed: number;
     readonly canonicalStateHash: string;
     readonly metrics: MetricsSnapshot;
-    readonly stitchedTrace: {
-      readonly events: readonly TraceEvent[];
-      readonly traceDigest: string;
-      readonly traceTruncated: boolean;
-      readonly truncatedCount: number;
-    };
+    readonly rawTrace: RawBranchTraceInput;
   };
 }
 
@@ -771,14 +842,10 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       eventsProcessed: replaySim.engine.getEventsProcessed(),
       canonicalStateHash: replaySim.engine.getCanonicalStateHash(),
       metrics: deepCloneJson(replaySim.metrics.getSummary(horizonUs)),
-      stitchedTrace: {
+      rawTrace: {
         events: merged,
-        traceDigest: computeTraceEventsDigest(
-          merged,
-          replaySim.trace.overflowPolicy,
-          traceTruncated,
-          truncatedCount
-        ),
+        forkBoundaries: input.branchManager.getForkBoundariesForBranch(task.terminal.branch.branchId),
+        overflowPolicy: replaySim.trace.overflowPolicy,
         traceTruncated,
         truncatedCount
       }
@@ -786,27 +853,88 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
     task.done = true;
   };
 
-  const buildFinalReport = (): BranchComparisonReport => {
+  type ComparisonStage =
+    | "REPLAYING"
+    | "DIGESTING_A"
+    | "DIGESTING_B"
+    | "ANALYZING_STRUCTURAL"
+    | "ANALYZING_OPERATIONAL"
+    | "DONE";
+
+  let stage: ComparisonStage = replayTasks.length > 0 ? "REPLAYING" : "DIGESTING_A";
+  let rawTraceA: RawBranchTraceInput | null = null;
+  let rawTraceB: RawBranchTraceInput | null = null;
+  let digestRunnerA: IncrementalTraceDigestRunner | null = null;
+  let digestRunnerB: IncrementalTraceDigestRunner | null = null;
+  let traceDigestA = "";
+  let traceDigestB = "";
+  let divergenceScannerStructural: IncrementalDivergenceScanner | null = null;
+  let divergenceScannerOperational: IncrementalDivergenceScanner | null = null;
+  let firstDivergence: TraceDivergenceSummary | null = null;
+  let firstOperationalDivergence: TraceDivergenceSummary | null = null;
+  let cachedReport: BranchComparisonReport | null = null;
+
+  const ensurePostReplayResources = (): void => {
+    if (rawTraceA && rawTraceB && digestRunnerA && digestRunnerB) {
+      return;
+    }
     const taskA = replayTasks.find((t) => t.slot === "A");
     const taskB = replayTasks.find((t) => t.slot === "B");
 
-    const traceA =
-      taskA?.result?.stitchedTrace ??
-      collectStitchedEventsForBranch({
+    rawTraceA =
+      taskA?.result?.rawTrace ??
+      collectRawTraceForBranch({
         branch: termA.branch,
         branchManager: input.branchManager,
         traceLineage: input.traceLineage,
         ...(termA.liveSim ? { liveSim: termA.liveSim } : {})
       });
-
-    const traceB =
-      taskB?.result?.stitchedTrace ??
-      collectStitchedEventsForBranch({
+    rawTraceB =
+      taskB?.result?.rawTrace ??
+      collectRawTraceForBranch({
         branch: termB.branch,
         branchManager: input.branchManager,
         traceLineage: input.traceLineage,
         ...(termB.liveSim ? { liveSim: termB.liveSim } : {})
       });
+
+    digestRunnerA = createIncrementalTraceDigestRunner({
+      events: rawTraceA.events,
+      overflowPolicy: rawTraceA.overflowPolicy,
+      traceTruncated: rawTraceA.traceTruncated,
+      truncatedCount: rawTraceA.truncatedCount
+    });
+    digestRunnerB = createIncrementalTraceDigestRunner({
+      events: rawTraceB.events,
+      overflowPolicy: rawTraceB.overflowPolicy,
+      traceTruncated: rawTraceB.traceTruncated,
+      truncatedCount: rawTraceB.truncatedCount
+    });
+
+    const maxTimeOption = windowMode === "SHARED_HORIZON" ? { maxTimeUs: commonHorizonUs } : {};
+    divergenceScannerStructural = createIncrementalTraceDivergenceScanner({
+      eventsA: rawTraceA.events,
+      eventsB: rawTraceB.events,
+      forkTraceSeq,
+      forkTimeUs,
+      ...maxTimeOption
+    });
+    divergenceScannerOperational = createIncrementalTraceDivergenceScanner({
+      eventsA: rawTraceA.events,
+      eventsB: rawTraceB.events,
+      forkTraceSeq,
+      forkTimeUs,
+      ...maxTimeOption,
+      ignoreBranchMutationMarkers: true
+    });
+  };
+
+  const buildFinalReport = (): BranchComparisonReport => {
+    ensurePostReplayResources();
+    const traceA = rawTraceA!;
+    const traceB = rawTraceB!;
+    const taskA = replayTasks.find((t) => t.slot === "A");
+    const taskB = replayTasks.find((t) => t.slot === "B");
 
     const snapA = taskA?.result?.metrics ?? termA.metrics;
     const snapB = taskB?.result?.metrics ?? termB.metrics;
@@ -840,7 +968,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       eventsProcessed: eventsProcA,
       postForkEvents: Math.max(0, eventsProcA - baselineEventsAtFork),
       canonicalStateHash: hashA,
-      traceDigest: traceA.traceDigest,
+      traceDigest: traceDigestA,
       traceTruncated: traceA.traceTruncated,
       truncatedCount: traceA.truncatedCount,
       metrics: metricsA,
@@ -854,7 +982,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       eventsProcessed: eventsProcB,
       postForkEvents: Math.max(0, eventsProcB - baselineEventsAtFork),
       canonicalStateHash: hashB,
-      traceDigest: traceB.traceDigest,
+      traceDigest: traceDigestB,
       traceTruncated: traceB.traceTruncated,
       truncatedCount: traceB.truncatedCount,
       metrics: metricsB,
@@ -901,22 +1029,6 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       const countA = snapA.failedByReason[reason] ?? 0;
       const countB = snapB.failedByReason[reason] ?? 0;
       return { reason, countA, countB, delta: countB - countA };
-    });
-
-    const firstDivergence = findFirstTraceDivergence({
-      eventsA: traceA.events,
-      eventsB: traceB.events,
-      forkTraceSeq,
-      forkTimeUs,
-      ...(windowMode === "SHARED_HORIZON" ? { maxTimeUs: commonHorizonUs } : {})
-    });
-    const firstOperationalDivergence = findFirstTraceDivergence({
-      eventsA: traceA.events,
-      eventsB: traceB.events,
-      forkTraceSeq,
-      forkTimeUs,
-      ...(windowMode === "SHARED_HORIZON" ? { maxTimeUs: commonHorizonUs } : {}),
-      ignoreBranchMutationMarkers: true
     });
 
     const warnings: BranchComparisonWarning[] = [];
@@ -1003,49 +1115,120 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
 
   return {
     stepSlice(maxWallClockMs = Number.POSITIVE_INFINITY, nowMs?: () => number): ComparisonSliceResult {
+      if (stage === "DONE" && cachedReport) {
+        return { done: true, progressFraction: 1, report: cachedReport };
+      }
+
       const startMs = nowMs ? nowMs() : 0;
+      const remainingMs = (): number =>
+        nowMs ? Math.max(0, maxWallClockMs - (nowMs() - startMs)) : Number.POSITIVE_INFINITY;
+      const budgetReached = (): boolean => Boolean(nowMs && nowMs() - startMs >= maxWallClockMs);
 
-      for (const task of replayTasks) {
-        if (task.done) continue;
-        task.replaySim.engine.markRunning();
-        let stepsInTask = 0;
+      if (stage === "REPLAYING") {
+        let stepsInSlice = 0;
+        for (const task of replayTasks) {
+          if (task.done) continue;
+          task.replaySim.engine.markRunning();
 
-        while (!task.done) {
-          if (nowMs && stepsInTask > 0 && nowMs() - startMs >= maxWallClockMs) {
-            const totalHorizonSpan = replayTasks.reduce(
-              (acc, t) => acc + Math.max(1, t.horizonUs - (t.baseAnchorCheckpoint?.virtualTimeUs ?? 0)),
-              0
-            );
-            const completedSpan = replayTasks.reduce((acc, t) => {
-              if (t.done) return acc + Math.max(1, t.horizonUs - (t.baseAnchorCheckpoint?.virtualTimeUs ?? 0));
-              const baseUs = t.baseAnchorCheckpoint?.virtualTimeUs ?? 0;
-              return acc + Math.max(0, Math.min(t.horizonUs, t.replaySim.engine.getVirtualTimeUs()) - baseUs);
-            }, 0);
-            return {
-              done: false,
-              progressFraction: Math.min(0.99, completedSpan / Math.max(1, totalHorizonSpan))
-            };
-          }
+          while (!task.done) {
+            if (nowMs && stepsInSlice > 0 && budgetReached()) {
+              const totalHorizonSpan = replayTasks.reduce(
+                (acc, t) => acc + Math.max(1, t.horizonUs - (t.baseAnchorCheckpoint?.virtualTimeUs ?? 0)),
+                0
+              );
+              const completedSpan = replayTasks.reduce((acc, t) => {
+                if (t.done) return acc + Math.max(1, t.horizonUs - (t.baseAnchorCheckpoint?.virtualTimeUs ?? 0));
+                const baseUs = t.baseAnchorCheckpoint?.virtualTimeUs ?? 0;
+                return acc + Math.max(0, Math.min(t.horizonUs, t.replaySim.engine.getVirtualTimeUs()) - baseUs);
+              }, 0);
+              return {
+                done: false,
+                progressFraction: 0.7 * Math.min(0.99, completedSpan / Math.max(1, totalHorizonSpan))
+              };
+            }
 
-          const nextTs = task.replaySim.engine.peekNextEventTimestampUs();
-          if (nextTs === undefined || nextTs > task.horizonUs) {
-            finalizeTask(task);
-            break;
+            const nextTs = task.replaySim.engine.peekNextEventTimestampUs();
+            if (nextTs === undefined || nextTs > task.horizonUs) {
+              finalizeTask(task);
+              stepsInSlice += 1;
+              break;
+            }
+            const stepRes = task.replaySim.engine.step();
+            stepsInSlice += 1;
+            if (
+              !stepRes.executed ||
+              task.replaySim.engine.getRunStatus() === "COMPLETED_BY_CONDITION" ||
+              task.replaySim.engine.getRunStatus().startsWith("ABORTED_")
+            ) {
+              finalizeTask(task);
+              break;
+            }
           }
-          const stepRes = task.replaySim.engine.step();
-          stepsInTask += 1;
-          if (!stepRes.executed || task.replaySim.engine.getRunStatus() === "COMPLETED_BY_CONDITION" || task.replaySim.engine.getRunStatus().startsWith("ABORTED_")) {
-            finalizeTask(task);
-            break;
-          }
+        }
+
+        ensurePostReplayResources();
+        stage = "DIGESTING_A";
+        if (stepsInSlice > 0 && budgetReached()) {
+          return { done: false, progressFraction: 0.7 };
         }
       }
 
-      const report = buildFinalReport();
+      if (stage === "DIGESTING_A") {
+        ensurePostReplayResources();
+        const resA = digestRunnerA!.stepSlice(remainingMs(), nowMs);
+        if (!resA.done) {
+          const frac = resA.totalCount > 0 ? resA.processedCount / resA.totalCount : 0;
+          return { done: false, progressFraction: 0.7 + 0.12 * frac };
+        }
+        traceDigestA = resA.digest!;
+        stage = "DIGESTING_B";
+        if (budgetReached()) {
+          return { done: false, progressFraction: 0.82 };
+        }
+      }
+
+      if (stage === "DIGESTING_B") {
+        ensurePostReplayResources();
+        const resB = digestRunnerB!.stepSlice(remainingMs(), nowMs);
+        if (!resB.done) {
+          const frac = resB.totalCount > 0 ? resB.processedCount / resB.totalCount : 0;
+          return { done: false, progressFraction: 0.82 + 0.12 * frac };
+        }
+        traceDigestB = resB.digest!;
+        stage = "ANALYZING_STRUCTURAL";
+        if (budgetReached()) {
+          return { done: false, progressFraction: 0.94 };
+        }
+      }
+
+      if (stage === "ANALYZING_STRUCTURAL") {
+        ensurePostReplayResources();
+        const scanA = divergenceScannerStructural!.stepSlice(remainingMs(), nowMs);
+        if (!scanA.done) {
+          return { done: false, progressFraction: 0.94 + 0.03 * scanA.scannedFraction };
+        }
+        firstDivergence = scanA.result;
+        stage = "ANALYZING_OPERATIONAL";
+        if (budgetReached()) {
+          return { done: false, progressFraction: 0.97 };
+        }
+      }
+
+      if (stage === "ANALYZING_OPERATIONAL") {
+        ensurePostReplayResources();
+        const scanOp = divergenceScannerOperational!.stepSlice(remainingMs(), nowMs);
+        if (!scanOp.done) {
+          return { done: false, progressFraction: 0.97 + 0.02 * scanOp.scannedFraction };
+        }
+        firstOperationalDivergence = scanOp.result;
+        stage = "DONE";
+      }
+
+      cachedReport = buildFinalReport();
       return {
         done: true,
         progressFraction: 1,
-        report
+        report: cachedReport
       };
     }
   };

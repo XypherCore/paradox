@@ -57,5 +57,5 @@ export {
 
 export const SCHEMA_PACKAGE_INFO = {
   packageName: "@paradox/schema",
-  version: "0.2.0"
+  version: "0.3.0"
 } as const;

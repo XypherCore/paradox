@@ -1,6 +1,6 @@
 # PARADOX — Security & Resource Safety Specification
 
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-02
 
 ---
 
@@ -51,7 +51,7 @@ Before initializing `@paradox/core` inside `simulation.worker.ts`, bootstrap cod
 | :--- | :--- | :--- |
 | Import JSON Size | `2 MiB` (Experiment v1) / `16 MiB` (Workspace Bundle v2) | Checked prior to parsing (`safeParseExperimentJson`). |
 | Topology Size | `32` nodes, `64` links default (`64` nodes, `128` links max configurable) | `DEFAULT_RESOURCE_LIMITS` / `HARD_RESOURCE_CEILINGS` validator rejection. |
-| Checkpoints & Branches | `100` checkpoints (`maxAuto = 20`/branch), `24` branches/experiment, `4 MiB` warning/ceiling per snapshot | `CheckpointManager` FIFO unpinned eviction + `BranchManager` hard caps. |
+| Checkpoints & Branches | `100` checkpoints (`maxAuto = 20`/branch), `16` default / `32` hard branches/experiment, `4 MiB` warning / `8 MiB` hard max per snapshot | `CheckpointManager` FIFO unpinned eviction + `BranchManager` hard caps. |
 | Event Heap | `50_000` default / `100_000` hard max pending events | Indexed min-heap check (`RESOURCE_LIMIT_EXCEEDED`). |
 | Same-Timestamp Chain | `10_000` consecutive events at identical `virtualTimeUs` | Deterministic `ZERO_TIME_CYCLE_LIMIT_EXCEEDED` halt. |
 | Total Simulation Events | `250_000` default / `1_000_000` hard max | Deterministic `RESOURCE_LIMIT_EXCEEDED` halt. |

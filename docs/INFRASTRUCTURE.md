@@ -1,7 +1,7 @@
 # PARADOX — Infrastructure, Toolchain, Dependencies & Hosting Analysis
 
-**Last Updated:** 2026-12-01  
-**Verification Basis:** Verified in `v0.2.0` Phases P2.1–P2.5 (`2026-12-01`) via `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (`28/28` files, `71/71` tests), `pnpm test:e2e` (`10/10` Chromium E2E tests), and local `pnpm licenses list` scan.
+**Last Updated:** 2026-12-02  
+**Verification Basis:** Verified in `v0.2.0` Phases P2.1–P2.5 (`2026-12-01`) via `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (`28/28` files, `71/71` tests), `pnpm test:e2e` (`10/10` Chromium E2E tests), and local `pnpm licenses list` scan (being re-verified across `v0.3.0` Phase P3.1).
 
 ---
 
@@ -13,7 +13,7 @@ All installed packages below are pinned to exact semver versions (zero `^` or `~
 | :--- | :--- | :--- | :--- | :--- |
 | **Node.js** | `>=22.12.0` (`24.12.0` local) | Runtime / tooling | MIT | Satisfies Vitest 5 (`>=22.12.0`) and ESLint 10 (`>=24`). Includes Corepack `0.34.5`. |
 | **`pnpm`** | `12.23.0` | Monorepo package manager | MIT | Pinned via `"packageManager": "pnpm@12.23.0"` (updated from provisional `12.24.0` to actual published latest). Uses local `.pnpm-store` and `verifyDepsBeforeRun: false` for offline sandbox script reliability. |
-| **`typescript`** | `6.0.2` | Language & compiler | Apache-2.0 | Verified clean compilation across all 8 packages + `src/worker/tsconfig.json`. Avoids `baseUrl` (deprecated in TS 6.0, removed in TS 7.0); explicit `"types"` arrays enforced. |
+| **`typescript`** | `6.0.2` | Language & compiler | Apache-2.0 | Verified clean compilation across all 9 `v0.2.0` packages + `src/worker/tsconfig.json`. Avoids `baseUrl` (deprecated in TS 6.0, removed in TS 7.0); explicit `"types"` arrays enforced. |
 | **`eslint`** | `10.16.0` | Static linting | MIT | Verified compatible with `typescript-eslint@8.74.0`, `eslint-plugin-react-hooks@7.1.1`, `eslint-plugin-react-refresh@0.5.8`, and `typescript@6.0.2`. Fallback to `9.x` not needed. |
 | **`@eslint/js`** | `10.0.1` | ESLint core rules | MIT | Flat config (`eslint.config.mjs`). |
 | **`typescript-eslint`** | `8.74.0` | TS ESLint integration | MIT | Peer-verified (`eslint ^8.57 \|\| ^9 \|\| ^10`, `typescript >=4.8.4 <6.1.0`). |

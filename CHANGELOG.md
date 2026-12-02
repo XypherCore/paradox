@@ -8,6 +8,17 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added / Changed (`v0.3.0` — Replication on `release/v0.3.0`, Phase P3.1 Baseline Hardening)
+- **Architecture & Governance Docs (`DEC-020`–`DEC-026`, `UQ-006`–`UQ-011`):** Recorded confirmed `v0.3.0` decisions & all 11 mandatory architectural corrections in [`docs/DECISIONS.md`](./docs/DECISIONS.md); resolved `v0.2.0` documentation drift (`BRANCHING_LIMITS` `16` default / `32` hard branch caps, `6,000 ms` / `10,000 ms` watchdogs, exact 12 `BranchMutation` kinds, `v0.2.0` merged status @ `497bac3`).
+- **`@paradox/core`, `@paradox/trace`, `@paradox/branching` (Digest & Comparison Remediation):**
+  - Added streaming `IncrementalSha256` (zero large intermediate byte allocations, surrogate-split safe, verified against NIST FIPS 180-4 vectors) and `computeCanonicalStateHashFromSnapshot()` (removing duplicate `engine.snapshot()` inside `captureSnapshotV2`).
+  - Added cooperative `createIncrementalTraceDigestRunner()`, non-cloning `TraceLineageStore.collectRawBranchTrace()`, streaming dual-cursor `createIncrementalTraceDivergenceScanner()`, and sliced `DIGESTING_A`/`DIGESTING_B`/`ANALYZING_*` stages in `createBranchComparisonSession()`.
+  - Fixed `REMOVE_NODE` / `REMOVE_LINK` leaving un-flushed future `recordedCommands` (`purgeFutureCommandsForComponent()` + projected validation fix) and added `clearDownstreamTarget?: boolean` to `UPDATE_NODE_PROCESSING`.
+- **`@paradox/schema` & Studio (`v0.2.0` Defect Fixes & Storage Preservation):**
+  - Synchronized active version baseline to `0.3.0` (`PARADOX_CORE_VERSION`, workspace manifests) with `SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.4.0"` and legacy `v0.1.0` + `v0.2.0` compatibility assessment support.
+  - Fixed `ImportExportModal` throwing on invalid `IDLE` drafts when closed, `BranchCompareTab` rendering `[0, 1]` availability ratios without `* 100`, `EventStreamTab` filtering against trunk `draftExperiment` instead of `selectEffectiveExperiment`, `FaultInjectionPanel` exposing non-crashable `client` nodes, and preserved incompatible `v0.2.0` IndexedDB snapshot workspaces untouched with clear diagnostics.
+  - Verified clean frozen install, `28/28` Vitest (`74/74` tests), and `11/11` Playwright Chromium E2E tests (`0` CSP violations, `0` source maps in `dist/`).
+
 ---
 
 ## [0.2.0] — 2026-12-01 (Divergence — Checkpoints, Branching & Comparison)

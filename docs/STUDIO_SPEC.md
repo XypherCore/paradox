@@ -57,9 +57,9 @@
 ## 3. Worker Execution Slicing & Watchdog
 
 - Simulation engine runs exclusively inside `simulation.worker.ts` (Vite `?worker` module worker).
-- Worker executes discrete events in cooperative **`8 ms` wall-clock slices**, yielding via `setTimeout(0)` / `MessageChannel` so `PAUSE`, `STEP`, `INJECT_FAULT`, and `RESET` control commands execute immediately.
+- Worker executes discrete events in cooperative **`8 ms` target wall-clock slices**, yielding via `setTimeout(0)` so `PAUSE`, `STEP`, `INJECT_FAULT`, and `RESET` control commands execute promptly.
 - Progress snapshots emit throttled at **`<= 30 Hz`** during continuous playback, and synchronously upon `PAUSED`, `STEP`, `FAULT`, `COMPLETED`, or `ABORTED`.
-- If a worker slice fails to respond within the safety watchdog window (`e.g. 5_000 ms` unresponsive), Studio flags `ABORTED_SAFETY_TIMEOUT` (nondeterministic) and offers one-click Worker Terminate + Reset recovery.
+- If the worker fails to respond within the safety watchdog bounds (`DEFAULT_HEARTBEAT_TIMEOUT_MS = 6_000 ms` heartbeat / `DEFAULT_COMMAND_TIMEOUT_MS = 10_000 ms` command timeout), Studio flags `ABORTED_SAFETY_TIMEOUT` (nondeterministic) and offers one-click Worker Terminate + Reset recovery.
 
 ---
 

@@ -3,7 +3,7 @@ import { CORE_BOUNDARY, PARADOX_CORE_VERSION, PARADOX_SNAPSHOT_FORMAT_VERSION } 
 
 describe("@paradox/core scaffold", () => {
   it("exports baseline boundary metadata", () => {
-    expect(PARADOX_CORE_VERSION).toBe("0.2.0");
+    expect(PARADOX_CORE_VERSION).toBe("0.3.0");
     expect(PARADOX_SNAPSHOT_FORMAT_VERSION).toBe(2);
     expect(CORE_BOUNDARY.zeroDependencies).toBe(true);
   });

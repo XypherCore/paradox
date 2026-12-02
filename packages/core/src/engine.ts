@@ -89,6 +89,36 @@ function resolveLimits(partial?: Partial<ResourceLimits>): ResourceLimits {
 /**
  * Deterministic discrete-event simulation kernel.
  */
+/**
+ * Computes canonical deterministic state SHA-256 directly from an existing SimulationSnapshot without re-snapshotting.
+ */
+export function computeCanonicalStateHashFromSnapshot(snap: SimulationSnapshot): string {
+  return sha256Hex(
+    canonicalStringify({
+      engineVersion: snap.engineVersion,
+      experimentSchemaVersion: snap.experimentSchemaVersion,
+      masterSeed: snap.masterSeed,
+      virtualTimeUs: snap.virtualTimeUs,
+      lastProcessedSeq: snap.lastProcessedSeq,
+      nextEventSeq: snap.nextEventSeq,
+      nextEntitySeq: snap.nextEntitySeq,
+      nextCommandSeq: snap.nextCommandSeq,
+      eventsProcessed: snap.eventsProcessed,
+      sameTimestampEventCount: snap.sameTimestampEventCount,
+      runStatus: snap.runStatus,
+      prngStates: snap.prngStates,
+      pendingEvents: snap.pendingEvents,
+      componentsState: snap.componentsState,
+      recordedCommands: snap.recordedCommands,
+      replayCursor: snap.replayCursor,
+      metricsState: snap.metricsState
+    })
+  );
+}
+
+/**
+ * Deterministic discrete-event simulation kernel.
+ */
 export class SimulationEngine {
   public readonly engineVersion: string;
   public readonly experimentSchemaVersion: string;
@@ -236,6 +266,26 @@ export class SimulationEngine {
       throw new ParadoxError("INVALID_STATE", "Cannot batch-cancel events mid-event execution");
     }
     return this.heap.cancelWhere(predicate);
+  }
+
+  /**
+   * Removes un-flushed future recorded commands targeting a deleted component while keeping executed history intact.
+   */
+  public purgeFutureCommandsForComponent(componentId: string): number {
+    if (this.currentEventId !== null) {
+      throw new ParadoxError("INVALID_STATE", "Cannot purge future commands mid-event execution");
+    }
+    if (this.replayCursor >= this.recordedCommands.length) {
+      return 0;
+    }
+    const executedPrefix = this.recordedCommands.slice(0, this.replayCursor);
+    const futureTail = this.recordedCommands.slice(this.replayCursor);
+    const retainedTail = futureTail.filter((cmd) => cmd.action.targetId !== componentId);
+    const removedCount = futureTail.length - retainedTail.length;
+    if (removedCount > 0) {
+      this.recordedCommands = [...executedPrefix, ...retainedTail];
+    }
+    return removedCount;
   }
 
   public runBranchMutation<T>(fn: (ctx: SimulationContext) => T): T {
@@ -796,28 +846,7 @@ export class SimulationEngine {
   }
 
   public getCanonicalStateHash(): string {
-    const snap = this.snapshot();
-    return sha256Hex(
-      canonicalStringify({
-        engineVersion: snap.engineVersion,
-        experimentSchemaVersion: snap.experimentSchemaVersion,
-        masterSeed: snap.masterSeed,
-        virtualTimeUs: snap.virtualTimeUs,
-        lastProcessedSeq: snap.lastProcessedSeq,
-        nextEventSeq: snap.nextEventSeq,
-        nextEntitySeq: snap.nextEntitySeq,
-        nextCommandSeq: snap.nextCommandSeq,
-        eventsProcessed: snap.eventsProcessed,
-        sameTimestampEventCount: snap.sameTimestampEventCount,
-        runStatus: snap.runStatus,
-        prngStates: snap.prngStates,
-        pendingEvents: snap.pendingEvents,
-        componentsState: snap.componentsState,
-        recordedCommands: snap.recordedCommands,
-        replayCursor: snap.replayCursor,
-        metricsState: snap.metricsState
-      })
-    );
+    return computeCanonicalStateHashFromSnapshot(this.snapshot());
   }
 
   private scheduleEventInternal(input: ScheduleEventInput): string {

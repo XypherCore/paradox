@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ParadoxError, msToUs } from "@paradox/core";
+import { ParadoxError, deepCloneJson, msToUs } from "@paradox/core";
 import { EXPERIMENT_SCHEMA_VERSION, SUPPORTED_ENGINE_COMPATIBILITY, type ExperimentDefinitionV1 } from "@paradox/schema";
 import {
   BranchManager,
@@ -445,5 +445,132 @@ describe("@paradox/branching explicit mutations and comparative analytics", () =
     expect(out.status).toBe("COMPLETED_BY_CONDITION");
     expect(cut.sim.trace.query({ types: ["LINK_DISCONNECTED"] }).length).toBeGreaterThanOrEqual(1);
     expect(cut.sim.metrics.getSummary(out.virtualTimeUs).failedRequests).toBeGreaterThan(0);
+  });
+
+  it("purges future recordedCommands on REMOVE_NODE, clears downstream target via clearDownstreamTarget, and slices digest/divergence phases identically", () => {
+    const base = makeMultiNodeExperiment();
+    const withFutureCommand: ExperimentDefinitionV1 = {
+      ...base,
+      recordedCommands: [
+        {
+          commandSeq: 1,
+          atTimeUs: msToUs(80),
+          afterSeq: 25,
+          action: {
+            kind: "NODE_CRASH",
+            targetId: "app-2",
+            params: {}
+          }
+        }
+      ]
+    };
+
+    const lineage = new TraceLineageStore();
+    const ckpts = new CheckpointManager(lineage);
+    const branches = new BranchManager(ckpts, lineage);
+    const { sim: trunkSim } = branches.initTrunkWorkspace(withFutureCommand);
+    trunkSim.engine.initialize();
+    for (let i = 0; i < 12; i++) trunkSim.engine.step();
+
+    const preRemoveCkpt = branches.recordCheckpointOnBranch({
+      sim: trunkSim,
+      effectiveConfig: withFutureCommand,
+      branchId: "trunk",
+      kind: "MANUAL"
+    });
+    trunkSim.engine.runToCompletion();
+    branches.syncBranchProgress("trunk", trunkSim);
+
+    // JSON round-trip with clearDownstreamTarget & REMOVE_NODE on component referenced by future recordedCommand
+    const rpcBatch = deepCloneJson([
+      {
+        kind: "UPDATE_LB_CONFIG" as const,
+        targetId: "lb-1",
+        targets: ["app-1"]
+      },
+      {
+        kind: "UPDATE_NODE_PROCESSING" as const,
+        targetId: "app-1",
+        clearDownstreamTarget: true
+      },
+      {
+        kind: "REMOVE_LINK" as const,
+        targetId: "l-lb-app2"
+      },
+      {
+        kind: "REMOVE_LINK" as const,
+        targetId: "l-app2-db"
+      },
+      {
+        kind: "REMOVE_LINK" as const,
+        targetId: "l-app1-db"
+      },
+      {
+        kind: "REMOVE_NODE" as const,
+        targetId: "app-2"
+      },
+      {
+        kind: "REMOVE_NODE" as const,
+        targetId: "db-1"
+      }
+    ]);
+
+    const forked = branches.forkBranch({
+      parentCheckpointId: preRemoveCkpt.checkpointId,
+      name: "remove-and-clear-downstream",
+      mutations: rpcBatch
+    });
+    const out = forked.sim.engine.runToCompletion();
+    expect(out.status).toBe("COMPLETED_BY_CONDITION");
+    branches.syncBranchProgress(forked.branch.branchId, forked.sim);
+    const exportedFork = exportBranchAsExperimentV1({
+      effectiveConfig: forked.baseCheckpoint.snapshot.effectiveConfig,
+      branchName: forked.branch.name
+    });
+    expect(exportedFork.nodes.find((n) => n.id === "app-1")?.kind).toBe("app_server");
+    const app1Node = exportedFork.nodes.find((n) => n.id === "app-1");
+    expect(app1Node && app1Node.kind === "app_server" ? app1Node.config.downstreamTargetId : "unexpected").toBeUndefined();
+    expect(exportedFork.recordedCommands).toHaveLength(0);
+
+    // Verify cooperative multi-slice comparison (REPLAYING -> DIGESTING_A -> DIGESTING_B -> ANALYZING_*) equals synchronous compareBranches
+    const syncReport = compareBranches({
+      baseExperiment: withFutureCommand,
+      branchIdA: "trunk",
+      branchIdB: forked.branch.branchId,
+      branchManager: branches,
+      checkpointManager: ckpts,
+      traceLineage: lineage,
+      windowMode: "SHARED_HORIZON"
+    });
+
+    const slicedSession = createBranchComparisonSession({
+      baseExperiment: withFutureCommand,
+      branchIdA: "trunk",
+      branchIdB: forked.branch.branchId,
+      branchManager: branches,
+      checkpointManager: ckpts,
+      traceLineage: lineage,
+      windowMode: "SHARED_HORIZON"
+    });
+    let syntheticNow = 0;
+    const monoClock = (): number => {
+      syntheticNow += 1;
+      return syntheticNow;
+    };
+    const progressValues: number[] = [];
+    let stepRes = slicedSession.stepSlice(0, monoClock);
+    progressValues.push(stepRes.progressFraction);
+    while (!stepRes.done) {
+      stepRes = slicedSession.stepSlice(0, monoClock);
+      progressValues.push(stepRes.progressFraction);
+    }
+
+    // Proves cooperative multi-slice progression through replay + digest A/B + divergence scans
+    expect(progressValues.length).toBeGreaterThan(5);
+    expect(progressValues.some((p) => p >= 0.7 && p < 0.94)).toBe(true);
+    expect(stepRes.report?.branchA.traceDigest).toBe(syncReport.branchA.traceDigest);
+    expect(stepRes.report?.branchB.traceDigest).toBe(syncReport.branchB.traceDigest);
+    expect(stepRes.report?.firstDivergence).toEqual(syncReport.firstDivergence);
+    expect(stepRes.report?.firstOperationalDivergence).toEqual(syncReport.firstOperationalDivergence);
   });
 });

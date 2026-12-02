@@ -70,7 +70,22 @@ export function ImportExportModal() {
     };
   }, []);
 
-  const exportedJson = useMemo(() => serializeExperiment(draftExperiment), [draftExperiment]);
+  const experimentExportResult = useMemo(() => {
+    if (!importExportOpen) {
+      return { json: "", error: null as string | null };
+    }
+    try {
+      return { json: serializeExperiment(draftExperiment), error: null as string | null };
+    } catch (err) {
+      return {
+        json: "",
+        error:
+          err instanceof Error
+            ? err.message
+            : "Current experiment draft cannot be serialized cleanly while validation errors exist."
+      };
+    }
+  }, [importExportOpen, draftExperiment]);
 
   const handleExportModeChange = async (nextMode: ExportFormatMode) => {
     setExportMode(nextMode);
@@ -101,7 +116,9 @@ export function ImportExportModal() {
   };
 
   const activeExportText =
-    exportMode === "experiment-v1" ? exportedJson : (asyncExportJson ?? "");
+    exportMode === "experiment-v1" ? experimentExportResult.json : (asyncExportJson ?? "");
+  const activeExportError =
+    exportError ?? (exportMode === "experiment-v1" ? experimentExportResult.error : null);
 
   const PREVIEW_CHAR_LIMIT = 64_000;
   const displayedExportText =
@@ -235,9 +252,9 @@ export function ImportExportModal() {
           <p className="item-card-meta">
             Canonical JSON export ({validation.valid ? "Valid" : "Contains validation warnings/errors"}).
           </p>
-          {exportError && (
+          {activeExportError && (
             <div className="notice-box notice-box-error" role="alert">
-              {exportError}
+              {activeExportError}
             </div>
           )}
           <pre role="region" aria-label="Exported experiment JSON" tabIndex={0} className="json-code-block">

@@ -459,4 +459,94 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
 
     store.getState().dispose();
   });
+
+  it("preserves legacy v0.1.0/v0.2.0 definitions and incompatible v0.2.0 snapshot workspaces in IndexedDB without deleting data", async () => {
+    const legacyV2Exp: ExperimentDefinitionV1 = {
+      ...LAB_DB_SATURATION_CASCADE.definition,
+      engineCompatibility: ">=0.1.0 <0.3.0"
+    };
+    const lineage = new TraceLineageStore();
+    const ckpts = new CheckpointManager(lineage);
+    const mgr = new BranchManager(ckpts, lineage);
+    const { sim } = mgr.initTrunkWorkspace(legacyV2Exp);
+    sim.engine.initialize();
+    for (let i = 0; i < 4; i++) sim.engine.step();
+    mgr.recordCheckpointOnBranch({ sim, effectiveConfig: legacyV2Exp, branchId: "trunk", kind: "MANUAL" });
+    const bundle = mgr.exportWorkspaceBundle(legacyV2Exp, "2026-12-01T12:00:00.000Z");
+
+    // Simulate persisted v0.2.0 workspace whose checkpoint carries old engineVersion="0.2.0"
+    const v2Ckpt = {
+      ...bundle.checkpoints[0]!,
+      snapshot: {
+        ...bundle.checkpoints[0]!.snapshot,
+        engineVersion: "0.2.0"
+      }
+    };
+    const incompatibleV2Bundle = {
+      ...bundle,
+      checkpoints: [v2Ckpt]
+    };
+
+    const futureExp = {
+      ...LAB_HEALTHY_THREE_TIER.definition,
+      metadata: {
+        ...LAB_HEALTHY_THREE_TIER.definition.metadata,
+        id: "future-090-exp",
+        name: "Future v0.9 Experiment"
+      },
+      engineCompatibility: ">=0.9.0 <1.0.0"
+    };
+
+    const fake = createMultiStoreFakeIdbFactory({
+      seedV1Experiments: [
+        {
+          id: futureExp.metadata.id,
+          name: futureExp.metadata.name,
+          schemaVersion: futureExp.schemaVersion,
+          updatedAtIso: "2026-12-01T10:00:00.000Z",
+          byteSize: 1024,
+          definition: futureExp,
+          hasWorkspaceTree: true,
+          branchCount: 1,
+          checkpointCount: 1
+        }
+      ],
+      seedOrphans: {
+        checkpoints: [
+          {
+            checkpointId: "future-ckpt-1",
+            experimentId: futureExp.metadata.id
+          }
+        ]
+      }
+    });
+    const repo = new IndexedDbExperimentRepository(fake.factory);
+    await repo.saveWorkspace(incompatibleV2Bundle, "2026-12-01T12:00:00.000Z");
+
+    const store = createStudioStore({ repository: repo });
+    await store.getState().refreshSavedExperiments();
+
+    // v0.2.0 declarative definition imports cleanly into list; future unreadable row is hidden from list but untouched in IDB
+    expect(store.getState().savedExperiments.some((e) => e.id === legacyV2Exp.metadata.id)).toBe(true);
+    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(2);
+    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(2);
+    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(1);
+
+    // Loading incompatible v0.2.0 snapshot fails cleanly with clear message and preserves every IDB record
+    await expect(repo.loadWorkspace(legacyV2Exp.metadata.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof StudioStorageError &&
+        err.code === "INVALID_EXPERIMENT" &&
+        err.message.includes("incompatible snapshot version")
+    );
+    await store.getState().loadSavedExperiment(legacyV2Exp.metadata.id);
+    expect(store.getState().storageStatusMessage).toContain("incompatible snapshot version");
+    expect(store.getState().storageStatusMessage).toContain("preserved untouched");
+
+    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(2);
+    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(2);
+    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(1);
+
+    store.getState().dispose();
+  });
 });

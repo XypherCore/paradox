@@ -499,10 +499,10 @@ function ComparisonReportView({
                   </span>
                 </td>
                 <td>
-                  {cd.availabilityPctA !== null ? `${cd.availabilityPctA.toFixed(1)}%` : "-"} /{" "}
-                  {cd.availabilityPctB !== null ? `${cd.availabilityPctB.toFixed(1)}%` : "-"} /{" "}
+                  {cd.availabilityPctA !== null ? `${(cd.availabilityPctA * 100).toFixed(1)}%` : "-"} /{" "}
+                  {cd.availabilityPctB !== null ? `${(cd.availabilityPctB * 100).toFixed(1)}%` : "-"} /{" "}
                   <span className={deltaToneClass(cd.availabilityPctDelta, false)}>
-                    {formatDelta(cd.availabilityPctDelta, 1, " pp")}
+                    {formatDelta(cd.availabilityPctDelta !== null ? cd.availabilityPctDelta * 100 : null, 1, " pp")}
                   </span>
                 </td>
                 <td>

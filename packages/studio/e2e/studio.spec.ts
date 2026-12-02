@@ -424,6 +424,7 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await expect(page.getByTestId("compare-methodology-banner")).toBeVisible();
     await expect(page.getByTestId("compare-deltas-table")).toContainText("Resolved Failure Rate");
     await expect(page.getByTestId("compare-deltas-table")).toContainText("Generated Failure Rate");
+    await expect(page.getByTestId("compare-component-deltas-table")).toContainText("100.0%");
     await expect(page.getByTestId("compare-chart-throughput")).toBeVisible();
     await expect(page.getByTestId("compare-first-divergence")).toBeVisible();
     await expect(page.getByTestId("compare-first-operational-divergence")).toBeVisible();
@@ -601,6 +602,70 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     // Only the initial unlinked manual checkpoint remains and active branch reverts to trunk
     await expect(page.getByTestId("checkpoints-list").locator("li.item-card")).toHaveCount(1);
     await expect(page.getByTestId("active-branch-pill")).toHaveText(/trunk \(baseline\)/i);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("excludes client nodes from FaultInjectionPanel, exposes mutated branch nodes in EventStreamTab, and keeps ImportExportModal safe on invalid IDLE draft", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    // 1. FaultInjectionPanel node selector excludes non-crashable client nodes
+    await page.getByRole("tab", { name: "Faults", exact: true }).click();
+    const faultNodeOptions = await page.locator("#fault-node-select option").allTextContents();
+    expect(faultNodeOptions.some((opt) => opt.includes("client-1"))).toBe(false);
+    expect(faultNodeOptions.some((opt) => opt.includes("app-1") || opt.includes("db-1"))).toBe(true);
+
+    const beforeTraceOptions = await page.locator("#trace-component-select option").allTextContents();
+    expect(beforeTraceOptions).toContain("app-2");
+
+    // 2. Mutated branch topology (REMOVE_NODE + REMOVE_LINK) updates EventStreamTab component filter cleanly
+    await page.getByRole("button", { name: "Step", exact: true }).click();
+    await page.getByTestId("capture-checkpoint-btn").click();
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await page
+      .getByTestId("checkpoints-list")
+      .locator("li.item-card")
+      .first()
+      .getByRole("button", { name: "Fork & Mutate", exact: true })
+      .click();
+    await page.locator("#fork-branch-name-input").fill("Pruned Node Branch");
+    await page.locator("#mutation-category-select").selectOption("lb_targets");
+    await page.locator("dialog[open]").getByLabel("app-2", { exact: true }).uncheck();
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+    await page.locator("#mutation-category-select").selectOption("topology_add_remove");
+    await page.locator("#mut-topo-action").selectOption("REMOVE_LINK");
+    await page.locator("#mut-topo-target").selectOption("link-lb-app2");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+    await page.locator("#mut-topo-target").selectOption("link-app2-db");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+    await page.locator("#mut-topo-action").selectOption("REMOVE_NODE");
+    await page.locator("#mut-topo-target").selectOption("app-2");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+    await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
+    await expect(page.getByTestId("active-branch-pill")).toHaveText("Pruned Node Branch");
+
+    await page.getByRole("tab", { name: /Event Stream/i }).click();
+    const traceFilterOptions = await page.locator("#trace-component-select option").allTextContents();
+    expect(traceFilterOptions).not.toContain("app-2");
+
+    // 3. Reset to IDLE, delete client node creating an invalid draft; ImportExportModal stays crash-free
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute("data-run-status", "IDLE");
+    await page.locator('.react-flow__node[data-id="client-1"]').click();
+    await page.getByRole("tab", { name: "Config", exact: true }).click();
+    await page.getByRole("button", { name: "Delete Node", exact: true }).click();
+
+    await expect(page.locator('button[popovertarget="validation-issues-popover"]')).toContainText(/Invalid/i);
+    await page.getByRole("button", { name: "Import / Export" }).click();
+    await expect(page.getByRole("heading", { name: /Import & Export Experiment JSON/i })).toBeVisible();
+    await expect(page.locator("dialog[open] [role='alert']")).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
     expect(consoleErrors).toEqual([]);
   });
 });

@@ -1,11 +1,11 @@
 # PARADOX
 
-**Last Updated:** 2026-12-01  
+**Last Updated:** 2026-12-02  
 **PARADOX — Engineered by XypherCore**
 
 A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, checkpointing/forking counterfactual timelines, reproducing experiments, and comparing architectural behavior.
 
-> **Repository Status:** `v0.1.0` (Genesis) is merged & tagged on `main` (`3d284eb`). **`v0.2.0` — Divergence** (Phases P2.1–P2.5) is finalized on `release/v0.2.0` and staged as a technical pre-release candidate targeting `main` (awaiting maintainer merge & tag approval). `v0.0.1` foundation docs remain tagged (`v0.0.1`, `docs-v1`).
+> **Repository Status:** `v0.1.0` (Genesis) and `v0.2.0` (Divergence, `497bac3`) are merged & tagged on `main` alongside internal `v0.0.1`/`docs-v1` tags. **`v0.3.0` — Replication** (`release/v0.3.0`) is currently in active execution (Phase P3.1 baseline hardening and digest remediation).
 >
 > **Proprietary / Unlicensed Notice:** This repository is private and currently unlicensed. No open-source license has been granted; do not redistribute, publish, or relicense without explicit written approval from XypherCore.
 
@@ -52,11 +52,11 @@ A deterministic, interactive distributed systems simulation laboratory for model
 
 ---
 
-## Target Local Environment (`v0.2.0`)
+## Target Local Environment (`v0.3.0`)
 
-Verified across Phases P2.1–P2.5 (`release/v0.2.0`):
+Active baseline (`release/v0.3.0` off `v0.2.0` @ `497bac3`):
 - **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
 - **Package Manager:** `pnpm@12.23.0` (via Corepack `0.34.5`, using local `.pnpm-store`)
-- **Workspace Packages (`9`):** `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs`, `@paradox/studio` (`version: 0.2.0`)
+- **Workspace Packages (`9` in P3.1; `10` starting P3.2):** `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs`, `@paradox/studio` (`version: 0.3.0` in P3.1; `@paradox/protocols` arrives in P3.2)
 - **Language Baseline:** TypeScript `6.0.2` (strict mode, zero `baseUrl`, explicit `"types"` arrays)
 - **Verification Commands:** `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`

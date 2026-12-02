@@ -4,6 +4,7 @@ import {
   ParadoxError,
   assertSafeJsonStructure,
   canonicalStringify,
+  computeCanonicalStateHashFromSnapshot,
   deepCloneJson,
   sha256Hex
 } from "@paradox/core";
@@ -80,7 +81,7 @@ export function captureSnapshotV2(input: CaptureSnapshotV2Input): CapturedSnapsh
   }
 
   const kernelSnapshot = sim.engine.snapshot();
-  const canonicalStateHash = sim.engine.getCanonicalStateHash();
+  const canonicalStateHash = computeCanonicalStateHashFromSnapshot(kernelSnapshot);
 
   const body: Omit<SimulationSnapshotV2, "integrity"> = {
     snapshotFormatVersion: PARADOX_SNAPSHOT_FORMAT_VERSION,

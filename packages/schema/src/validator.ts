@@ -96,14 +96,26 @@ export function assessExperimentEngineCompatibility(
   }
 
   const v010: SemverTuple = [0, 1, 0];
-  if (nativeMatch === false && satisfiesRange(v010, declared) === true && declared.includes("<0.2.0")) {
+  const v020: SemverTuple = [0, 2, 0];
+  const v030: SemverTuple = [0, 3, 0];
+  const isLegacyGenesis =
+    compareSemver(engineTuple, v020) >= 0 &&
+    satisfiesRange(v010, declared) === true &&
+    declared.includes("<0.2.0");
+  const isLegacyDivergence =
+    compareSemver(engineTuple, v030) >= 0 &&
+    satisfiesRange(v020, declared) === true &&
+    declared.includes("<0.3.0");
+
+  if (nativeMatch === false && (isLegacyGenesis || isLegacyDivergence)) {
+    const legacyLabel = isLegacyDivergence && !isLegacyGenesis ? "v0.2.0" : "v0.1.0";
     return {
       compatible: true,
       legacyGenesisRange: true,
       exactRuntimeMatch: false,
       declaredRange: declared,
       currentEngineVersion,
-      advisoryNotice: `Experiment declares v0.1.0 compatibility (${declared}). Declarative definition imports cleanly on engine ${currentEngineVersion}, without guaranteeing identical cross-version digests to v0.1.0.`
+      advisoryNotice: `Experiment declares ${legacyLabel} compatibility (${declared}). Declarative definition imports cleanly on engine ${currentEngineVersion}, without guaranteeing identical cross-version digests to ${legacyLabel}.`
     };
   }
 

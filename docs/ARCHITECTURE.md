@@ -1,7 +1,7 @@
 # PARADOX — System Architecture Specification
 
-**Last Updated:** 2026-12-01  
-**Baseline Status:** `v0.2.0` Divergence Complete (`release/v0.2.0`)
+**Last Updated:** 2026-12-02  
+**Baseline Status:** `v0.2.0` Divergence Merged (`main` @ `497bac3`) · `v0.3.0` Active (`release/v0.3.0`)
 
 ---
 

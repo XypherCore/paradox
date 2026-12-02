@@ -1,7 +1,7 @@
-# PARADOX `v0.2.0` — Known Limitations & Scope Boundaries
+# PARADOX `v0.3.0` (Baseline Hardening) — Known Limitations & Scope Boundaries
 
-**Applies To:** `release/v0.2.0` (`v0.2.0` — Divergence)  
-**Last Updated:** 2026-12-01
+**Applies To:** `release/v0.3.0` (`v0.3.0` — Replication, Phase P3.1 baseline hardening)  
+**Last Updated:** 2026-12-02
 
 ---
 
@@ -18,9 +18,9 @@
 ## 2. Branching, PRNG & Comparison Boundaries (`v0.2.0`)
 
 1. **Shared Seed Derivation Without Branch Salting (`DEC-016`):** Existing component PRNG states preserve inside `SimulationSnapshotV2`, and newly added entities derive streams deterministically from `(masterSeed, streamKey)` without `branchId` salting. Consequently, timing or capacity changes alter draw order and cause legitimate stochastic PRNG path divergence (`PRNG_PATH_DIVERGENCE` disclosure in `BranchCompareTab`).
-2. **Comparison Final Digest Cost *(Tracked Post-`v0.2.0` Optimization Task)*:** `SHARED_HORIZON` replay steps inside cooperative `<= 8 ms` worker slices, whereas final report assembly calls pure-JS SHA-256 `computeTraceEventsDigest` across stitched traces synchronously once at completion (`~1.46s` measured for dual ~1,000-request stitched traces in benchmark harness). A scheduled post-`v0.2.0` optimization task tracks refactoring `buildFinalReport()` / `computeTraceEventsDigest` into incremental `<= 8 ms` worker slices alongside the `v0.3.0` roadmap.
-3. **Checkpoint & Branch Ceilings:** Automatic checkpointing defaults to `OFF` (`maxAuto = 20` FIFO per branch protecting `MANUAL`, `pinned`, and fork-parent checkpoints; `hardMaxCheckpointsPerExperiment = 100`, `maxBranchesPerExperiment = 24`, `maxWorkspaceBundleBytes = 16 MiB`).
-4. **No Cross-Version Snapshot Restoration:** `SimulationSnapshotV2` strictly requires `engineVersion === "0.2.0"` and `snapshotFormatVersion === 2`. Declarative `ExperimentDefinitionV1` JSON (`schemaVersion: "1.0.0"`, `>=0.1.0 <0.3.0`) remains backward-compatible across `v0.1.0` and `v0.2.0`.
+2. **Comparison Final Digest & Divergence Slicing (`P3.1` Remediated):** `createBranchComparisonSession` executes `SHARED_HORIZON` replay, cooperative `IncrementalSha256` stitched-trace hashing (`DIGESTING_A` / `DIGESTING_B`), and `findFirstTraceDivergence` analysis (`ANALYZING_DIVERGENCE`) across cooperative `~8 ms` wall-clock target slices (note: cooperative target, not a hard real-time OS guarantee; an individual giant trace event canonical serialization still completes atomically within one slice).
+3. **Checkpoint & Branch Ceilings:** Automatic checkpointing defaults to `OFF` (`maxAuto = 20` FIFO per branch protecting `MANUAL`, `pinned`, and fork-parent checkpoints; `hardMaxCheckpointsPerExperiment = 100`, `maxBranchesPerExperiment = 16` default / `hardMaxBranchesPerExperiment = 32` hard cap, `maxWorkspaceBundleBytes = 16 MiB`).
+4. **No Cross-Version Snapshot Restoration:** `SimulationSnapshotV2` strictly requires matching `engineVersion` (`"0.3.0"` on `release/v0.3.0`) and `snapshotFormatVersion === 2`. Declarative `ExperimentDefinitionV1` JSON (`schemaVersion: "1.0.0"`, `>=0.1.0 <0.4.0`) remains backward-compatible across `v0.1.0`, `v0.2.0`, and `v0.3.0`, and incompatible saved workspace rows remain preserved untouched in IndexedDB rather than being silently purged.
 
 ---
 

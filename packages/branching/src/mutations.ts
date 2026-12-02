@@ -183,13 +183,18 @@ function mutateEffectiveConfigOnly(
           const nextCfg = { ...node.config };
           if (mutation.serviceTimeMs !== undefined) nextCfg.serviceTimeMs = mutation.serviceTimeMs;
           if (mutation.serviceJitterMs !== undefined) nextCfg.serviceJitterMs = mutation.serviceJitterMs;
-          if ("downstreamTargetId" in mutation) {
-            if (mutation.downstreamTargetId === undefined) delete nextCfg.downstreamTargetId;
-            else nextCfg.downstreamTargetId = mutation.downstreamTargetId;
-          }
-          if ("downstreamTimeoutMs" in mutation) {
-            if (mutation.downstreamTimeoutMs === undefined) delete nextCfg.downstreamTimeoutMs;
-            else nextCfg.downstreamTimeoutMs = mutation.downstreamTimeoutMs;
+          if (mutation.clearDownstreamTarget === true) {
+            delete nextCfg.downstreamTargetId;
+            delete nextCfg.downstreamTimeoutMs;
+          } else {
+            if ("downstreamTargetId" in mutation) {
+              if (mutation.downstreamTargetId === undefined) delete nextCfg.downstreamTargetId;
+              else nextCfg.downstreamTargetId = mutation.downstreamTargetId;
+            }
+            if ("downstreamTimeoutMs" in mutation) {
+              if (mutation.downstreamTimeoutMs === undefined) delete nextCfg.downstreamTimeoutMs;
+              else nextCfg.downstreamTimeoutMs = mutation.downstreamTimeoutMs;
+            }
           }
           nodes[idx] = { ...node, config: nextCfg };
         } else if (node.kind === "database") {
@@ -472,9 +477,7 @@ export function applyBranchMutationBatch(input: {
   const activeProjectedForValidation: ExperimentDefinitionV1 = {
     ...projectedRaw,
     faults: projectedRaw.faults.filter((f) => currentTargetIds.has(f.targetId)),
-    recordedCommands: projectedRaw.recordedCommands.filter(
-      (cmd) => currentTargetIds.has(cmd.action.targetId) || cmd.atTimeUs > virtualTimeUs
-    )
+    recordedCommands: projectedRaw.recordedCommands.filter((cmd) => currentTargetIds.has(cmd.action.targetId))
   };
 
   const validation = validateExperiment(activeProjectedForValidation);
@@ -543,12 +546,21 @@ export function applyBranchMutationBatch(input: {
             comp.reconfigureProcessing({
               ...(mutation.serviceTimeMs !== undefined ? { serviceTimeMs: mutation.serviceTimeMs } : {}),
               ...(mutation.serviceJitterMs !== undefined ? { serviceJitterMs: mutation.serviceJitterMs } : {}),
-              ...("downstreamTargetId" in mutation
-                ? { downstreamTargetId: mutation.downstreamTargetId, hasDownstreamTargetId: true }
-                : {}),
-              ...("downstreamTimeoutMs" in mutation
-                ? { downstreamTimeoutMs: mutation.downstreamTimeoutMs, hasDownstreamTimeoutMs: true }
-                : {})
+              ...(mutation.clearDownstreamTarget === true
+                ? {
+                    downstreamTargetId: undefined,
+                    hasDownstreamTargetId: true,
+                    downstreamTimeoutMs: undefined,
+                    hasDownstreamTimeoutMs: true
+                  }
+                : {
+                    ...("downstreamTargetId" in mutation
+                      ? { downstreamTargetId: mutation.downstreamTargetId, hasDownstreamTargetId: true }
+                      : {}),
+                    ...("downstreamTimeoutMs" in mutation
+                      ? { downstreamTimeoutMs: mutation.downstreamTimeoutMs, hasDownstreamTimeoutMs: true }
+                      : {})
+                  })
             });
           } else if (comp instanceof DatabaseComponent) {
             comp.reconfigureProcessing({
@@ -669,6 +681,7 @@ export function applyBranchMutationBatch(input: {
           link.onRemoved(ctx);
           faultScheduler?.removeFaultsForTarget(mutation.targetId, ctx);
           input.sim.engine.cancelPendingEvents((ev) => ev.targetComponentId === mutation.targetId);
+          input.sim.engine.purgeFutureCommandsForComponent(mutation.targetId);
           input.sim.linkDirectory.unregisterLink(link.sourceId, link.targetId);
           input.sim.links.delete(mutation.targetId);
           input.sim.engine.unregisterDynamicComponent(mutation.targetId);
@@ -688,6 +701,7 @@ export function applyBranchMutationBatch(input: {
           nodeComp.onRemoved(ctx);
           faultScheduler?.removeFaultsForTarget(mutation.targetId, ctx);
           input.sim.engine.cancelPendingEvents((ev) => ev.targetComponentId === mutation.targetId);
+          input.sim.engine.purgeFutureCommandsForComponent(mutation.targetId);
           input.sim.nodes.delete(mutation.targetId);
           input.sim.engine.unregisterDynamicComponent(mutation.targetId);
           break;

@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-12-01  
-**Active Version:** `v0.2.0` — Divergence (`release/v0.2.0` — Active)  
-**Active Branch:** `release/v0.2.0`  
-**Repository Baseline:** `v0.1.0` (Genesis) merged to `main` (`3d284eb`, tag `v0.1.0`); `release/v0.2.0` created from `main`.
+**Last Updated:** 2026-12-02  
+**Active Version:** `v0.3.0` — Replication (`release/v0.3.0` — Active, Phase P3.1)  
+**Active Branch:** `release/v0.3.0`  
+**Repository Baseline:** `v0.2.0` (Divergence) merged & tagged on `main` (`497bac3`, tag `v0.2.0`); `release/v0.3.0` created cleanly from `main`.
 
 ---
 
@@ -13,14 +13,26 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main` (`590e341`). |
 | **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Merged & Tagged (`v0.1.0` @ `3d284eb`)** | PR #1 merged cleanly; verified `23/23` Vitest (`53/53` tests) and `7/7` E2E on `main`. |
-| **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Release Candidate Ready (Phases P2.1–P2.5 Complete)** | Branched off `3d284eb` (`v0.1.0`); verified `28/28` Vitest (`71/71` tests) & `10/10` Chromium E2E; see [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md). |
-| **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Planned** | Depends on `v0.2.0`. |
+| **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Merged & Tagged (`v0.2.0` @ `497bac3`)** | PR #2 merged cleanly; verified `28/28` Vitest (`71/71` tests) & `10/10` Chromium E2E; see [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md). |
+| **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Active (Phase P3.1 Complete — Pending Review)** | Branched off `497bac3` (`v0.2.0`); baseline hardening & digest remediation verified; awaiting P3.1 code review before P3.2. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination & Consensus | **Provisional** | Depends on `v0.4.0` and explicit design approval. |
 
 ---
 
-## Active Milestone Log: `v0.2.0` (`release/v0.2.0` — Divergence)
+## Active Milestone Log: `v0.3.0` (`release/v0.3.0` — Replication)
+
+### Phase P3.1 — Baseline Hardening, Bug Fixes & Digest Remediation (`Complete — Pending Code Review`)
+- [x] **ADRs & Documentation Synchronization:** Added `DEC-020`–`DEC-026` & resolved `UQ-006`–`UQ-011` in [`docs/DECISIONS.md`](./DECISIONS.md) (encoding all 11 mandatory architectural corrections); corrected `v0.2.0` documentation drift (`maxBranchesPerExperiment = 16` / `32` hard cap, `6,000 ms` / `10,000 ms` watchdogs, exact 12 `BranchMutation` kinds, `v0.2.0` merged status @ `497bac3`, `>=0.1.0 <0.4.0` engine range).
+- [x] **Streaming `IncrementalSha256` & Sliced Comparison:** Implemented `IncrementalSha256` in `@paradox/core`, `computeCanonicalStateHashFromSnapshot` (eliminating double `engine.snapshot()` in `captureSnapshotV2`), `createIncrementalTraceDigestRunner` in `@paradox/trace`, non-cloning `collectRawBranchTrace` in `TraceLineageStore`, and multi-stage cooperative `createBranchComparisonSession` (`REPLAYING` -> `DIGESTING_A` -> `DIGESTING_B` -> `ANALYZING_STRUCTURAL` -> `ANALYZING_OPERATIONAL` -> `DONE`) with streaming dual-cursor divergence scanning (`~8.00–8.36 ms` digest/divergence slices; Lab 01 `6,184`-event digest `59.58 ms` vs `194.74 ms`, 1,000-req comparison `311.71 ms` vs `1,457.53 ms`, with `~34–64 ms` single trace collection/sort transition). Verified `IncrementalSha256` against NIST FIPS 180-4 vectors (including 1M-char vector), 55–129B padding boundaries, Unicode BMP/astral splits, `updateBytes`, and `clone()`.
+- [x] **Audited `v0.2.0` Defects & Storage/Version Compatibility:** Bumped workspace & `PARADOX_CORE_VERSION` to `"0.3.0"` and `SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.4.0"`; extended `assessExperimentEngineCompatibility` for Genesis `v0.1.0` & Divergence `v0.2.0` imports; added `SimulationEngine.purgeFutureCommandsForComponent()` + projection fix on `REMOVE_NODE` / `REMOVE_LINK`; added `clearDownstreamTarget?: boolean` on `UPDATE_NODE_PROCESSING`; fixed `ImportExportModal.tsx` invalid `IDLE` draft serialization guard, `BranchCompareTab.tsx` `availabilityPct * 100`, `EventStreamTab.tsx` `selectEffectiveExperiment` component list, `FaultInjectionPanel.tsx` client node exclusion, and preserved incompatible `v0.2.0` snapshot workspaces untouched in IndexedDB with clear diagnostic messaging.
+- [x] **Verification:** Clean `pnpm install --frozen-lockfile --offline`, `pnpm build` (Studio `5` dist assets, zero `.js.map` source maps), `pnpm typecheck`, `pnpm lint` (0 errors/warnings), `pnpm test` (`28/28` files, `74/74` tests), and `pnpm test:e2e` (`11/11` Chromium Playwright tests) all passed.
+- [x] **Known limitations / deviations at P3.1:** `@paradox/protocols` package (`P3.2`), schema `"1.1.0"` replication config (`P3.3`), consistency models & labs (`P3.4`), and Studio replication UI + GitHub Actions CI (`P3.5`) remain intentionally deferred to their approved phases; `8 ms` slicing is a cooperative target rather than a hard real-time bound (a `~34–64 ms` trace-collection/sort pause occurs once at `REPLAYING` -> `DIGESTING_A` transition on multi-thousand-event comparisons).
+- **Next Gate:** Maintainer code review and approval of Phase P3.1 (`release/v0.3.0`) before beginning Phase P3.2 (`@paradox/protocols`).
+
+---
+
+## Completed Milestone Archive: `v0.2.0` (`release/v0.2.0` — Divergence)
 
 ### Phase P2.1 — Kernel Snapshot v2 Hardening, Integrity & Determinism Foundation (`Complete`)
 - [x] Upgraded `@paradox/core` to `PARADOX_CORE_VERSION = "0.2.0"` and `PARADOX_SNAPSHOT_FORMAT_VERSION = 2` (`snapshotFormatVersion: 2`) with SHA-256 `snapshotDigest` integrity envelope (`SNAPSHOT_INTEGRITY_FAILED`), `assertSafeJsonStructure` + `deepCloneJson` prototype-pollution/cycle guards, and decoupled `traceAnchor` (`O(1)` incremental FNV-1a mix + canonical SHA-256 digest without embedding bulk `TraceEvent[]` arrays).
