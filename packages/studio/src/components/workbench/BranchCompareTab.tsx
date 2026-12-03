@@ -468,6 +468,117 @@ function ComparisonReportView({
         />
       </div>
 
+      {report.replication && (
+        <section className="item-card" data-testid="compare-replication-section">
+          <h3 className="item-card-title">Replication &amp; Consistency Comparison (B vs A)</h3>
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Replication and consistency comparison deltas"
+            className="table-wrapper"
+          >
+            <table className="kv-table compare-table" data-testid="compare-replication-table">
+              <thead>
+                <tr>
+                  <th scope="col">Replication Metric</th>
+                  <th scope="col">{branchNameA} (A)</th>
+                  <th scope="col">{branchNameB} (B)</th>
+                  <th scope="col">Delta (B - A)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Writes Committed</th>
+                  <td>{report.replication.branchA?.summary.writesCommitted ?? "-"}</td>
+                  <td>{report.replication.branchB?.summary.writesCommitted ?? "-"}</td>
+                  <td className="delta-neutral">{formatDelta(report.replication.deltas.writesCommittedDelta, 0)}</td>
+                </tr>
+                <tr>
+                  <th scope="row">Writes Acknowledged</th>
+                  <td>{report.replication.branchA?.summary.writesAcknowledged ?? "-"}</td>
+                  <td>{report.replication.branchB?.summary.writesAcknowledged ?? "-"}</td>
+                  <td className={deltaToneClass(report.replication.deltas.writesAcknowledgedDelta, false)}>
+                    {formatDelta(report.replication.deltas.writesAcknowledgedDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Uncertain Write Timeouts</th>
+                  <td>{report.replication.branchA?.summary.uncertainTimeoutsTotal ?? "-"}</td>
+                  <td>{report.replication.branchB?.summary.uncertainTimeoutsTotal ?? "-"}</td>
+                  <td className={deltaToneClass(report.replication.deltas.uncertainTimeoutsDelta, true)}>
+                    {formatDelta(report.replication.deltas.uncertainTimeoutsDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Expected Stale Reads</th>
+                  <td>{report.replication.branchA?.summary.expectedStaleReads ?? "-"}</td>
+                  <td>{report.replication.branchB?.summary.expectedStaleReads ?? "-"}</td>
+                  <td className={deltaToneClass(report.replication.deltas.expectedStaleReadsDelta, true)}>
+                    {formatDelta(report.replication.deltas.expectedStaleReadsDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Observed RYW Anomalies</th>
+                  <td>{report.replication.branchA?.summary.observedSessionAnomalies.readYourWrites ?? "-"}</td>
+                  <td>{report.replication.branchB?.summary.observedSessionAnomalies.readYourWrites ?? "-"}</td>
+                  <td className={deltaToneClass(report.replication.deltas.observedRywAnomaliesDelta, true)}>
+                    {formatDelta(report.replication.deltas.observedRywAnomaliesDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Observed Monotonic Anomalies</th>
+                  <td>{report.replication.branchA?.summary.observedSessionAnomalies.monotonicReads ?? "-"}</td>
+                  <td>{report.replication.branchB?.summary.observedSessionAnomalies.monotonicReads ?? "-"}</td>
+                  <td className={deltaToneClass(report.replication.deltas.observedMonotonicAnomaliesDelta, true)}>
+                    {formatDelta(report.replication.deltas.observedMonotonicAnomaliesDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Enforced RYW Violations</th>
+                  <td>{report.replication.branchA?.summary.enforcedViolations.readYourWrites ?? "-"}</td>
+                  <td>{report.replication.branchB?.summary.enforcedViolations.readYourWrites ?? "-"}</td>
+                  <td className={deltaToneClass(report.replication.deltas.enforcedRywViolationsDelta, true)}>
+                    {formatDelta(report.replication.deltas.enforcedRywViolationsDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Enforced Monotonic Violations</th>
+                  <td>{report.replication.branchA?.summary.enforcedViolations.monotonicReads ?? "-"}</td>
+                  <td>{report.replication.branchB?.summary.enforcedViolations.monotonicReads ?? "-"}</td>
+                  <td className={deltaToneClass(report.replication.deltas.enforcedMonotonicViolationsDelta, true)}>
+                    {formatDelta(report.replication.deltas.enforcedMonotonicViolationsDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Enforced Primary-Local Violations</th>
+                  <td>{report.replication.branchA?.summary.enforcedViolations.primaryLocalRead ?? "-"}</td>
+                  <td>{report.replication.branchB?.summary.enforcedViolations.primaryLocalRead ?? "-"}</td>
+                  <td className={deltaToneClass(report.replication.deltas.enforcedPrimaryLocalReadViolationsDelta, true)}>
+                    {formatDelta(report.replication.deltas.enforcedPrimaryLocalReadViolationsDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Acked Writes Lost (Crash)</th>
+                  <td>{report.replication.branchA?.summary.ackedWritesLost ?? "-"}</td>
+                  <td>{report.replication.branchB?.summary.ackedWritesLost ?? "-"}</td>
+                  <td className={deltaToneClass(report.replication.deltas.ackedWritesLostDelta, true)}>
+                    {formatDelta(report.replication.deltas.ackedWritesLostDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Peak Replica Lag (entries)</th>
+                  <td>{report.replication.branchA?.maxReplicaLagEntries ?? "-"}</td>
+                  <td>{report.replication.branchB?.maxReplicaLagEntries ?? "-"}</td>
+                  <td className={deltaToneClass(report.replication.deltas.maxReplicaLagEntriesDelta, true)}>
+                    {formatDelta(report.replication.deltas.maxReplicaLagEntriesDelta, 0)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {d.componentDeltas.length > 0 && (
         <table className="kv-table compare-table" data-testid="compare-component-deltas-table">
           <thead>

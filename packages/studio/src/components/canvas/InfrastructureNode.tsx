@@ -8,6 +8,8 @@ export interface InfraNodeData extends Record<string, unknown> {
   readonly telemetry: NodeTelemetrySnapshot | undefined;
   readonly hasErrorIssue: boolean;
   readonly isMutated?: boolean;
+  readonly replicaLagEntries?: number;
+  readonly hasConsistencyViolation?: boolean;
 }
 
 export type InfraFlowNode = Node<InfraNodeData, "infraNode">;
@@ -29,8 +31,18 @@ function kindLabel(kind: ExperimentNode["kind"]): string {
   }
 }
 
+function numExtra(extra: Readonly<Record<string, unknown>> | undefined, key: string): number | null {
+  const val = extra?.[key];
+  return typeof val === "number" && Number.isFinite(val) ? val : null;
+}
+
+function strExtra(extra: Readonly<Record<string, unknown>> | undefined, key: string): string | null {
+  const val = extra?.[key];
+  return typeof val === "string" && val.length > 0 ? val : null;
+}
+
 export const InfrastructureNode = memo(function InfrastructureNode({ data, selected }: NodeProps<InfraFlowNode>) {
-  const { nodeDef, telemetry, hasErrorIssue, isMutated } = data;
+  const { nodeDef, telemetry, hasErrorIssue, isMutated, replicaLagEntries, hasConsistencyViolation } = data;
   const availability = telemetry?.availability ?? "HEALTHY";
   const isCrashed = availability === "CRASHED";
   const activeSlots = telemetry?.activeSlots ?? 0;
@@ -43,6 +55,7 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
   if (selected) cardClass += " rf-infra-node-selected";
   if (isMutated) cardClass += " rf-infra-node-mutated";
   if (isCrashed) cardClass += " rf-infra-node-crashed";
+  else if (hasConsistencyViolation) cardClass += " rf-infra-node-repl-alert";
 
   let fillClass = "util-fill";
   if (isCrashed || utilizationRatio >= 0.95) {
@@ -50,6 +63,22 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
   } else if (utilizationRatio >= 0.75 || queueDepth > 0) {
     fillClass += " util-fill-warn";
   }
+
+  const extra = telemetry?.extra;
+  const primaryEpoch = numExtra(extra, "epoch");
+  const primaryHeadLsn = numExtra(extra, "headLsn");
+  const primaryMaxLag = numExtra(extra, "maxLagEntries");
+  const primaryPendingAcks = numExtra(extra, "pendingWriteAcks");
+  const primaryMode =
+    strExtra(extra, "replicationMode") ??
+    (nodeDef.kind === "replicated_primary" ? nodeDef.config.replicationMode : null);
+
+  const replicaReceivedLsn = numExtra(extra, "receivedLsn");
+  const replicaAppliedLsn = numExtra(extra, "appliedLsn");
+  const replicaOooCount = numExtra(extra, "outOfOrderBufferedCount");
+  const replicaConsistency =
+    strExtra(extra, "defaultReadConsistency") ??
+    (nodeDef.kind === "replicated_replica" ? nodeDef.config.defaultReadConsistency : null);
 
   return (
     <div className={cardClass}>
@@ -65,7 +94,11 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
       </div>
 
       <div className="rf-infra-node-label">{nodeDef.label}</div>
-      <div className="item-card-meta mono">{nodeDef.id}</div>
+      <div className="item-card-meta mono">
+        {nodeDef.id}
+        {nodeDef.kind === "replicated_primary" && primaryMode ? ` · ${primaryMode}` : ""}
+        {nodeDef.kind === "replicated_replica" && replicaConsistency ? ` · ${replicaConsistency}` : ""}
+      </div>
 
       <div className="rf-infra-node-metrics mono">
         <span>
@@ -75,6 +108,30 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
           Queue: {queueDepth}/{maxQueueDepth > 0 ? maxQueueDepth : "-"}
         </span>
       </div>
+
+      {nodeDef.kind === "replicated_primary" && (
+        <div className="rf-infra-node-repl mono">
+          <span>
+            e{primaryEpoch ?? 1}:LSN {primaryHeadLsn ?? 0}
+          </span>
+          <span className={(primaryMaxLag ?? 0) > 0 ? "text-warn-soft" : undefined}>
+            Lag:{primaryMaxLag ?? 0}
+            {(primaryPendingAcks ?? 0) > 0 ? ` · AckWait:${String(primaryPendingAcks)}` : ""}
+          </span>
+        </div>
+      )}
+
+      {nodeDef.kind === "replicated_replica" && (
+        <div className="rf-infra-node-repl mono">
+          <span>
+            Recv:{replicaReceivedLsn ?? 0} App:{replicaAppliedLsn ?? 0}
+          </span>
+          <span className={(replicaLagEntries ?? 0) > 0 || (replicaOooCount ?? 0) > 0 ? "text-warn-soft" : undefined}>
+            Lag:{replicaLagEntries ?? 0}
+            {(replicaOooCount ?? 0) > 0 ? ` · OOO:${String(replicaOooCount)}` : ""}
+          </span>
+        </div>
+      )}
 
       <div className="util-track" aria-hidden="true">
         <div className={fillClass} style={{ width: `${String(Math.round(utilizationRatio * 100))}%` }} />

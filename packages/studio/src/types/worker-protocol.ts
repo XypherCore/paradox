@@ -13,6 +13,7 @@ import type { InFlightMessageTelemetry, LinkTelemetrySnapshot, NodeTelemetrySnap
 import type { ParadoxErrorCode, RecordedCommand, RunStatus, SimTimeUs } from "@paradox/core";
 import type { LiveFaultInput } from "@paradox/faults";
 import type { MetricsSnapshot } from "@paradox/metrics";
+import type { ReplicationConsistencySummary, VersionedKvEntry } from "@paradox/protocols";
 import type { ExperimentDefinitionV1, ValidationIssue } from "@paradox/schema";
 import type { TraceEvent, TraceFilter } from "@paradox/trace";
 
@@ -119,6 +120,29 @@ export function toCheckpointSummary(record: CheckpointRecord): CheckpointSummary
   };
 }
 
+export interface ReplicationTelemetryPoint {
+  readonly timestampUs: SimTimeUs;
+  readonly maxLagEntries: number;
+  readonly totalViolations: number;
+  readonly expectedStaleReads: number;
+  readonly ackedWritesLost: number;
+}
+
+export interface ReplicationOooEntryPreview {
+  readonly epoch: number;
+  readonly lsn: number;
+  readonly key: string;
+  readonly value: string;
+}
+
+export interface ReplicationNodeDetailSnapshot {
+  readonly kind: "replicated_primary" | "replicated_replica";
+  readonly kvEntries: readonly VersionedKvEntry[];
+  readonly totalKvKeys: number;
+  readonly outOfOrderEntries: readonly ReplicationOooEntryPreview[];
+  readonly outOfOrderCount: number;
+}
+
 export interface SimulationTelemetrySnapshot {
   readonly runStatus: RunStatus;
   readonly virtualTimeUs: SimTimeUs;
@@ -128,6 +152,9 @@ export interface SimulationTelemetrySnapshot {
   readonly nodeTelemetry: readonly NodeTelemetrySnapshot[];
   readonly linkTelemetry: readonly LinkTelemetrySnapshot[];
   readonly metrics: MetricsSnapshot | null;
+  readonly replicationSummary?: ReplicationConsistencySummary | null | undefined;
+  readonly replicationTimeSeries?: readonly ReplicationTelemetryPoint[] | undefined;
+  readonly replicationNodeDetails?: Readonly<Record<string, ReplicationNodeDetailSnapshot>> | undefined;
   readonly faultMarkers: readonly FaultTimelineMarker[];
   readonly traceDelta: readonly TraceEvent[];
   readonly traceReset: boolean;

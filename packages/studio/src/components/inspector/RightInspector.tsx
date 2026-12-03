@@ -10,6 +10,11 @@ const INSPECTOR_TABS: readonly { readonly id: RightInspectorTab; readonly label:
   { id: "faults", label: "Faults" }
 ] as const;
 
+function numExtra(extra: Readonly<Record<string, unknown>>, key: string, fallback = 0): number {
+  const val = extra[key];
+  return typeof val === "number" && Number.isFinite(val) ? val : fallback;
+}
+
 export function RightInspector() {
   const effectiveExperiment = useStudioStore(selectEffectiveExperiment);
   const activeBranchId = useStudioStore((s) => s.activeBranchId);
@@ -24,6 +29,8 @@ export function RightInspector() {
   const nodeTelemetryById = useStudioStore((s) => s.nodeTelemetryById);
   const linkTelemetryById = useStudioStore((s) => s.linkTelemetryById);
   const metrics = useStudioStore((s) => s.metrics);
+  const replicationSummary = useStudioStore((s) => s.replicationSummary);
+  const replicationNodeDetails = useStudioStore((s) => s.replicationNodeDetails);
   const canonicalStateHash = useStudioStore((s) => s.canonicalStateHash);
 
   const setInspectorTab = useStudioStore((s) => s.setInspectorTab);
@@ -63,6 +70,20 @@ export function RightInspector() {
   const nodeTelemetry = selectedNode ? nodeTelemetryById[selectedNode.id] : undefined;
   const linkTelemetry = selectedLink ? linkTelemetryById[selectedLink.id] : undefined;
   const componentMetric = selectedNode && metrics ? metrics.components[selectedNode.id] : undefined;
+  const replNodeDetail = selectedNode ? replicationNodeDetails[selectedNode.id] : undefined;
+  const primaryReplicas =
+    nodeTelemetry?.kind === "replicated_primary" && Array.isArray(nodeTelemetry.extra?.replicas)
+      ? (nodeTelemetry.extra.replicas as ReadonlyArray<{
+          readonly replicaId: string;
+          readonly lastReceivedEpoch: number;
+          readonly lastReceivedLsn: number;
+          readonly lastAppliedEpoch: number;
+          readonly lastAppliedLsn: number;
+          readonly lastDurableEpoch: number;
+          readonly lastDurableLsn: number;
+          readonly lagEntries: number;
+        }>)
+      : [];
 
   return (
     <aside className="zone-inspector" aria-label="Component Inspector and Fault Injection">
@@ -255,8 +276,235 @@ export function RightInspector() {
                         <td>{formatPercent(componentMetric.utilization)}</td>
                       </tr>
                     )}
+                    {nodeTelemetry.kind === "replicated_primary" && nodeTelemetry.extra && (
+                      <>
+                        <tr>
+                          <th scope="row">Epoch / Head LSN</th>
+                          <td>
+                            e{numExtra(nodeTelemetry.extra, "epoch", 1)} : LSN{" "}
+                            {numExtra(nodeTelemetry.extra, "headLsn", 0)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Durable Flushed LSN</th>
+                          <td>LSN {numExtra(nodeTelemetry.extra, "durableFlushedLsn", 0)}</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Pending Sync Acks</th>
+                          <td>{numExtra(nodeTelemetry.extra, "pendingWriteAcks", 0)}</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Max Replica Lag</th>
+                          <td>{numExtra(nodeTelemetry.extra, "maxLagEntries", 0)} ops</td>
+                        </tr>
+                      </>
+                    )}
+                    {nodeTelemetry.kind === "replicated_replica" && nodeTelemetry.extra && (
+                      <>
+                        <tr>
+                          <th scope="row">Known Primary Epoch</th>
+                          <td>e{numExtra(nodeTelemetry.extra, "knownPrimaryEpoch", 1)}</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Received (epoch:lsn)</th>
+                          <td>
+                            e{numExtra(nodeTelemetry.extra, "receivedEpoch", 0)}:
+                            {numExtra(nodeTelemetry.extra, "receivedLsn", 0)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Applied (epoch:lsn)</th>
+                          <td>
+                            e{numExtra(nodeTelemetry.extra, "appliedEpoch", 0)}:
+                            {numExtra(nodeTelemetry.extra, "appliedLsn", 0)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Pending Consistency Waiters</th>
+                          <td>{numExtra(nodeTelemetry.extra, "pendingConsistencyWaiters", 0)}</td>
+                        </tr>
+                        <tr>
+                          <th scope="row">OOO Buf / Dup / Stale / Trunc</th>
+                          <td>
+                            {numExtra(nodeTelemetry.extra, "outOfOrderBufferedCount", 0)} /{" "}
+                            {numExtra(nodeTelemetry.extra, "duplicateEntriesIgnored", 0)} /{" "}
+                            {numExtra(nodeTelemetry.extra, "staleMessagesRejected", 0)} /{" "}
+                            {numExtra(nodeTelemetry.extra, "divergentTailsTruncated", 0)}
+                          </td>
+                        </tr>
+                      </>
+                    )}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {replicationSummary && (
+              <div className="item-card" data-testid="replication-monitor-card">
+                <h3 className="item-card-title">Replication &amp; Consistency Monitor</h3>
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Replication consistency summary"
+                  className="table-wrapper"
+                >
+                  <table className="kv-table mono">
+                    <tbody>
+                      <tr>
+                        <th scope="row">Writes Committed / Acked</th>
+                        <td>
+                          {replicationSummary.writesCommitted} / {replicationSummary.writesAcknowledged}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Write Ack Timeouts (Uncertain)</th>
+                        <td>
+                          {replicationSummary.writeAckTimeouts} ({replicationSummary.uncertainTimeoutsTotal})
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Expected Stale Reads</th>
+                        <td>{replicationSummary.expectedStaleReads}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Observed Anomalies (RYW / MR)</th>
+                        <td>
+                          {replicationSummary.observedSessionAnomalies.readYourWrites} /{" "}
+                          {replicationSummary.observedSessionAnomalies.monotonicReads}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Enforced Violations (RYW/MR/Pri/Pfx)</th>
+                        <td
+                          className={
+                            replicationSummary.enforcedViolations.readYourWrites +
+                              replicationSummary.enforcedViolations.monotonicReads +
+                              replicationSummary.enforcedViolations.primaryLocalRead +
+                              replicationSummary.enforcedViolations.consistentPrefix >
+                            0
+                              ? "text-error-soft"
+                              : undefined
+                          }
+                        >
+                          {replicationSummary.enforcedViolations.readYourWrites} /{" "}
+                          {replicationSummary.enforcedViolations.monotonicReads} /{" "}
+                          {replicationSummary.enforcedViolations.primaryLocalRead} /{" "}
+                          {replicationSummary.enforcedViolations.consistentPrefix}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Acked Writes Lost (Crash)</th>
+                        <td className={replicationSummary.ackedWritesLost > 0 ? "text-error-soft" : undefined}>
+                          {replicationSummary.ackedWritesLost}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Dup / OOO / Stale / Reconciled</th>
+                        <td>
+                          {replicationSummary.duplicateEntriesIgnored} /{" "}
+                          {replicationSummary.outOfOrderBufferedTotal} /{" "}
+                          {replicationSummary.staleMessagesRejected} /{" "}
+                          {replicationSummary.divergentTailsReconciled}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {primaryReplicas.length > 0 && (
+              <div className="item-card" data-testid="primary-replica-progress-card">
+                <h3 className="item-card-title">Replica Progress ({selectedNode?.id})</h3>
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Per-replica replication progress"
+                  className="table-wrapper"
+                >
+                  <table className="kv-table mono inspector-repl-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Replica</th>
+                        <th scope="col">Recv</th>
+                        <th scope="col">App</th>
+                        <th scope="col">Dur</th>
+                        <th scope="col">Lag</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {primaryReplicas.map((rep) => (
+                        <tr key={rep.replicaId}>
+                          <th scope="row">{rep.replicaId}</th>
+                          <td>{rep.lastReceivedLsn}</td>
+                          <td>{rep.lastAppliedLsn}</td>
+                          <td>{rep.lastDurableLsn}</td>
+                          <td className={rep.lagEntries > 0 ? "text-warn-soft" : undefined}>{rep.lagEntries}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {replNodeDetail && (
+              <div className="item-card" data-testid="replication-kv-card">
+                <h3 className="item-card-title">
+                  Versioned KV State ({replNodeDetail.totalKvKeys} keys)
+                </h3>
+                {replNodeDetail.kvEntries.length === 0 ? (
+                  <p className="item-card-meta">No KV entries applied yet.</p>
+                ) : (
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Replication key-value entries"
+                    className="table-wrapper"
+                  >
+                    <table className="kv-table mono inspector-repl-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Key</th>
+                          <th scope="col">Value</th>
+                          <th scope="col">e:LSN</th>
+                          <th scope="col">Ver</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {replNodeDetail.kvEntries.map((entry) => (
+                          <tr key={entry.key}>
+                            <th scope="row">{entry.key}</th>
+                            <td>{entry.value}</td>
+                            <td>
+                              {entry.epoch}:{entry.lsn}
+                            </td>
+                            <td>v{entry.version}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {replNodeDetail.kind === "replicated_replica" && (
+                  <div className="mt-6">
+                    <h4 className="form-label">
+                      Out-of-Order Buffer ({replNodeDetail.outOfOrderCount})
+                    </h4>
+                    {replNodeDetail.outOfOrderEntries.length === 0 ? (
+                      <p className="item-card-meta">Buffer empty (in-order prefix applied).</p>
+                    ) : (
+                      <ul className="list-stack mt-6">
+                        {replNodeDetail.outOfOrderEntries.map((ooo) => (
+                          <li key={`${String(ooo.epoch)}:${String(ooo.lsn)}`} className="item-card-meta mono">
+                            e{ooo.epoch}:LSN {ooo.lsn} ({ooo.key}={ooo.value})
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

@@ -74,5 +74,10 @@ describe("@paradox/metrics collector", () => {
     expect(afterRemoval.components["app-1"]?.availability).toBe("REMOVED");
     expect(afterRemoval.components["app-1"]?.downtimeMs).toBe(500);
     expect(afterRemoval.components["app-1"]?.availabilityPct).toBeCloseTo(0.75, 6);
+
+    // Pure getSummary() must never mutate internal collector snapshot state
+    const beforeSnap = collector.snapshot();
+    collector.getSummary(asSimTimeUs(10_000_000));
+    expect(collector.snapshot()).toEqual(beforeSnap);
   });
 });

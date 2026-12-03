@@ -8,6 +8,17 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added / Changed (`v0.3.0` — Replication on `release/v0.3.0`, Phase P3.4 `@paradox/studio` Replication Workbench)
+- **`@paradox/metrics` (Determinism Hardening):**
+  - Made `MetricsCollector.getSummary(atTimeUs)` strictly read-only/non-mutating (removing `advanceClock`/`trimWindowQueues` side effects from read-only telemetry inspection while keeping `sample()` clock advancement intact), ensuring mid-run auto-checkpoints and 30 Hz telemetry polling never diverge `metricsState.currentTimeUs` or `canonicalStateHash` vs uninterrupted Node execution.
+- **`@paradox/studio` (Replication Topology, Worker Telemetry, Live State & Divergence Modals):**
+  - Wired `@paradox/protocols` (`"workspace:*"`) into `@paradox/studio` cleanly (zero external dependencies added) and extended `SimulationTelemetrySnapshot` (`worker-protocol.ts`) + `simulation.worker.ts` with `replicationSummary`, deterministic 50 ms virtual-time `replicationTimeSeries`, and bounded `replicationNodeDetails` (primary/replica versioned KV previews & replica out-of-order buffer queue entries).
+  - Updated `studio-store.ts` (`addNode`, `deleteNode`) to auto-upgrade `draftExperiment.schemaVersion` -> `"1.1.0"` and `engineCompatibility` -> `">=0.3.0 <0.4.0"` when introducing replication components on `IDLE` trunk, wire `replicaIds` automatically, and scrub deleted nodes from `replicaIds` / `downstreamReadTargets` cleanly.
+  - Extended `LeftSidebar.tsx` (`replicated_primary`, `replicated_replica` palette items), `InfrastructureNode.tsx` & `TopologyCanvas.tsx` (`PRIMARY DB` / `READ REPLICA` role tags, live `(epoch, lsn)`, replica `Lag`, `AckWait`, `OOO` buffer pills, consistency-violation alert styling), and `NetworkLinkEdge.tsx` (replication link mode/lag tags & color-coded `REPL_*` in-flight packets).
+  - Extended `NodeConfigForm.tsx` & `RightInspector.tsx` (`IDLE` primary/replica/client/app_server replication configuration forms, direct `openModelDocs` links, Replication & Consistency Monitor table, per-replica progress table, live KV store & OOO buffer views inside accessible scrollable table regions).
+  - Extended `MetricsTimelineTab.tsx` (parameterized `SvgMetricChart<T>` + `Replication Lag (Max)` and `Consistency & Ack Loss` charts), `BranchCompareTab.tsx` (`Replication & Consistency Comparison` section & deltas), `ForkMutateModal.tsx` (`UPDATE_REPLICATION_POLICY`, `UPDATE_READ_CONSISTENCY`, `ADD_REPLICA`, `ADD_LINK` composers), and `ModelDocsModal.tsx` (`PROTOCOL_MODEL_DOCS` safety/liveness/counterexamples/citations alongside `COMPONENT_MODEL_DOCS` under `v0.3.0 — Replication` header with single close control per modal).
+  - Verified `33/33` Vitest files (`95/95` tests including `@vitest/web-worker` `"1.1.0"` replication telemetry/fork/comparison/Node-hash-parity and `studio-store.ts` IDB `v2`/schema-upgrade suites) and `11/11` Playwright Chromium E2E tests.
+
 ### Added / Changed (`v0.3.0` — Replication on `release/v0.3.0`, Phase P3.3 `@paradox/schema` `1.1.0` & `@paradox/branching`)
 - **`@paradox/schema` (`1.1.0` Replication Schema, Validation & Shared Hydrator):**
   - Widened `ExperimentDefinitionV1Schema.schemaVersion` to accept `"1.0.0" | "1.1.0"` (`EXPERIMENT_SCHEMA_VERSION_1_1 = "1.1.0"`, `EXPERIMENT_SCHEMA_VERSIONS = ["1.0.0", "1.1.0"]`, `REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.4.0"`) while preserving exact `"1.0.0"` Genesis/Divergence canonical hashes.

@@ -9,6 +9,7 @@ export interface NetworkEdgeData extends Record<string, unknown> {
   readonly telemetry: LinkTelemetrySnapshot | undefined;
   readonly virtualTimeUs: SimTimeUs;
   readonly isMutated?: boolean;
+  readonly replicationStreamLabel?: string;
   readonly onSelectLink: (linkId: string) => void;
 }
 
@@ -18,6 +19,22 @@ function clamp01(v: number): number {
   if (v <= 0) return 0;
   if (v >= 1) return 1;
   return v;
+}
+
+function packetColor(kind: string, direction: "FORWARD" | "REVERSE"): string {
+  switch (kind) {
+    case "REPL_APPEND_REQ":
+      return "#c084fc";
+    case "REPL_APPEND_ACK":
+      return "#34d399";
+    case "REPL_NACK_GAP":
+      return "#f59e0b";
+    case "REPL_FORWARD_READ":
+    case "REPL_FORWARD_RESP":
+      return "#f472b6";
+    default:
+      return direction === "FORWARD" ? "#38bdf8" : "#22c55e";
+  }
 }
 
 export const NetworkLinkEdge = memo(function NetworkLinkEdge({
@@ -57,11 +74,13 @@ export const NetworkLinkEdge = memo(function NetworkLinkEdge({
   const ny = dx / length;
 
   const packets = telemetry?.inFlightMessages ?? [];
+  const replLabel = data?.replicationStreamLabel;
 
   let badgeClass = "rf-edge-badge mono";
   if (selected) badgeClass += " rf-edge-badge-selected";
   if (data?.isMutated) badgeClass += " rf-edge-badge-mutated";
   if (isFaulted) badgeClass += " rf-edge-badge-faulted";
+  if (replLabel) badgeClass += " rf-edge-badge-repl";
 
   return (
     <>
@@ -69,9 +88,14 @@ export const NetworkLinkEdge = memo(function NetworkLinkEdge({
         id={id}
         path={edgePath}
         style={{
-          stroke: isFaulted ? "#ef4444" : selected ? "#38bdf8" : "#4b5563",
+          stroke: isFaulted ? "#ef4444" : selected ? "#38bdf8" : replLabel ? "#8b5cf6" : "#4b5563",
           strokeWidth: selected ? 2.5 : 1.75,
-          strokeDasharray: fwdConn === "DISCONNECTED" && revConn === "DISCONNECTED" ? "5 5" : undefined
+          strokeDasharray:
+            fwdConn === "DISCONNECTED" && revConn === "DISCONNECTED"
+              ? "5 5"
+              : replLabel
+                ? "6 2"
+                : undefined
         }}
       />
 
@@ -82,19 +106,23 @@ export const NetworkLinkEdge = memo(function NetworkLinkEdge({
         const offsetSign = pkt.direction === "FORWARD" ? 6 : -6;
         const cx = sourceX + dx * t + nx * offsetSign;
         const cy = sourceY + dy * t + ny * offsetSign;
-        const color = pkt.direction === "FORWARD" ? "#38bdf8" : "#22c55e";
+        const color = packetColor(pkt.kind, pkt.direction);
 
         return (
           <circle
             key={pkt.messageId}
             cx={cx}
             cy={cy}
-            r={3.8}
+            r={pkt.kind.startsWith("REPL_") ? 4.2 : 3.8}
             fill={color}
             stroke="#0b0d10"
             strokeWidth={1}
             style={{ pointerEvents: "none" }}
-          />
+          >
+            <title>
+              {pkt.kind} ({pkt.requestId})
+            </title>
+          </circle>
         );
       })}
 
@@ -115,6 +143,7 @@ export const NetworkLinkEdge = memo(function NetworkLinkEdge({
               }
             }}
           >
+            {replLabel && <div className="rf-edge-repl-tag">REPL · {replLabel}</div>}
             <div>
               → {fwdLatency}ms {fwdConn === "DISCONNECTED" ? "DOWN" : fwdLoss > 0 ? `${Math.round(fwdLoss * 100)}%` : "OK"}
               {data?.isMutated ? " · MOD" : ""}

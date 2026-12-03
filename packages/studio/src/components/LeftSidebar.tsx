@@ -30,6 +30,16 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
     kind: "database",
     title: "Database Store",
     description: "Abstract read/write request store with bounded connections and wait queue."
+  },
+  {
+    kind: "replicated_primary",
+    title: "Primary DB (Replicated)",
+    description: "Single-leader replicated primary assigning monotonic (epoch, lsn) log entries and sync/async ack policies."
+  },
+  {
+    kind: "replicated_replica",
+    title: "Read Replica",
+    description: "Standby replica enforcing contiguous prefix apply, OOO gap buffering, and configurable read consistency."
   }
 ] as const;
 

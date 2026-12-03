@@ -676,7 +676,7 @@ textarea {
   left: 0;
   width: 100%;
   display: grid;
-  grid-template-columns: 74px 96px 175px 120px 110px 1fr;
+  grid-template-columns: 74px 96px minmax(195px, 235px) 115px 100px 1fr;
   align-items: center;
   gap: 8px;
   padding: 0 12px;
@@ -999,6 +999,65 @@ dialog.paradox-dialog::backdrop {
 
 .rf-infra-node-mutated {
   box-shadow: 0 0 0 1px #f59e0b;
+}
+
+.rf-infra-node-repl-alert {
+  border-color: var(--status-error);
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.45);
+}
+
+.rf-infra-node-repl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border-subtle);
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.rf-edge-badge-repl {
+  border-color: #8b5cf6;
+}
+
+.rf-edge-repl-tag {
+  color: #c084fc;
+  font-weight: 700;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  margin-bottom: 1px;
+}
+
+.text-warn-soft {
+  color: #fcd34d;
+}
+
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: 260px;
+  container-type: inline-size;
+}
+
+.table-wrapper thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background-color: var(--bg-elevated);
+}
+
+.inspector-repl-table th,
+.inspector-repl-table td {
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+@container (width < 250px) {
+  .inspector-repl-table {
+    font-size: 10px;
+  }
 }
 
 .rf-edge-badge-mutated {

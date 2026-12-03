@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchMutation } from "@paradox/branching";
 import type { FaultDirection } from "@paradox/faults";
 import { selectEffectiveExperiment, useStudioStore } from "../../state/studio-store.js";
-import { createDefaultNode, formatSimTimeMs } from "../../state/topology-templates.js";
+import { createDefaultLink, createDefaultNode, formatSimTimeMs } from "../../state/topology-templates.js";
 import type { CheckpointSummary } from "../../types/worker-protocol.js";
 
 type MutationComposerCategory =
@@ -11,6 +11,8 @@ type MutationComposerCategory =
   | "workload"
   | "link_params"
   | "lb_targets"
+  | "replication_policy"
+  | "read_consistency"
   | "future_fault_add"
   | "future_fault_remove"
   | "topology_add_remove";
@@ -68,14 +70,24 @@ function ForkMutateDialogForm({
   const forkAndMutateBranch = useStudioStore((s) => s.forkAndMutateBranch);
 
   const capacityNodes = effectiveExperiment.nodes.filter(
-    (n) => n.kind === "app_server" || n.kind === "database"
+    (n) =>
+      n.kind === "app_server" ||
+      n.kind === "database" ||
+      n.kind === "replicated_primary" ||
+      n.kind === "replicated_replica"
   );
   const clientNodes = effectiveExperiment.nodes.filter((n) => n.kind === "client");
   const lbNodes = effectiveExperiment.nodes.filter((n) => n.kind === "load_balancer");
+  const primaryNodes = effectiveExperiment.nodes.filter((n) => n.kind === "replicated_primary");
+  const consistencyTargetNodes = effectiveExperiment.nodes.filter(
+    (n) => n.kind === "replicated_replica" || n.kind === "client" || n.kind === "app_server"
+  );
 
   const firstCap = capacityNodes[0];
   const firstLink = effectiveExperiment.links[0];
   const firstLb = lbNodes[0];
+  const firstPrimary = primaryNodes[0];
+  const firstConsistencyTarget = consistencyTargetNodes[0];
   const forkTimeMs = Math.ceil(ckpt.virtualTimeUs / 1000);
   const futureFaultCandidates = effectiveExperiment.faults.filter((f) => f.atTimeMs >= forkTimeMs);
 
@@ -91,25 +103,29 @@ function ForkMutateDialogForm({
   const [capConcurrency, setCapConcurrency] = useState<string>(
     firstCap?.kind === "app_server"
       ? String(firstCap.config.maxConcurrency)
-      : firstCap?.kind === "database"
+      : firstCap?.kind === "database" ||
+          firstCap?.kind === "replicated_primary" ||
+          firstCap?.kind === "replicated_replica"
         ? String(firstCap.config.maxConnections)
         : "8"
   );
   const [capQueueDepth, setCapQueueDepth] = useState<string>(
-    firstCap && (firstCap.kind === "app_server" || firstCap.kind === "database")
-      ? String(firstCap.config.maxQueueDepth)
-      : "16"
+    firstCap ? String(firstCap.config.maxQueueDepth) : "16"
   );
 
   const [procPrimaryMs, setProcPrimaryMs] = useState<string>(
     firstCap?.kind === "app_server"
       ? String(firstCap.config.serviceTimeMs)
-      : firstCap?.kind === "database"
+      : firstCap?.kind === "database" ||
+          firstCap?.kind === "replicated_primary" ||
+          firstCap?.kind === "replicated_replica"
         ? String(firstCap.config.readLatencyMs)
         : "8"
   );
   const [procSecondaryMs, setProcSecondaryMs] = useState<string>(
-    firstCap?.kind === "database" ? String(firstCap.config.writeLatencyMs) : "16"
+    firstCap?.kind === "database" || firstCap?.kind === "replicated_primary"
+      ? String(firstCap.config.writeLatencyMs)
+      : "16"
   );
 
   const [workRateRps, setWorkRateRps] = useState<string>("60");
@@ -141,10 +157,63 @@ function ForkMutateDialogForm({
   const [faultAddedMs, setFaultAddedMs] = useState<string>("30");
   const [faultToRemoveId, setFaultToRemoveId] = useState<string>(futureFaultCandidates[0]?.id ?? "");
 
-  const [topoAction, setTopoAction] = useState<"ADD_APP_SERVER" | "REMOVE_NODE" | "REMOVE_LINK">(
-    "ADD_APP_SERVER"
-  );
+  const [topoAction, setTopoAction] = useState<
+    "ADD_APP_SERVER" | "ADD_REPLICA" | "ADD_LINK" | "REMOVE_NODE" | "REMOVE_LINK"
+  >("ADD_APP_SERVER");
   const [topoTargetId, setTopoTargetId] = useState<string>(effectiveExperiment.nodes.at(-1)?.id ?? "");
+  const [newLinkSourceId, setNewLinkSourceId] = useState<string>(firstPrimary?.id ?? effectiveExperiment.nodes[0]?.id ?? "");
+  const [newLinkTargetId, setNewLinkTargetId] = useState<string>(effectiveExperiment.nodes.at(-1)?.id ?? "");
+
+  const [replTargetPrimaryId, setReplTargetPrimaryId] = useState<string>(firstPrimary?.id ?? "");
+  const [replMode, setReplMode] = useState<"ASYNC" | "SEMI_SYNC" | "SYNC_ALL">(
+    firstPrimary?.kind === "replicated_primary" ? firstPrimary.config.replicationMode : "ASYNC"
+  );
+  const [replWriteAckPolicy, setReplWriteAckPolicy] = useState<"LEADER_ONLY" | "SYNC_QUORUM" | "SYNC_ALL">(
+    firstPrimary?.kind === "replicated_primary" ? firstPrimary.config.writeAckPolicy : "LEADER_ONLY"
+  );
+  const [replSyncQuorum, setReplSyncQuorum] = useState<string>(
+    firstPrimary?.kind === "replicated_primary" && firstPrimary.config.requiredSyncReplicas !== undefined
+      ? String(firstPrimary.config.requiredSyncReplicas)
+      : "1"
+  );
+  const [replAckStage, setReplAckStage] = useState<"LOG_RECEIVED" | "APPLIED">(
+    firstPrimary?.kind === "replicated_primary" ? firstPrimary.config.standbyAckStage : "APPLIED"
+  );
+  const [replAckTimeoutMs, setReplAckTimeoutMs] = useState<string>(
+    firstPrimary?.kind === "replicated_primary" && firstPrimary.config.writeAckTimeoutMs !== undefined
+      ? String(firstPrimary.config.writeAckTimeoutMs)
+      : "250"
+  );
+  const [replDelayMs, setReplDelayMs] = useState<string>(
+    firstPrimary?.kind === "replicated_primary" && firstPrimary.config.replicationDelayMs !== undefined
+      ? String(firstPrimary.config.replicationDelayMs)
+      : "5"
+  );
+
+  const [consTargetId, setConsTargetId] = useState<string>(firstConsistencyTarget?.id ?? "");
+  const [consReadMode, setConsReadMode] = useState<
+    "EVENTUAL" | "MONOTONIC_READS" | "READ_YOUR_WRITES" | "PRIMARY_LOCAL_READ"
+  >(
+    firstConsistencyTarget?.kind === "replicated_replica"
+      ? firstConsistencyTarget.config.defaultReadConsistency
+      : firstConsistencyTarget?.kind === "client" && firstConsistencyTarget.config.operationConsistency
+        ? firstConsistencyTarget.config.operationConsistency
+        : "READ_YOUR_WRITES"
+  );
+  const [consViolationBehavior, setConsViolationBehavior] = useState<
+    "SERVE_ANYWAY" | "FAIL_UNMET_503" | "WAIT_FOR_LSN" | "FORWARD_TO_PRIMARY"
+  >(
+    firstConsistencyTarget?.kind === "replicated_replica"
+      ? firstConsistencyTarget.config.consistencyViolationBehavior
+      : "WAIT_FOR_LSN"
+  );
+  const [consRoutingPolicy, setConsRoutingPolicy] = useState<
+    "PRIMARY_ONLY" | "REPLICAS_ROUND_ROBIN" | "PRIMARY_AND_REPLICAS_RR" | "SESSION_STICKY_REPLICA"
+  >(
+    firstConsistencyTarget?.kind === "app_server" && firstConsistencyTarget.config.readRoutingPolicy
+      ? firstConsistencyTarget.config.readRoutingPolicy
+      : "REPLICAS_ROUND_ROBIN"
+  );
 
   const handleClose = onClose;
 
@@ -155,8 +224,14 @@ function ForkMutateDialogForm({
     switch (category) {
       case "node_capacity": {
         const target = effectiveExperiment.nodes.find((n) => n.id === selectedNodeId);
-        if (!target || (target.kind !== "app_server" && target.kind !== "database")) {
-          setLocalError("Select an Application Server or Database node.");
+        if (
+          !target ||
+          (target.kind !== "app_server" &&
+            target.kind !== "database" &&
+            target.kind !== "replicated_primary" &&
+            target.kind !== "replicated_replica")
+        ) {
+          setLocalError("Select an App Server, Database, Primary DB, or Read Replica node.");
           return;
         }
         const capNum = Math.trunc(Number(capConcurrency));
@@ -174,8 +249,14 @@ function ForkMutateDialogForm({
 
       case "node_processing": {
         const target = effectiveExperiment.nodes.find((n) => n.id === selectedNodeId);
-        if (!target || (target.kind !== "app_server" && target.kind !== "database")) {
-          setLocalError("Select an Application Server or Database node.");
+        if (
+          !target ||
+          (target.kind !== "app_server" &&
+            target.kind !== "database" &&
+            target.kind !== "replicated_primary" &&
+            target.kind !== "replicated_replica")
+        ) {
+          setLocalError("Select an App Server, Database, Primary DB, or Read Replica node.");
           return;
         }
         const p1 = Number(procPrimaryMs);
@@ -187,7 +268,9 @@ function ForkMutateDialogForm({
         mut =
           target.kind === "app_server"
             ? { kind: "UPDATE_NODE_PROCESSING", targetId: target.id, serviceTimeMs: p1 }
-            : { kind: "UPDATE_NODE_PROCESSING", targetId: target.id, readLatencyMs: p1, writeLatencyMs: p2 };
+            : target.kind === "replicated_replica"
+              ? { kind: "UPDATE_NODE_PROCESSING", targetId: target.id, readLatencyMs: p1 }
+              : { kind: "UPDATE_NODE_PROCESSING", targetId: target.id, readLatencyMs: p1, writeLatencyMs: p2 };
         break;
       }
 
@@ -249,13 +332,73 @@ function ForkMutateDialogForm({
         break;
       }
 
+      case "replication_policy": {
+        const target = primaryNodes.find((n) => n.id === replTargetPrimaryId) ?? primaryNodes[0];
+        if (!target) {
+          setLocalError("No Replicated Primary DB found in experiment.");
+          return;
+        }
+        const quorum = Math.trunc(Number(replSyncQuorum));
+        const ackTimeout = Number(replAckTimeoutMs);
+        const delayMs = Number(replDelayMs);
+        if (!Number.isFinite(delayMs) || delayMs < 0) {
+          setLocalError("Replication delay must be finite and >= 0 ms.");
+          return;
+        }
+        if (replAckTimeoutMs.trim() !== "" && (!Number.isFinite(ackTimeout) || ackTimeout <= 0)) {
+          setLocalError("Write ack timeout must be > 0 ms.");
+          return;
+        }
+        mut = {
+          kind: "UPDATE_REPLICATION_POLICY",
+          targetId: target.id,
+          replicationMode: replMode,
+          writeAckPolicy: replWriteAckPolicy,
+          ...(replMode !== "ASYNC" && Number.isFinite(quorum) ? { requiredSyncReplicas: quorum } : {}),
+          standbyAckStage: replAckStage,
+          ...(replAckTimeoutMs.trim() !== "" ? { writeAckTimeoutMs: ackTimeout } : {}),
+          replicationDelayMs: delayMs
+        };
+        break;
+      }
+
+      case "read_consistency": {
+        const target =
+          consistencyTargetNodes.find((n) => n.id === consTargetId) ?? consistencyTargetNodes[0];
+        if (!target) {
+          setLocalError("No replica, client, or app_server consistency target found.");
+          return;
+        }
+        if (target.kind === "replicated_replica") {
+          mut = {
+            kind: "UPDATE_READ_CONSISTENCY",
+            targetId: target.id,
+            defaultReadConsistency: consReadMode,
+            consistencyViolationBehavior: consViolationBehavior
+          };
+        } else if (target.kind === "client") {
+          mut = {
+            kind: "UPDATE_READ_CONSISTENCY",
+            targetId: target.id,
+            operationConsistency: consReadMode
+          };
+        } else {
+          mut = {
+            kind: "UPDATE_READ_CONSISTENCY",
+            targetId: target.id,
+            readRoutingPolicy: consRoutingPolicy
+          };
+        }
+        break;
+      }
+
       case "future_fault_add": {
         const atMs = Number(faultAtMs);
         if (!faultTargetId || !Number.isFinite(atMs) || atMs < forkTimeMs) {
           setLocalError(`Future fault time (${String(atMs)}ms) cannot precede fork time (${String(forkTimeMs)}ms).`);
           return;
         }
-        const newId = `branch-fault-${String(queuedMutations.length + 1)}-${String(Date.now()).slice(-4)}`;
+        const newId = `branch-fault-${String(queuedMutations.length + 1)}-${String(Math.round(atMs))}`;
         mut =
           faultType === "NODE_CRASH"
             ? { kind: "ADD_FUTURE_FAULT", fault: { id: newId, atTimeMs: atMs, type: "NODE_CRASH", targetId: faultTargetId } }
@@ -289,9 +432,29 @@ function ForkMutateDialogForm({
       }
 
       case "topology_add_remove": {
+        const queuedAddedNodes = queuedMutations
+          .filter((m): m is Extract<BranchMutation, { readonly kind: "ADD_NODE" }> => m.kind === "ADD_NODE")
+          .map((m) => m.node);
+        const projectedNodes = [...effectiveExperiment.nodes, ...queuedAddedNodes];
+        const queuedAddedLinks = queuedMutations
+          .filter((m): m is Extract<BranchMutation, { readonly kind: "ADD_LINK" }> => m.kind === "ADD_LINK")
+          .map((m) => m.link);
+        const projectedLinks = [...effectiveExperiment.links, ...queuedAddedLinks];
+
         if (topoAction === "ADD_APP_SERVER") {
-          const newNode = createDefaultNode("app_server", effectiveExperiment.nodes);
+          const newNode = createDefaultNode("app_server", projectedNodes);
           mut = { kind: "ADD_NODE", node: newNode };
+        } else if (topoAction === "ADD_REPLICA") {
+          const newReplica = createDefaultNode("replicated_replica", projectedNodes);
+          mut = { kind: "ADD_NODE", node: newReplica };
+          setNewLinkTargetId(newReplica.id);
+        } else if (topoAction === "ADD_LINK") {
+          const created = createDefaultLink(newLinkSourceId, newLinkTargetId, projectedLinks);
+          if (!created) {
+            setLocalError("Pick two distinct nodes that do not already share a link.");
+            return;
+          }
+          mut = { kind: "ADD_LINK", link: created };
         } else if (topoAction === "REMOVE_NODE") {
           if (!topoTargetId) return;
           mut = { kind: "REMOVE_NODE", targetId: topoTargetId };
@@ -372,9 +535,15 @@ function ForkMutateDialogForm({
               <option value="workload">Modify Client Traffic Rate / Timeout</option>
               <option value="link_params">Modify Link Latency / Loss / Connectivity</option>
               <option value="lb_targets">Reconfigure Load Balancer Targets</option>
+              {primaryNodes.length > 0 && (
+                <option value="replication_policy">Update Primary Replication Policy</option>
+              )}
+              {primaryNodes.length > 0 && (
+                <option value="read_consistency">Update Read Consistency / Routing</option>
+              )}
               <option value="future_fault_add">Add Future Fault (t &gt;= fork)</option>
               <option value="future_fault_remove">Remove Un-fired Future Fault</option>
-              <option value="topology_add_remove">Add App Server / Remove Entity</option>
+              <option value="topology_add_remove">Add Node / Remove Entity</option>
             </select>
           </div>
 
@@ -632,6 +801,192 @@ function ForkMutateDialogForm({
             </div>
           )}
 
+          {category === "replication_policy" && (
+            <div className="divergence-grid">
+              <div className="form-row">
+                <label htmlFor="mut-repl-primary" className="form-label">
+                  Primary Node
+                </label>
+                <select
+                  id="mut-repl-primary"
+                  className="select-field mono"
+                  value={replTargetPrimaryId}
+                  onChange={(e) => setReplTargetPrimaryId(e.target.value)}
+                >
+                  {primaryNodes.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-repl-mode" className="form-label">
+                  Replication Mode
+                </label>
+                <select
+                  id="mut-repl-mode"
+                  className="select-field mono"
+                  value={replMode}
+                  onChange={(e) => setReplMode(e.target.value as typeof replMode)}
+                >
+                  <option value="ASYNC">ASYNC</option>
+                  <option value="SEMI_SYNC">SEMI_SYNC</option>
+                  <option value="SYNC_ALL">SYNC_ALL</option>
+                </select>
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-repl-ack-policy" className="form-label">
+                  Write Ack Policy
+                </label>
+                <select
+                  id="mut-repl-ack-policy"
+                  className="select-field mono"
+                  value={replWriteAckPolicy}
+                  onChange={(e) => setReplWriteAckPolicy(e.target.value as typeof replWriteAckPolicy)}
+                >
+                  <option value="LEADER_ONLY">LEADER_ONLY</option>
+                  <option value="SYNC_QUORUM">SYNC_QUORUM</option>
+                  <option value="SYNC_ALL">SYNC_ALL</option>
+                </select>
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-repl-quorum" className="form-label">
+                  Required Sync Replicas
+                </label>
+                <input
+                  id="mut-repl-quorum"
+                  type="number"
+                  min={0}
+                  disabled={replMode === "ASYNC"}
+                  className="input-field mono"
+                  value={replSyncQuorum}
+                  onChange={(e) => setReplSyncQuorum(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-repl-stage" className="form-label">
+                  Standby Ack Stage
+                </label>
+                <select
+                  id="mut-repl-stage"
+                  className="select-field mono"
+                  value={replAckStage}
+                  onChange={(e) => setReplAckStage(e.target.value as typeof replAckStage)}
+                >
+                  <option value="APPLIED">APPLIED</option>
+                  <option value="LOG_RECEIVED">LOG_RECEIVED</option>
+                </select>
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-repl-timeout" className="form-label">
+                  Ack Timeout (ms)
+                </label>
+                <input
+                  id="mut-repl-timeout"
+                  type="number"
+                  min={1}
+                  className="input-field mono"
+                  value={replAckTimeoutMs}
+                  onChange={(e) => setReplAckTimeoutMs(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-repl-delay" className="form-label">
+                  Replication Delay (ms)
+                </label>
+                <input
+                  id="mut-repl-delay"
+                  type="number"
+                  min={0}
+                  className="input-field mono"
+                  value={replDelayMs}
+                  onChange={(e) => setReplDelayMs(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          {category === "read_consistency" && (
+            <div className="divergence-grid">
+              <div className="form-row">
+                <label htmlFor="mut-cons-target" className="form-label">
+                  Target Node
+                </label>
+                <select
+                  id="mut-cons-target"
+                  className="select-field mono"
+                  value={consTargetId}
+                  onChange={(e) => setConsTargetId(e.target.value)}
+                >
+                  {consistencyTargetNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.id} ({n.kind})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {(consistencyTargetNodes.find((n) => n.id === consTargetId)?.kind ?? firstConsistencyTarget?.kind) ===
+              "app_server" ? (
+                <div className="form-row">
+                  <label htmlFor="mut-cons-routing" className="form-label">
+                    App Read Routing Policy
+                  </label>
+                  <select
+                    id="mut-cons-routing"
+                    className="select-field mono"
+                    value={consRoutingPolicy}
+                    onChange={(e) => setConsRoutingPolicy(e.target.value as typeof consRoutingPolicy)}
+                  >
+                    <option value="PRIMARY_ONLY">PRIMARY_ONLY</option>
+                    <option value="REPLICAS_ROUND_ROBIN">REPLICAS_ROUND_ROBIN</option>
+                    <option value="PRIMARY_AND_REPLICAS_RR">PRIMARY_AND_REPLICAS_RR</option>
+                    <option value="SESSION_STICKY_REPLICA">SESSION_STICKY_REPLICA</option>
+                  </select>
+                </div>
+              ) : (
+                <>
+                  <div className="form-row">
+                    <label htmlFor="mut-cons-mode" className="form-label">
+                      Read Consistency
+                    </label>
+                    <select
+                      id="mut-cons-mode"
+                      className="select-field mono"
+                      value={consReadMode}
+                      onChange={(e) => setConsReadMode(e.target.value as typeof consReadMode)}
+                    >
+                      <option value="EVENTUAL">EVENTUAL</option>
+                      <option value="MONOTONIC_READS">MONOTONIC_READS</option>
+                      <option value="READ_YOUR_WRITES">READ_YOUR_WRITES</option>
+                      <option value="PRIMARY_LOCAL_READ">PRIMARY_LOCAL_READ</option>
+                    </select>
+                  </div>
+                  {(consistencyTargetNodes.find((n) => n.id === consTargetId)?.kind ??
+                    firstConsistencyTarget?.kind) === "replicated_replica" && (
+                    <div className="form-row">
+                      <label htmlFor="mut-cons-behavior" className="form-label">
+                        Violation Behavior
+                      </label>
+                      <select
+                        id="mut-cons-behavior"
+                        className="select-field mono"
+                        value={consViolationBehavior}
+                        onChange={(e) => setConsViolationBehavior(e.target.value as typeof consViolationBehavior)}
+                      >
+                        <option value="SERVE_ANYWAY">SERVE_ANYWAY</option>
+                        <option value="FAIL_UNMET_503">FAIL_UNMET_503</option>
+                        <option value="WAIT_FOR_LSN">WAIT_FOR_LSN</option>
+                        <option value="FORWARD_TO_PRIMARY">FORWARD_TO_PRIMARY</option>
+                      </select>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
           {category === "future_fault_add" && (
             <div className="divergence-grid">
               <div className="form-row">
@@ -742,11 +1097,68 @@ function ForkMutateDialogForm({
                   onChange={(e) => setTopoAction(e.target.value as typeof topoAction)}
                 >
                   <option value="ADD_APP_SERVER">Add App Server</option>
+                  {primaryNodes.length > 0 && <option value="ADD_REPLICA">Add Read Replica</option>}
+                  <option value="ADD_LINK">Add Bidirectional Link</option>
                   <option value="REMOVE_NODE">Remove Node</option>
                   <option value="REMOVE_LINK">Remove Link</option>
                 </select>
               </div>
-              {topoAction !== "ADD_APP_SERVER" && (
+              {topoAction === "ADD_LINK" ? (
+                <>
+                  <div className="form-row">
+                    <label htmlFor="mut-link-src" className="form-label">
+                      Source Node
+                    </label>
+                    <select
+                      id="mut-link-src"
+                      className="select-field mono"
+                      value={newLinkSourceId}
+                      onChange={(e) => setNewLinkSourceId(e.target.value)}
+                    >
+                      {[
+                        ...effectiveExperiment.nodes,
+                        ...queuedMutations
+                          .filter(
+                            (m): m is Extract<BranchMutation, { readonly kind: "ADD_NODE" }> =>
+                              m.kind === "ADD_NODE"
+                          )
+                          .map((m) => m.node)
+                      ].map((n) => (
+                        <option key={n.id} value={n.id}>
+                          {n.id} ({n.kind})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="mut-link-tgt" className="form-label">
+                      Target Node
+                    </label>
+                    <select
+                      id="mut-link-tgt"
+                      className="select-field mono"
+                      value={newLinkTargetId}
+                      onChange={(e) => setNewLinkTargetId(e.target.value)}
+                    >
+                      {[
+                        ...effectiveExperiment.nodes,
+                        ...queuedMutations
+                          .filter(
+                            (m): m is Extract<BranchMutation, { readonly kind: "ADD_NODE" }> =>
+                              m.kind === "ADD_NODE"
+                          )
+                          .map((m) => m.node)
+                      ].map((n) => (
+                        <option key={n.id} value={n.id}>
+                          {n.id} ({n.kind})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              ) : (
+                topoAction !== "ADD_APP_SERVER" &&
+                topoAction !== "ADD_REPLICA" && (
                 <div className="form-row">
                   <label htmlFor="mut-topo-target" className="form-label">
                     Entity ID
@@ -770,6 +1182,7 @@ function ForkMutateDialogForm({
                     )}
                   </select>
                 </div>
+                )
               )}
             </div>
           )}
