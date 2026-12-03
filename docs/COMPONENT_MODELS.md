@@ -1,9 +1,9 @@
 # PARADOX — Infrastructure Component & Protocol Model Specifications
 
-**Last Updated:** 2026-12-01  
+**Last Updated:** 2026-12-03  
 **Principle:** Every component explicitly documents **What It Models**, **What It Intentionally Abstracts Away**, **Concurrency/State Semantics**, and **Failure Semantics**. Do not represent abstract component models as commercial database or broker products.
 
-*`v0.2.0` Branch Reconfiguration Support:* All 5 core component models support deterministic post-fork parameter mutations (`reconfigureWorkload`, `reconfigure` LB targets, `reconfigureCapacity` with FIFO scale-up backfill and non-destructive capacity scale-down, `reconfigureProcessing`, `reconfigureDirectionParams`) and safe `onRemoved` causal entity drain (`REMOVED` metrics/downtime freezing + `BRANCH_MUTATION_PACKET_DROPPED` handling in `LinkDirectory.sendOverLink` without fabricating historical state).
+*`v0.2.0` / `v0.3.0` Extensions & Branch Reconfiguration Support:* All 5 core components plus `v0.3.0` replication components support deterministic post-fork parameter mutations (`reconfigureWorkload`, `reconfigure` LB targets, `reconfigureCapacity` with FIFO scale-up backfill and non-destructive capacity scale-down, `reconfigureProcessing`, `reconfigureDirectionParams`, `reconfigureReplicationPolicy`, `reconfigureReadConsistency`, `reconfigureReadSplit`) and safe `onRemoved` causal entity drain (`REMOVED` metrics/downtime freezing + `BRANCH_MUTATION_PACKET_DROPPED` handling in `LinkDirectory.sendOverLink` without fabricating historical state). `ClientWorkloadComponent` additionally maintains per-session replication watermarks (`highestAckedWriteEpoch/Lsn`, `highestCompletedReadEpoch/Lsn`, optional `keySpaceSize`/`sessionCount`/`operationConsistency`), and `ApplicationServerComponent` supports read/write target separation (`downstreamWriteTargetId`, `downstreamReadTargets[]`, `readRoutingPolicy`).
 
 ---
 
@@ -143,12 +143,20 @@
 
 ---
 
-## 2. Post-Preview Protocol Roadmap Specifications (`v0.3.0`–`v0.5.0`)
+## 2. `v0.3.0` Replication & Consistency Models (`@paradox/protocols`)
 
-*(Interfaces reserved in architecture; implementation strictly deferred to corresponding version branches per [docs/RELEASES.md](./RELEASES.md).)*
+Implemented in full inside `@paradox/protocols` (see detailed behavioral rules, assumptions, safety/liveness proofs, and counterexamples in [`docs/REPLICATION_CONSISTENCY_SPEC.md`](./REPLICATION_CONSISTENCY_SPEC.md) and Studio's `PROTOCOL_MODEL_DOCS` registry):
 
-- **`v0.3.0` — Replication & Consistency (`@paradox/protocols`):**
-  - `ReplicatedDatabaseGroup`: Primary node + N Replica nodes connected over `BidirectionalNetworkLink`s; monotonic LSN log; `ASYNC` vs `SEMI_SYNC` ack policies; eventual vs primary/read-your-writes consistency modes; automated `StaleReadDetector` and `AckedWriteLossChecker`.
+- **`ReplicatedPrimaryComponent` (`kind: "replicated_primary"`):** Fixed-primary versioned KV store + monotonic `(epoch, lsn)` WAL supporting `ASYNC` (`LEADER_ONLY`), `SEMI_SYNC` (`SYNC_QUORUM`), and `SYNC_ALL` (`SYNC_ALL`) across explicit `LOG_RECEIVED` vs `APPLIED` standby stages, `DURABLE_WAL` vs `walFlushIntervalMs`-periodic `VOLATILE_TAIL_LOSS`, Option A `RETURN_TIMEOUT_KEEP_LOCAL` uncertain write ack timeouts without synthetic rollback, stale-epoch ACK/NACK fencing, and periodic batched replica catch-up reconciliation (`FIXED_LEADER_LOG_RECONCILE`).
+- **`ReplicatedReplicaComponent` (`kind: "replicated_replica"`):** Asynchronous log receiver & applier separating `receivedLsn` from `appliedLsn`, handling duplicate ignore, bounded `maxOutOfOrderBuffer` buffering + `REPL_NACK_GAP` recovery, divergent tail truncation/replay, `PERSISTENT_KV` vs `VOLATILE_RESET` crash behavior, read-only write rejection (`READ_ONLY_REPLICA`), and explicit read consistency enforcement (`EVENTUAL`, `MONOTONIC_READS`, `READ_YOUR_WRITES`, `PRIMARY_LOCAL_READ` via `SERVE_ANYWAY`, `FAIL_UNMET_503`, `WAIT_FOR_LSN`, or `FORWARD_TO_PRIMARY`).
+- **`ReplicationConsistencyMonitor` (`__paradox_repl_monitor__`):** Separates `expectedStaleReads`, weak-mode `observedSessionAnomalies`, enforced contract violations, and `ACKED_WRITE_LOST` with full deterministic snapshot/restore support.
+
+---
+
+## 3. Post-`v0.3.0` Protocol Roadmap (`v0.4.0`–`v0.5.0`)
+
+*(Interfaces deferred strictly to corresponding future version branches per [docs/RELEASES.md](./RELEASES.md).)*
+
 - **`v0.4.0` — Resilience & Queues (`@paradox/protocols`):**
   - `MessageQueueComponent` (bounded FIFO, `ackTimeoutMs`, redelivery attempts, DLQ).
   - `RetryPolicy` (exponential backoff + seeded full/equal jitter + retry budget).

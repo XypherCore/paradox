@@ -1,6 +1,6 @@
 # PARADOX — Security & Resource Safety Specification
 
-**Last Updated:** 2026-12-02
+**Last Updated:** 2026-12-03
 
 ---
 
@@ -41,7 +41,8 @@ Before initializing `@paradox/core` inside `simulation.worker.ts`, bootstrap cod
 - **Bounded Payload Ceilings:** Reject Experiment v1 JSON exceeding **`2 MiB` (`2_097_152` bytes)** and Workspace Bundle v2 JSON exceeding **`16 MiB` (`16_777_216` bytes)** prior to `JSON.parse`.
 - **Prototype Pollution Guard:** Recursively reject keys `__proto__`, `constructor`, and `prototype` up to `maxJsonDepth = 32` via `assertSafeJsonStructure`.
 - **Snapshot & Segment Integrity Verification:** Verify SHA-256 `snapshotDigest` and `segmentDigest` on bundle import and IndexedDB workspace load (`SNAPSHOT_INTEGRITY_FAILED` / `INVALID_STATE` on tampering).
-- **No External Fetches:** Import supports local `.json` file upload or clipboard paste only—never URL imports.
+- **Version Gate (`v0.3.0`):** Accept schema `"1.0.0"` and `"1.1.0"` only (explicitly enforcing `"1.1.0"` and `>=0.3.0` engine range for replication models; incompatible persisted workspaces stay intact in IndexedDB without silent erasure).
+- **Primary Vulnerability Disclosure:** See root [`SECURITY.md`](../SECURITY.md) for pre-public-release vulnerability reporting and bundle hygiene rules.
 
 ---
 

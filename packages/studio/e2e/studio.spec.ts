@@ -268,7 +268,7 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await expect(page.getByTestId("worker-status-pill")).toHaveAttribute("data-run-status", "IDLE");
 
     // Native Model Docs <dialog> opens modal, renders single close button, and closes via Escape
-    await page.getByRole("button", { name: "Model Docs", exact: true }).click();
+    await page.getByRole("banner").getByRole("button", { name: "Model Docs", exact: true }).click();
     const docsHeading = page.getByRole("heading", { name: /PARADOX Simulation Model Boundaries/i });
     await expect(docsHeading).toBeVisible();
     await expect(page.locator("dialog[open]").getByRole("button", { name: /Close/i })).toHaveCount(1);
@@ -666,6 +666,211 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await expect(page.getByRole("heading", { name: /Import & Export Experiment JSON/i })).toBeVisible();
     await expect(page.locator("dialog[open] [role='alert']")).toBeVisible();
     await page.getByRole("button", { name: "Close", exact: true }).click();
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("executes Lab 06 stale-read and Lab 09 ack-loss replication labs with live telemetry, KV tables, and SVG charts", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    const externalRequests: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("request", (req) => {
+      const u = req.url();
+      if (!u.startsWith("http://127.0.0.1:4173/") && !u.startsWith("blob:") && !u.startsWith("data:")) {
+        externalRequests.push(u);
+      }
+    });
+
+    await page.goto("/");
+
+    // Load Lab 06 — Async Replication Stale Reads & Session Anomalies
+    const lab6Card = page.locator("li.item-card", {
+      hasText: "06 — Async Replication Stale Reads & Session Anomalies"
+    });
+    await lab6Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    await page.locator('.react-flow__node[data-id="primary-1"]').click();
+    await page.getByRole("tab", { name: "Live State", exact: true }).click();
+    await expect(page.getByTestId("replication-monitor-card")).toBeVisible();
+    await expect(page.getByTestId("replication-monitor-card")).toContainText("Expected Stale Reads");
+    await expect(page.getByTestId("primary-replica-progress-card")).toContainText("replica-1");
+    await expect(page.getByTestId("primary-replica-progress-card")).toContainText("replica-2");
+    await expect(page.getByTestId("replication-kv-card")).toBeVisible();
+
+    await page.getByRole("tab", { name: /Metrics & Timeline/i }).click();
+    await expect(page.locator(".zone-workbench .charts-grid svg")).toHaveCount(6);
+    await expect(page.locator(".zone-workbench")).toContainText("Replication Lag (Max)");
+    await expect(page.locator(".zone-workbench")).toContainText("Consistency & Ack Loss");
+
+    // Load Lab 09 — Primary Crash & Volatile Tail Acknowledged Write Loss
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    const lab9Card = page.locator("li.item-card", {
+      hasText: "09 — Primary Crash & Volatile Tail Acknowledged Write Loss"
+    });
+    await lab9Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    await page.locator('.react-flow__node[data-id="primary-1"]').click();
+    await page.getByRole("tab", { name: "Live State", exact: true }).click();
+    await expect(page.getByTestId("replication-monitor-card")).toContainText("Acked Writes Lost (Crash)");
+    const ackedLostCell = page
+      .getByTestId("replication-monitor-card")
+      .locator("tr", { hasText: "Acked Writes Lost (Crash)" })
+      .locator("td");
+    await expect(ackedLostCell).not.toHaveText("0");
+
+    const cspViolations = await page.evaluate(() => window.__paradoxCspViolations ?? []);
+    expect(cspViolations).toEqual([]);
+    expect(externalRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("forks Lab 11 counterfactual replication policy in Divergence, renders Replication Compare deltas, and reloads IndexedDB v2 workspace", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    const lab11Card = page.locator("li.item-card", {
+      hasText: "11 — Counterfactual Replication Policy Branching (Divergence)"
+    });
+    await lab11Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+
+    await page.getByRole("button", { name: "Step", exact: true }).click();
+    await page.getByRole("button", { name: "Step", exact: true }).click();
+    await page.getByTestId("capture-checkpoint-btn").click();
+
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    // Fork with SEMI_SYNC quorum ack + PRIMARY_ONLY reads
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await page
+      .getByTestId("checkpoints-list")
+      .locator("li.item-card")
+      .first()
+      .getByRole("button", { name: "Fork & Mutate", exact: true })
+      .click();
+
+    await page.locator("#fork-branch-name-input").fill("Semi-Sync Primary Read");
+    await page.locator("#mutation-category-select").selectOption("replication_policy");
+    await page.locator("#mut-repl-mode").selectOption("SEMI_SYNC");
+    await page.locator("#mut-repl-ack-policy").selectOption("SYNC_QUORUM");
+    await page.locator("#mut-repl-quorum").fill("1");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+
+    await page.locator("#mutation-category-select").selectOption("read_consistency");
+    await page.locator("#mut-cons-target").selectOption("app-1");
+    await page.locator("#mut-cons-routing").selectOption("PRIMARY_ONLY");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+
+    await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
+    await expect(page.getByTestId("active-branch-pill")).toHaveText("Semi-Sync Primary Read");
+
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    const forkHash = await page.getByTestId("worker-status-pill").getAttribute("data-canonical-hash");
+
+    // Open Branch Compare & verify Replication Comparison section
+    await page.getByRole("tab", { name: /Branch Compare/i }).click();
+    await page
+      .getByTestId("branches-list")
+      .locator("li.item-card", { hasText: "Semi-Sync Primary Read" })
+      .getByRole("button", { name: "Compare vs Trunk", exact: true })
+      .click();
+
+    await expect(page.getByTestId("compare-replication-section")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("compare-replication-table")).toContainText("Expected Stale Reads");
+    await expect(page.getByTestId("compare-replication-table")).toContainText("Peak Replica Lag (entries)");
+
+    // Persist 1.1.0 multi-branch workspace to IndexedDB v2 and reload deterministically
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    const savedReplCard = page
+      .locator("section", { hasText: "Local Saved (IndexedDB)" })
+      .locator("li.item-card", {
+        hasText: "11 — Counterfactual Replication Policy Branching (Divergence)"
+      });
+    await expect(savedReplCard).toBeVisible();
+
+    await page.reload();
+    await expect(savedReplCard).toBeVisible();
+    await savedReplCard.getByRole("button", { name: "Load", exact: true }).click();
+
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await expect(page.getByTestId("branches-list").getByText("Semi-Sync Primary Read")).toBeVisible({
+      timeout: 15_000
+    });
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute("data-canonical-hash", forkHash!);
+
+    // Clean up IDB entry
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    await savedReplCard.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(savedReplCard).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("renders protocol model boundaries in ModelDocsModal with single Close button and fits 1024x768 layout cleanly", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    await page.getByRole("banner").getByRole("button", { name: "Model Docs", exact: true }).click();
+    const openDialog = page.locator("dialog[open]");
+    await expect(openDialog).toBeVisible();
+    await expect(openDialog).toContainText(/Replication/i);
+    await expect(openDialog.getByRole("button", { name: "Close", exact: true })).toHaveCount(1);
+    await openDialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(openDialog).toHaveCount(0);
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth
+    }));
+    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 2);
     expect(consoleErrors).toEqual([]);
   });
 });

@@ -133,7 +133,7 @@ All implementation phases are organized strictly under their parent **product ve
 
 ---
 
-## Version `v0.3.0` — Replication and Consistency (`release/v0.3.0` — Active)
+## Version `v0.3.0` — Replication and Consistency (`release/v0.3.0` — Complete)
 
 ### Phase P3.1 — Baseline Hardening, Bug Fixes & Digest Remediation
 1. **Objective:** Remediate the synchronous comparison digest bottleneck and audited `v0.2.0` defects, align version/schema compatibility boundaries (`>=0.1.0 <0.4.0`), and establish an audit-clean `release/v0.3.0` baseline before introducing `@paradox/protocols`.
@@ -171,9 +171,9 @@ All implementation phases are organized strictly under their parent **product ve
 6. **Automated Verification Requirements:** Consistency property/invariant tests, concurrent session ordering tests, and worker parity suite.
 7. **Explicit Non-Goals:** Multi-leader consensus (`v0.5.0`).
 
-### Phase P3.5 — Studio Replication Workbench, Full Chromium E2E, GitHub CI & Release Gate
-1. **Objective:** Add Studio replication topology/inspector/telemetry views, expand Playwright Chromium E2E tests, configure pinned `$0` GitHub Actions CI, audit licenses/secrets/bundles (`sourcemap: false`), and publish `VERIFICATION_REPORT_v0.3.0.md`.
-2. **Required Deliverables:** Studio replication UI components & E2E tests, `.github/workflows/ci.yml` (`frozen-lockfile`, pinned actions, minimal permissions, `$0`), updated docs & verification report.
+### Phase P3.5 — Reference Labs, Expanded Studio E2E, GitHub Actions CI, Open-Source Readiness & Release Gate (`Complete`)
+1. **Objective:** Add 7 deterministic replication reference labs (`05`–`11`), expand Playwright Chromium E2E checks across replication UI & counterfactual comparison, configure pinned `$0` GitHub Actions CI + root `SECURITY.md`, verify frozen-lockfile builds/licenses/secrets/`sourcemap: false`, and publish `VERIFICATION_REPORT_v0.3.0.md` and `OPEN_SOURCE_READINESS_v0.3.0.md`.
+2. **Required Deliverables:** `@paradox/labs` scenarios `05`–`11` + adversarial/scale tests, expanded Playwright E2E journeys (`14` specs), `.github/workflows/ci.yml`, `SECURITY.md`, `docs/REPLICATION_CONSISTENCY_SPEC.md`, `docs/OPEN_SOURCE_READINESS_v0.3.0.md`, and `docs/VERIFICATION_REPORT_v0.3.0.md`.
 3. **Dependencies:** Phase P3.4.
 4. **Technical Risks:** Unbounded bundle bloat, CI action pinning drift, CSP/worker violations, or fabricated replication UI indicators.
 5. **Acceptance Criteria:** Clean full build/typecheck/lint/unit/Chromium E2E (`0` CSP/network errors), zero unpinned CI actions, `$0` CI/hosting verified.

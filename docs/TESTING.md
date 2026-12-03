@@ -1,6 +1,6 @@
 # PARADOX — Verification & Testing Strategy
 
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-03
 
 ---
 
@@ -57,13 +57,14 @@ Executed against production Vite static build (`vite preview` / static server en
 7. **`v0.2.0` Checkpointing, Branching & Workspace Bundle E2E (`tests 8–10`):**
    - Manual + `ON_FAULT_INJECTION` pre-fault auto-checkpoint capture, `Fork & Mutate` DB scale-up counterfactual, live `Branch Compare` deltas + SVG overlays + `firstDivergence`/`firstOperationalDivergence` + `SHARED_HORIZON`/`FULL_RUN` window toggle.
    - IndexedDB `v2` workspace save/reload restoration + `Resume` deterministic hash match, plus `Workspace Bundle v2.0.0` download/file-upload round-trip verification.
-   - Lock-banner `"Fork & Mutate From Here"` workflow and checkpoint Pin/Unpin + dependent-branch Cascade Delete confirmation flow.
+   - Lock-banner `"Fork & Mutate From Here"` workflow and checkpoint Pin/Unpin + dependent-branch Cascade Delete confirmation flow, plus `EventStreamTab` mutation filtering and `ImportExportModal` `IDLE` guard.
+   - `v0.3.0` Replication E2E (`tests 12–14`): Lab 06 (`ASYNC` stale reads & session anomalies) and Lab 09 (`VOLATILE_TAIL_LOSS` primary crash + `ACKED_WRITE_LOST`) verification in live inspector KV/OOO/Monitor cards & `6` SVG charts, Lab 11 counterfactual replication branching (`UPDATE_REPLICATION_POLICY` + `UPDATE_READ_CONSISTENCY`) + `BranchCompareTab` replication deltas + `"1.1.0"` IndexedDB `v2` reload continuation parity, `ModelDocsModal` protocol boundaries + single Close control + `1024x768` check.
 
 ---
 
 ## 3. Version-Specific Verification Additions
 
-- **`v0.2.0` (Implemented & Passing):** `SimulationSnapshotV2` deep-clone non-aliasing (3x repeat restore), SHA-256 tamper & wrong-`engineVersion` rejection, `ABORTED_SAFETY_TIMEOUT`/`ABORTED_USER_CANCEL` checkpoint/fork rejection, `maxAuto = 20` FIFO eviction & pin/child protection, 12-kind `BranchMutation` suite + causal entity removal drain, sliced `SHARED_HORIZON` / `FULL_RUN` comparison & divergence detection, IndexedDB `v1 -> v2` migration / quota rollback / orphan sweep, and 10 Chromium E2E suites.
-- **`v0.3.0`:** Automated replication invariants (`StaleReadDetector`, `AckedWriteLossChecker`, semi-sync durability checks).
+- **`v0.2.0` (Complete):** `SimulationSnapshotV2` deep-clone non-aliasing (3x repeat restore), SHA-256 tamper & wrong-`engineVersion` rejection, `ABORTED_SAFETY_TIMEOUT`/`ABORTED_USER_CANCEL` checkpoint/fork rejection, `maxAuto = 20` FIFO eviction & pin/child protection, 12-kind `BranchMutation` suite + causal entity removal drain, sliced `SHARED_HORIZON` / `FULL_RUN` comparison & divergence detection, IndexedDB `v1 -> v2` migration / quota rollback / orphan sweep, and Chromium E2E suites.
+- **`v0.3.0` (Implemented & Passing):** `IncrementalSha256` NIST FIPS 180-4 & surrogate-split vectors, sliced `createBranchComparisonSession` hashing & divergence scanning, `@paradox/protocols` replication policy rejection (`CONSENSUS_REQUIRED_FOR_RECOVERY`, `ABORT_UNAPPLIED`), `(epoch, lsn)` fencing & divergent-tail truncation, Option A `RETURN_TIMEOUT_KEEP_LOCAL`, WAL durability vs volatile tail loss, asymmetric partitions, OOO buffer & WAL log exhaustion, Schema `"1.0.0"`/`"1.1.0"` validation, `14`-kind branch mutation suite, `11/11` Node vs `@vitest/web-worker` parity across all labs, `14/14` Playwright Chromium E2E checks, and `.github/workflows/ci.yml`.
 - **`v0.4.0`:** Circuit breaker open-gating invariant, token-bucket throughput ceiling, DLQ overflow, clock-skew lease tests.
 - **`v0.5.0`:** Multi-seed randomized partition/crash property tests asserting Raft Election Safety, Log Matching, Leader Completeness, and State Machine Safety.

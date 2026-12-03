@@ -1,7 +1,7 @@
 # PARADOX — System Architecture Specification
 
-**Last Updated:** 2026-12-02  
-**Baseline Status:** `v0.2.0` Divergence Merged (`main` @ `497bac3`) · `v0.3.0` Active (`release/v0.3.0`)
+**Last Updated:** 2026-12-03  
+**Baseline Status:** `v0.2.0` Merged (`main` @ `497bac3`) · `v0.3.0` Complete on `release/v0.3.0` (Phases P3.1–P3.5)
 
 ---
 
@@ -30,7 +30,7 @@ flowchart TD
         FAULTS["@paradox/faults (Command & Fault Scheduler)"]
         COMPS["@paradox/components (5 Core Models)"]
         BRANCHING["@paradox/branching (v0.2.0 Checkpoints & Diff)"]
-        PROTOS["@paradox/protocols (v0.3.0+)"]
+        PROTOS["@paradox/protocols (v0.3.0 Replication)"]
     end
 
     UI --> STORE
@@ -40,9 +40,12 @@ flowchart TD
     WORKER -- "Throttled Snapshots <=30Hz & Errors" --> CLIENT
     WORKER --> BRANCHING
     BRANCHING --> SCHEMA
+    BRANCHING --> PROTOS
     WORKER --> SCHEMA
+    WORKER --> PROTOS
     SCHEMA --> CORE
     SCHEMA --> COMPS
+    SCHEMA --> PROTOS
     SCHEMA --> FAULTS
     COMPS --> CORE
     COMPS --> FAULTS
@@ -51,28 +54,32 @@ flowchart TD
     METRICS --> CORE
     METRICS --> TRACE
     PROTOS --> CORE
+    PROTOS --> FAULTS
+    PROTOS --> TRACE
+    PROTOS --> METRICS
     PROTOS --> COMPS
 ```
 
 ---
 
-## 2. Monorepo Package DAG
+## 2. Monorepo Package DAG (`10` Packages — Acyclic)
 
-### Packages Introduced in `v0.1.0` & `v0.2.0`
+### Active `v0.3.0` Workspace Packages
 | Package | Internal Dependencies | External Runtime Dependencies | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **`@paradox/core`** | *(none)* | *(none)* | Virtual clock, indexed binary min-heap, SFC32 PRNG, `canonicalStringify`/`sha256Hex`, engine loop, snapshots, error types |
-| **`@paradox/trace`** | `@paradox/core` | *(none)* | Bounded causal event ledger, ancestor/descendant queries, canonical SHA-256 trace digest |
+| **`@paradox/core`** | *(none)* | *(none)* | Virtual clock, indexed binary min-heap, SFC32 PRNG, `canonicalStringify`/`sha256Hex`/`IncrementalSha256`, engine loop, snapshots, error types |
+| **`@paradox/trace`** | `@paradox/core` | *(none)* | Bounded causal event ledger, ancestor/descendant queries, cooperative incremental SHA-256 trace digest |
 | **`@paradox/metrics`** | `@paradox/core`, `@paradox/trace` | *(none)* | Windowed throughput, terminal request latency percentiles, queue/utilization/downtime time series |
 | **`@paradox/faults`** | `@paradox/core` | *(none)* | Fault definitions, directional targeting (`BOTH`/`FORWARD`/`REVERSE`), command log recording |
-| **`@paradox/components`** | `@paradox/core`, `@paradox/faults`, `@paradox/trace` | *(none)* | Client, LoadBalancer, ApplicationServer, Database, BidirectionalNetworkLink, ModelDocs |
-| **`@paradox/schema`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components` | `zod` | Versioned JSON schema, security sanitization, semantic topology checks, engine hydrator |
-| **`@paradox/branching`** *(v0.2.0)* | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema` | `zod` | `CheckpointManager`, `BranchManager`, immutable trace segments, allowlisted mutations, comparative analytics |
-| **`@paradox/labs`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema`, `@paradox/branching` *(v0.2.0)* | *(none)* | Deterministic reference experiments and programmatic assertion expectations |
-| **`@paradox/studio`** | All workspace packages | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB v2 adapter, React Flow canvas, inspectors, branching workbench |
+| **`@paradox/components`** | `@paradox/core`, `@paradox/faults`, `@paradox/trace` | *(none)* | Client (with session watermarks), LoadBalancer, ApplicationServer (read-write split routing), Database, BidirectionalNetworkLink, ModelDocs |
+| **`@paradox/protocols`** *(v0.3.0)* | `@paradox/core`, `@paradox/faults`, `@paradox/trace`, `@paradox/metrics`, `@paradox/components` | *(none)* | Primary-replica replication (`ASYNC`/`SEMI_SYNC`/`SYNC_ALL`), epoch recovery, consistency models, invariant monitor, `PROTOCOL_MODEL_DOCS` |
+| **`@paradox/schema`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols` | `zod` | Versioned JSON schema (`"1.0.0"` / `"1.1.0"`), security sanitization, semantic topology & replication policy checks, shared hydrator |
+| **`@paradox/branching`** *(v0.2.0)* | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema` | `zod` | `CheckpointManager`, `BranchManager`, immutable trace segments, allowlisted mutations (`14` kinds), cooperative sliced comparative analytics |
+| **`@paradox/labs`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching` | *(none)* | `11` deterministic reference experiments (`01`–`04` core, `05`–`11` replication & Divergence) and assertion suites |
+| **`@paradox/studio`** | All `9` workspace library packages | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB `v2` adapter, React Flow canvas, inspectors, replication & branching workbench |
 
-### Packages Deferred to `v0.3.0+`
-- **`@paradox/protocols`** *(introduced in `v0.3.0`)*: Primary-replica replication & consistency (`v0.3.0`), message queue / retry / circuit breaker / rate limiter (`v0.4.0`), leader election & consensus (`v0.5.0`).
+### Capabilities Deferred to `v0.4.0+`
+- `@paradox/protocols` expansions: message queues, retries, circuit breakers, rate limiters, clock skew & disk faults (`v0.4.0`); Raft leader election & verifiable consensus (`v0.5.0`).
 
 *Note on DAG cleanliness:* Keeping `@paradox/core` at Layer 0 with zero workspace or npm dependencies ensures the core simulation kernel can run in any ECMAScript runtime and prepares cleanly for potential future open-core extraction without touching UI dependencies.
 

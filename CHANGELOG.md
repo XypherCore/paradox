@@ -8,6 +8,15 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added / Changed (`v0.3.0` — Replication on `release/v0.3.0`, Phase P3.5 Reference Labs, CI & Release Verification)
+- **`@paradox/labs` (7 Deterministic Replication Reference Labs & Adversarial Tests):**
+  - Wired `@paradox/protocols` (`"workspace:*"`) into `@paradox/labs` (`pnpm-lock.yaml`, zero external deps) and authored shared link helper + labs `05-repl-healthy-baseline`, `06-repl-async-stale-reads`, `07-repl-workload-lag-spike`, `08-repl-partition-catchup`, `09-repl-primary-crash-ack-loss`, `10-repl-sync-vs-async-tradeoffs`, and `11-repl-counterfactual-divergence` (`11` labs total).
+  - Added `packages/labs/tests/replication-labs.test.ts` (behavioral proofs across all 7 new scenarios, resource-exhaustion bounds `REPL_OOO_BUFFER_FULL`/`REPL_LOG_LIMIT_EXCEEDED`, asymmetric `REVERSE` ACK partition, `WorkspaceBundleV2` round-trip, and `100k+`-event deterministic replication benchmark) plus full Node vs `@vitest/web-worker` canonical parity across all `11` labs (`34/34` Vitest files, `105/105` tests).
+- **`@paradox/studio` E2E, GitHub Actions CI & Security/OSS-Readiness Documentation:**
+  - Extended `packages/studio/e2e/studio.spec.ts` to `14/14` Playwright Chromium specs (adding Lab 06 stale-read / Lab 09 `ACKED_WRITE_LOST` monitor/KV/SVG chart assertions, Lab 11 counterfactual replication fork + `Branch Compare` deltas + `"1.1.0"` IndexedDB `v2` reload continuation parity, `ModelDocsModal` protocol documentation + single Close button, and `1024x768` responsive check with zero CSP/network/console errors).
+  - Added pinned `$0` GitHub Actions workflow [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) (`actions/checkout`, `pnpm/action-setup`, `actions/setup-node` commit-SHA pinned, `permissions: contents: read`, `pnpm install --frozen-lockfile`, privacy/source-map/secret checks) and root [`SECURITY.md`](./SECURITY.md).
+  - Published [`docs/REPLICATION_CONSISTENCY_SPEC.md`](./docs/REPLICATION_CONSISTENCY_SPEC.md), [`docs/OPEN_SOURCE_READINESS_v0.3.0.md`](./docs/OPEN_SOURCE_READINESS_v0.3.0.md), and [`docs/VERIFICATION_REPORT_v0.3.0.md`](./docs/VERIFICATION_REPORT_v0.3.0.md) (including empirical `v0.3.0` benchmarks), and updated core architecture, component, branching, fault, schema, Studio, testing, roadmap, changelog, README, and contributing documentation.
+
 ### Added / Changed (`v0.3.0` — Replication on `release/v0.3.0`, Phase P3.4 `@paradox/studio` Replication Workbench)
 - **`@paradox/metrics` (Determinism Hardening):**
   - Made `MetricsCollector.getSummary(atTimeUs)` strictly read-only/non-mutating (removing `advanceClock`/`trimWindowQueues` side effects from read-only telemetry inspection while keeping `sample()` clock advancement intact), ensuring mid-run auto-checkpoints and 30 Hz telemetry polling never diverge `metricsState.currentTimeUs` or `canonicalStateHash` vs uninterrupted Node execution.

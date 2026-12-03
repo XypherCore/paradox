@@ -1,11 +1,11 @@
 # PARADOX
 
-**Last Updated:** 2026-12-02  
+**Last Updated:** 2026-12-03  
 **PARADOX — Engineered by XypherCore**
 
-A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, checkpointing/forking counterfactual timelines, reproducing experiments, and comparing architectural behavior.
+A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, checkpointing/forking counterfactual timelines, simulating primary-replica replication & consistency guarantees, reproducing experiments, and comparing architectural behavior.
 
-> **Repository Status:** `v0.1.0` (Genesis) and `v0.2.0` (Divergence, `497bac3`) are merged & tagged on `main` alongside internal `v0.0.1`/`docs-v1` tags. **`v0.3.0` — Replication** (`release/v0.3.0`) is currently in active execution (Phase P3.1 baseline hardening and digest remediation).
+> **Repository Status:** `v0.1.0` (Genesis) and `v0.2.0` (Divergence, `497bac3`) are merged & tagged on `main` alongside internal `v0.0.1`/`docs-v1` tags. **`v0.3.0` — Replication** (`release/v0.3.0`) has completed all implementation & verification phases (`P3.1`–`P3.5`) and is ready for maintainer release review.
 >
 > **Proprietary / Unlicensed Notice:** This repository is private and currently unlicensed. No open-source license has been granted; do not redistribute, publish, or relicense without explicit written approval from XypherCore.
 
@@ -26,7 +26,8 @@ A deterministic, interactive distributed systems simulation laboratory for model
 - [docs/PRODUCT.md](./docs/PRODUCT.md) — Product vision, target audiences, v0.1.0 scope boundaries, visual identity, and success criteria.
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Package dependency DAG, Worker/UI isolation, state ownership, and confirmed vs recommended architecture.
 - [docs/ENGINE_SPEC.md](./docs/ENGINE_SPEC.md) — Discrete-event engine specification: virtual clock, priority queue, same-timestamp cycle guard, PRNG, external command ordering, and snapshot contracts.
-- [docs/BRANCHING_COMPARISON_SPEC.md](./docs/BRANCHING_COMPARISON_SPEC.md) — `v0.2.0` specification: `SimulationSnapshotV2`, immutable checkpoints, ancestry-shared trace segments, allowlisted branch mutations, and comparative analytics.
+- [docs/BRANCHING_COMPARISON_SPEC.md](./docs/BRANCHING_COMPARISON_SPEC.md) — `v0.2.0`+ specification: `SimulationSnapshotV2`, immutable checkpoints, ancestry-shared trace segments, 14 allowlisted branch mutations, and comparative analytics.
+- [docs/REPLICATION_CONSISTENCY_SPEC.md](./docs/REPLICATION_CONSISTENCY_SPEC.md) — `v0.3.0` specification: primary-replica replication (`ASYNC`/`SEMI_SYNC`/`SYNC_ALL`), epoch log recovery, ack timeouts, session consistency models, and safety/liveness counterexamples.
 - [docs/COMPONENT_MODELS.md](./docs/COMPONENT_MODELS.md) — Behavioral models, concurrency semantics, modeled mechanics, and intentional abstractions for infrastructure components and future protocol waves.
 - [docs/FAULT_MODEL.md](./docs/FAULT_MODEL.md) — Deterministic fault catalog (`BOTH`/`FORWARD`/`REVERSE` link targeting, node crash/recovery, latency spikes, packet loss) and recovery semantics.
 - [docs/EXPERIMENT_SCHEMA.md](./docs/EXPERIMENT_SCHEMA.md) — Versioned declarative JSON format (`ExperimentDefinitionV1`), validation rules, and definition/trace separation.
@@ -41,13 +42,16 @@ A deterministic, interactive distributed systems simulation laboratory for model
 - [docs/INFRASTRUCTURE.md](./docs/INFRASTRUCTURE.md) — Provisional pinned dependency baselines, license audit, and Cloudflare Pages Free hosting analysis.
 - [docs/DECISIONS.md](./docs/DECISIONS.md) — Architecture Decision Records distinguishing confirmed requirements, recommendations, assumptions, and unresolved questions.
 - [docs/PROGRESS.md](./docs/PROGRESS.md) — Cross-session milestone and phase tracking ledger.
-- [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md) — Intentional `v0.2.0` abstractions, safety bounds, and branching/comparison caveats.
-- [docs/VERIFICATION_REPORT_v0.2.0.md](./docs/VERIFICATION_REPORT_v0.2.0.md) — `v0.2.0` Divergence verification, benchmark timings, CSP security, E2E, and Cloudflare Pages readiness report.
+- [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md) — Intentional `v0.1.0`–`v0.3.0` abstractions, safety bounds, and replication/comparison caveats.
+- [docs/VERIFICATION_REPORT_v0.3.0.md](./docs/VERIFICATION_REPORT_v0.3.0.md) — `v0.3.0` Replication verification, empirical benchmarks, CSP security, E2E, and CI readiness report.
+- [docs/OPEN_SOURCE_READINESS_v0.3.0.md](./docs/OPEN_SOURCE_READINESS_v0.3.0.md) — `v0.3.0` open-source readiness checklist & pre-publication gate.
+- [docs/VERIFICATION_REPORT_v0.2.0.md](./docs/VERIFICATION_REPORT_v0.2.0.md) — Archived `v0.2.0` Divergence verification report.
 - [docs/VERIFICATION_REPORT_v0.1.0.md](./docs/VERIFICATION_REPORT_v0.1.0.md) — Archived `v0.1.0` Genesis verification report.
 
 ### Repository Standards
 - [AGENTS.md](./AGENTS.md) — Persistent AI agent engineering instructions.
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Development standards, TypeScript conventions, and review gates.
+- [SECURITY.md](./SECURITY.md) — Security policy, offline CSP/worker isolation, and vulnerability disclosure rules.
 - [CHANGELOG.md](./CHANGELOG.md) — Version and phase release history.
 
 ---
@@ -57,6 +61,6 @@ A deterministic, interactive distributed systems simulation laboratory for model
 Active baseline (`release/v0.3.0` off `v0.2.0` @ `497bac3`):
 - **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
 - **Package Manager:** `pnpm@12.23.0` (via Corepack `0.34.5`, using local `.pnpm-store`)
-- **Workspace Packages (`9` in P3.1; `10` starting P3.2):** `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs`, `@paradox/studio` (`version: 0.3.0` in P3.1; `@paradox/protocols` arrives in P3.2)
+- **Workspace Packages (`10`):** `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs`, `@paradox/studio` (`version: 0.3.0`)
 - **Language Baseline:** TypeScript `6.0.2` (strict mode, zero `baseUrl`, explicit `"types"` arrays)
 - **Verification Commands:** `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`

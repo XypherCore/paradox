@@ -1,19 +1,19 @@
-# PARADOX — Checkpoints, Branching & Comparative Analytics Specification (`v0.2.0` — Divergence)
+# PARADOX — Checkpoints, Branching & Comparative Analytics Specification (`v0.2.0`+ — Divergence)
 
-**Last Updated:** 2026-12-02  
-**Version Target:** `v0.2.0` (`release/v0.2.0` merged) · Active `v0.3.0` (`release/v0.3.0`)  
+**Last Updated:** 2026-12-03  
+**Version Target:** `v0.2.0` (`release/v0.2.0` merged) · `v0.3.0` (`release/v0.3.0` complete)  
 **Engine & Snapshot Contract:** `engineVersion: "0.3.0"` (active; strict same-version match), `snapshotFormatVersion: 2`  
-**Owner Packages:** `@paradox/core`, `@paradox/branching`, `@paradox/schema`, `@paradox/studio`
+**Owner Packages:** `@paradox/core`, `@paradox/protocols`, `@paradox/branching`, `@paradox/schema`, `@paradox/studio`
 
 ---
 
 ## 1. Design Principles & Non-Negotiable Invariants
 
-1. **Deterministic Continuation:** Restoring a valid `SimulationSnapshotV2` followed by identical inputs produces bit-identical `canonicalStateHash`, `MetricsSnapshot`, and post-checkpoint trace sequence compared with uninterrupted execution from `t = 0`.
-2. **Complete Branch Isolation:** Mutating, stepping, running, or deleting a forked branch never modifies any parent checkpoint, parent branch state, or sibling branch. Parent checkpoints remain deeply immutable once sealed.
+1. **Deterministic Continuation:** Restoring a valid `SimulationSnapshotV2` followed by identical inputs produces bit-identical `canonicalStateHash`, `MetricsSnapshot`, `ReplicationConsistencySummary`, and post-checkpoint trace sequence compared with uninterrupted execution from `t = 0`.
+2. **Complete Branch Isolation:** Mutating, stepping, running, or deleting a forked branch never modifies any parent checkpoint, parent branch state, or sibling branch. Parent checkpoints remain deeply immutable once sealed, and changing branch replication policies (`Correction #7`) **never retroactively alters durability or acknowledgment metadata on pre-fork log entries**.
 3. **Order-Independent Randomness:** Newly introduced entities derive per-stream PRNG state deterministically from `(masterSeed, streamKey)` without `branchId` salting, so identical edits at identical fork points produce identical random sequences regardless of branch creation order.
 4. **Decoupled Kernel & Ancestry-Shared Traces:** Kernel checkpoints exclude bulk trace event logs (`traceState`) to prevent `~15–30 MB` per-checkpoint duplication (`~300 B/event` observed baseline), using immutable ancestor trace segments plus branch-local trace deltas instead.
-5. **Strict Scope Discipline:** No replication/consistency (`v0.3.0`), message queues/retries/circuit breakers/rate limiters (`v0.4.0`), consensus (`v0.5.0`), auth, cloud workspaces, or `eval`/`Function`.
+5. **Strict Scope Discipline:** Replication & consistency (`v0.3.0`) participate fully; message queues/retries/circuit breakers/rate limiters (`v0.4.0`), consensus (`v0.5.0`), auth, cloud workspaces, and `eval`/`Function` remain excluded.
 
 ---
 
@@ -24,7 +24,7 @@
 export interface SimulationSnapshotV2 {
   readonly snapshotFormatVersion: 2;
   readonly engineVersion: string; // strict equality against active PARADOX_CORE_VERSION ("0.3.0" in v0.3.0)
-  readonly experimentSchemaVersion: "1.0.0";
+  readonly experimentSchemaVersion: "1.0.0" | "1.1.0";
   readonly integrity: {
     readonly algorithm: "SHA-256";
     readonly snapshotDigest: string; // sha256Hex(canonicalStringify(snapshotBodyWithoutIntegrity))
@@ -117,7 +117,9 @@ Mutations execute deterministically at `(forkTimeUs = checkpoint.virtualTimeUs, 
 5. **`UPDATE_LINK_PARAMS`** (`direction: BOTH | FORWARD | REVERSE`, `baseLatencyMs`, `jitterMs`, `packetLossRate`, `preserveFifoOrder`, `connectivity`): Existing `inFlight` deliveries remain unaffected unless `connectivity` becomes `"DISCONNECTED"` (fires `LINK_DISCONNECT` drop physics immediately). Monotonic `lastDeliverAtUs` preserved when `preserveFifoOrder: true`.
 6. **`ADD_FUTURE_FAULT` / `REMOVE_FUTURE_FAULT` / `MODIFY_FUTURE_FAULT`**: Rejects faults with `atTimeMs * 1000 < virtualTimeUs` or already-fired IDs (`PAST_MUTATION_REJECTED`). Uses `FaultSchedulerComponent` tracked pending event IDs to cancel or append safely.
 7. **`ADD_NODE` / `ADD_LINK`**: Registers new component with zero fabricated active/queue state, `generation = 1`, `availability = "HEALTHY"`, initial `MetricsCollector` baseline anchored at `virtualTimeUs`, `LinkDirectory` registration, and `(masterSeed, streamKey)` PRNG initialization.
-8. **`REMOVE_NODE` / `REMOVE_LINK`**: Validates post-batch graph validity (rejects leaving orphaned active routes/targets without atomic batch updates). Cancels all heap events targeting the removed entity, strips future scheduled faults for it, aborts in-flight packets on removed links / active slots & queued requests inside removed nodes with explicit trace events (`BRANCH_MUTATION_ENTITY_REMOVED` / `BRANCH_MUTATION_PACKET_DROPPED`), updates `LinkDirectory`, and freezes removed node metrics at `virtualTimeUs` so upstream callers resolve deterministically via their configured `requestTimeoutMs`.
+8. **`REMOVE_NODE` / `REMOVE_LINK`**: Validates post-batch graph validity (rejects leaving orphaned active routes/targets without atomic batch updates, including scrubbing deleted replicas from Primary `replicaIds` and App Server `downstreamReadTargets` cleanly). Cancels all heap events targeting the removed entity, strips future scheduled faults for it, aborts in-flight packets on removed links / active slots & queued requests inside removed nodes with explicit trace events (`BRANCH_MUTATION_ENTITY_REMOVED` / `BRANCH_MUTATION_PACKET_DROPPED`), updates `LinkDirectory`, and freezes removed node metrics at `virtualTimeUs` so upstream callers resolve deterministically via their configured `requestTimeoutMs`.
+9. **`UPDATE_REPLICATION_POLICY` (`v0.3.0`):** Counterfactually updates `replicated_primary` parameters (`replicationMode`, `writeAckPolicy`, `requiredSyncReplicas`, `standbyAckStage`, `writeAckTimeoutMs`, `replicationDelayMs`, `replicationBatchSize`, `catchupIntervalMs`) via `validateReplicationPolicyConfig()`. Preserves existing log `(epoch, lsn)` identities, pre-fork `primaryDurableAtWrite` flags, and pending ack entries intact (`Correction #7`) without retroactively rewriting past guarantees.
+10. **`UPDATE_READ_CONSISTENCY` (`v0.3.0`):** Counterfactually updates `client.operationConsistency`, `app_server.readRoutingPolicy` / `downstreamWriteTargetId` / `downstreamReadTargets`, or `replicated_replica.defaultReadConsistency` / `consistencyViolationBehavior` atomically on the forked timeline.
 
 ---
 

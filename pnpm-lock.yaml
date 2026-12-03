@@ -283,6 +283,9 @@ importers:
       '@paradox/metrics':
         specifier: workspace:*
         version: link:../metrics
+      '@paradox/protocols':
+        specifier: workspace:*
+        version: link:../protocols
       '@paradox/schema':
         specifier: workspace:*
         version: link:../schema
