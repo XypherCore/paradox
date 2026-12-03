@@ -8,6 +8,18 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added / Changed (`v0.3.0` — Replication on `release/v0.3.0`, Phase P3.3 `@paradox/schema` `1.1.0` & `@paradox/branching`)
+- **`@paradox/schema` (`1.1.0` Replication Schema, Validation & Shared Hydrator):**
+  - Widened `ExperimentDefinitionV1Schema.schemaVersion` to accept `"1.0.0" | "1.1.0"` (`EXPERIMENT_SCHEMA_VERSION_1_1 = "1.1.0"`, `EXPERIMENT_SCHEMA_VERSIONS = ["1.0.0", "1.1.0"]`, `REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.4.0"`) while preserving exact `"1.0.0"` Genesis/Divergence canonical hashes.
+  - Added strict Zod schemas (`ReplicatedPrimaryConfigSchema`, `ReplicatedPrimaryNodeSchema`, `ReplicatedReplicaConfigSchema`, `ReplicatedReplicaNodeSchema`, `ReplicationConsistencyModeSchema`, `AppReadRoutingPolicySchema`) and optional replication fields on `client` / `app_server`.
+  - Extended `validateExperiment` to require `"1.1.0"` and `>=0.3.0` `engineCompatibility` for replication nodes/fields (`REPLICATION_REQUIRES_SCHEMA_1_1`, `INCOMPATIBLE_REPLICATION_ENGINE_METADATA`), verify primary↔replica bidirectional links and reciprocal membership (`PRIMARY_REPLICA_MISMATCH`), forbid direct writes to replicas (`INVALID_WRITE_TARGET_KIND`), map `validateReplicationPolicyConfig` failures to structured issues (`CONSENSUS_REQUIRED_FOR_RECOVERY`, `INVALID_REPLICATION_CONFIG`), and register `ReplicationConsistencyMonitor` inside `hydrateExperiment` only when replication features or schema `"1.1.0"` are active.
+  - Exported shared `createNodeComponent()` from `hydrator.ts` for DRY node instantiation across initial hydration and dynamic branching.
+- **`@paradox/branching` (Snapshot `v2`, Counterfactual Replication Mutations & Comparative Analytics):**
+  - Extended `SimulationSnapshotV2` (`experimentSchemaVersion` `"1.0.0" | "1.1.0"`), `WorkspaceBundleV2` Zod schemas (`bundle-schema.ts`), and `BranchOutcomeSummary` (`replicationSummary`, `maxReplicaLagEntries` via `extractReplicationStats()`).
+  - Added `UPDATE_REPLICATION_POLICY` and `UPDATE_READ_CONSISTENCY` to `BranchMutation` (`mutations.ts`) plus replication-aware `ADD_NODE` / `REMOVE_NODE` syncing `replicaIds` and `downstreamReadTargets` cleanly; preserved historical log entries/durability flags verbatim without retroactive fabrication (`Correction #7`), cleared stale `requiredSyncReplicas` on `ASYNC` downgrades, and rejected invalid policy combinations atomically.
+  - Added `BranchReplicationComparison` (`BranchComparisonReport.replication`) across `compareBranches` and sliced `createBranchComparisonSession` (comparing `expectedStaleReads`, session anomalies, enforced violations, `ackedWritesLost`, and peak replica lag deltas while cleanly omitting `replication` on `"1.0.0"` non-replication runs).
+  - Updated Studio node/template exhaustive switches (`InfrastructureNode.tsx`, `topology-templates.ts`, `NodeConfigForm.tsx`) for workspace compilation cleanly pending `P3.4` UI; verified `33/33` Vitest files (`93/93` tests including `2` `@paradox/schema` `"1.1.0"` suites and `5` `@paradox/branching` replication suites) and `11/11` Playwright Chromium E2E tests.
+
 ### Added / Changed (`v0.3.0` — Replication on `release/v0.3.0`, Phase P3.2 `@paradox/protocols`)
 - **`@paradox/protocols` (Tenth Workspace Package — Layer 3 Acyclic Engine):**
   - Added pure-ES2022 fixed-primary replication & consistency package (`@paradox/protocols@0.3.0`, `"private": true`, zero external dependencies) enforcing strict ESLint simulation determinism rules.

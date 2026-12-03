@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-03  
-**Active Version:** `v0.3.0` — Replication (`release/v0.3.0` — Active, Phase P3.2)  
+**Active Version:** `v0.3.0` — Replication (`release/v0.3.0` — Active, Phase P3.3)  
 **Active Branch:** `release/v0.3.0`  
 **Repository Baseline:** `v0.2.0` (Divergence) merged & tagged on `main` (`497bac3`, tag `v0.2.0`); `release/v0.3.0` created cleanly from `main`.
 
@@ -14,7 +14,7 @@
 | **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main` (`590e341`). |
 | **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Merged & Tagged (`v0.1.0` @ `3d284eb`)** | PR #1 merged cleanly; verified `23/23` Vitest (`53/53` tests) and `7/7` E2E on `main`. |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Merged & Tagged (`v0.2.0` @ `497bac3`)** | PR #2 merged cleanly; verified `28/28` Vitest (`71/71` tests) & `10/10` Chromium E2E; see [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md). |
-| **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Active (Phase P3.2 Complete — Pending Review)** | Branched off `497bac3` (`v0.2.0`); P3.1 hardened (`5bfb1d1`) and P3.2 (`@paradox/protocols` replication & consistency engines) complete; awaiting P3.2 review before P3.3. |
+| **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Active (Phase P3.3 Complete — Pending Review)** | Branched off `497bac3` (`v0.2.0`); P3.1 (`5bfb1d1`), P3.2 (`49a8f62`), and P3.3 (`@paradox/schema` `1.1.0` & `@paradox/branching` replication integration) complete; awaiting P3.3 review before P3.4. |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination & Consensus | **Provisional** | Depends on `v0.4.0` and explicit design approval. |
 
@@ -22,7 +22,19 @@
 
 ## Active Milestone Log: `v0.3.0` (`release/v0.3.0` — Replication)
 
-### Phase P3.2 — `@paradox/protocols` Replication State Machines & Consistency Models (`Complete — Pending Code Review`)
+### Phase P3.3 — `@paradox/schema` `1.1.0` & `@paradox/branching` Replication Integration (`Complete — Pending Code Review`)
+- [x] **Package Dependencies & Workspace Build Wiring:** Added `@paradox/protocols` (`"workspace:*"`) and TypeScript project references cleanly into `@paradox/schema` and `@paradox/branching` while keeping the 10-package DAG acyclic and zero external dependencies added (`pnpm-lock.yaml` updated via `pnpm install --offline`).
+- [x] **Schema `1.1.0`, Validation & Shared Hydrator (`@paradox/schema`):**
+  - Added `EXPERIMENT_SCHEMA_VERSION_1_1 = "1.1.0"`, `EXPERIMENT_SCHEMA_VERSIONS`, `REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.4.0"`, `ReplicatedPrimaryConfigSchema`, `ReplicatedReplicaConfigSchema`, `ReplicationConsistencyModeSchema`, and `AppReadRoutingPolicySchema` while preserving exact `"1.0.0"` non-replication hashes and behavior.
+  - Extended `validateExperiment()` (`REPLICATION_REQUIRES_SCHEMA_1_1`, `INCOMPATIBLE_REPLICATION_ENGINE_METADATA`, `INVALID_WRITE_TARGET_KIND`, `PRIMARY_REPLICA_MISMATCH`, missing primary↔replica physical link checks, split read-routing checks, `CONSENSUS_REQUIRED_FOR_RECOVERY`, `INVALID_REPLICATION_CONFIG`), exported shared `createNodeComponent()` for DRY hydration, and conditioned `ReplicationConsistencyMonitor` attachment cleanly on schema `"1.1.0"` or replication node presence.
+- [x] **Branching, Mutations & Replication Comparison (`@paradox/branching` + Studio Switch Compatibility):**
+  - Extended `SimulationSnapshotV2` (`experimentSchemaVersion` `"1.0.0" | "1.1.0"`), `WorkspaceBundleV2` Zod schemas (`bundle-schema.ts`), and `BranchOutcomeSummary` (`replicationSummary`, `maxReplicaLagEntries` via `extractReplicationStats()`).
+  - Implemented `UPDATE_REPLICATION_POLICY` and `UPDATE_READ_CONSISTENCY` branch mutations plus replication-aware `ADD_NODE` / `REMOVE_NODE` synchronization (`replicaIds`, `downstreamReadTargets`, live catch-up from LSN 1, atomic batch rollback on contradictory policies, stale `requiredSyncReplicas` cleanup, and non-retroactive historical log/durability preservation per Correction `#7`), updated Studio exhaustive node switches temporarily ahead of `P3.4`, and extended `compareBranches` + sliced `createBranchComparisonSession` with `BranchComparisonReport.replication` (cleanly omitted on `"1.0.0"` runs).
+- [x] **Verification:** Clean `pnpm install --frozen-lockfile --offline`, `pnpm build` (all 10 workspace packages, zero `.js.map` in `packages/studio/dist/`), `pnpm typecheck`, `pnpm lint` (0 errors/warnings), `pnpm test` (`33/33` files, `93/93` tests including `packages/schema/tests/replication-schema.test.ts` and `packages/branching/tests/replication-branching.test.ts`), and `pnpm test:e2e` (`11/11` Playwright Chromium E2E tests) all passed cleanly.
+- [x] **Known limitations / deviations at P3.3:** Studio replication inspector controls (`ReplicatedPrimary` / `ReplicatedReplica` forms, `Replication Lag` & `Consistency Matrix` visualizations, `ForkMutateModal` replication policy forms, topology templates, and `PROTOCOL_MODEL_DOCS` modal mapping) remain stubbed cleanly to `database` docs until `P3.4`; replication labs (`05`–`11`), replication E2E specs, GitHub Actions CI, and `v0.3.0` release verification reports belong to `P3.5`.
+- **Next Gate:** Maintainer code review and approval of Phase P3.3 (`release/v0.3.0`) before beginning Phase P3.4 (PARADOX Studio Replication Workbench).
+
+### Phase P3.2 — `@paradox/protocols` Replication State Machines & Consistency Models (`Complete — Approved @ 49a8f62`)
 - [x] **Tenth Workspace Package (`@paradox/protocols`, Acyclic Layer 3):** Created `packages/protocols` (`core/trace/metrics/faults -> components -> protocols -> schema -> branching -> labs -> studio`, `"private": true`, zero external dependencies, pure-simulation ESLint rules in `eslint.config.mjs`, `"types": []`), linked cleanly in `pnpm-lock.yaml` offline.
 - [x] **Core & Component Extensions (`@paradox/core`, `@paradox/components`):**
   - Extended `@paradox/components` (`NetworkEnvelope.meta`, `REPL_APPEND_REQ | REPL_APPEND_ACK | REPL_NACK_GAP | REPL_FORWARD_READ | REPL_FORWARD_RESP`, `ClientWorkloadComponent` key/session watermarks captured at dispatch time + non-intrusive optional snapshot fields preserving `v0.1.0`/`v0.2.0` hashes, `ApplicationServerComponent` `readRoutingPolicy` `PRIMARY_ONLY | REPLICAS_ROUND_ROBIN | PRIMARY_AND_REPLICAS_RR | SESSION_STICKY_REPLICA`, and `LoadBalancerComponent` meta propagation).
@@ -33,7 +45,7 @@
   - Implemented `ReplicationConsistencyMonitor` separating `expectedStaleReads`, weak-mode `observedSessionAnomalies`, enforced contract violations (`readYourWrites`, `monotonicReads`, `primaryLocalRead`, `consistentPrefix`), and `ackedWritesLost` across full deterministic `snapshot()` / `restore()`.
 - [x] **Verification:** Clean `pnpm install --frozen-lockfile --offline`, `pnpm build` (zero `.js.map` source maps in `packages/studio/dist/`), `pnpm typecheck`, `pnpm lint` (0 errors/warnings), `pnpm test` (`31/31` files, `86/86` tests including `12/12` adversarial policy, timeout, packet-loss/OOO, epoch recovery, consistency violation/counterexample, and 3x snapshot/restore parity tests in `@paradox/protocols`), and `pnpm test:e2e` (`11/11` Playwright Chromium E2E tests) all passed cleanly.
 - [x] **Known limitations / deviations at P3.2:** Schema `"1.1.0"` replication validation/hydration + `branching` replication mutation/comparison integration belong to `P3.3`; Studio replication canvas/inspector/monitor UI belongs to `P3.4`; replication preview labs (`05`–`11`), replication E2E journeys, GitHub Actions CI, and updated `v0.3.0` release verification docs belong to `P3.5`; fixed-primary log reconciliation only (`AUTO_FAILOVER` / replica promotion requires consensus, deferred to `v0.5.0`).
-- **Next Gate:** Maintainer code review and approval of Phase P3.2 (`release/v0.3.0`) before beginning Phase P3.3 (`@paradox/schema` `1.1.0` & `@paradox/branching`).
+- **Gate Resolution:** Approved; proceeded to Phase P3.3 (`@paradox/schema` `1.1.0` & `@paradox/branching`).
 
 ### Phase P3.1 — Baseline Hardening, Bug Fixes & Digest Remediation (`Complete — Approved @ 5bfb1d1`)
 - [x] **ADRs & Documentation Synchronization:** Added `DEC-020`–`DEC-026` & resolved `UQ-006`–`UQ-011` in [`docs/DECISIONS.md`](./DECISIONS.md) (encoding all 11 mandatory architectural corrections); corrected `v0.2.0` documentation drift (`maxBranchesPerExperiment = 16` / `32` hard cap, `6,000 ms` / `10,000 ms` watchdogs, exact 12 `BranchMutation` kinds, `v0.2.0` merged status @ `497bac3`, `>=0.1.0 <0.4.0` engine range).

@@ -5,7 +5,28 @@ import { z } from "zod";
 z.config({ jitless: true });
 
 export const EXPERIMENT_SCHEMA_VERSION = "1.0.0" as const;
+export const EXPERIMENT_SCHEMA_VERSION_1_1 = "1.1.0" as const;
+export const EXPERIMENT_SCHEMA_VERSIONS = [
+  EXPERIMENT_SCHEMA_VERSION,
+  EXPERIMENT_SCHEMA_VERSION_1_1
+] as const;
+export type ExperimentSchemaVersion = (typeof EXPERIMENT_SCHEMA_VERSIONS)[number];
 export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.4.0" as const;
+export const REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.4.0" as const;
+
+export const ReplicationConsistencyModeSchema = z.enum([
+  "EVENTUAL",
+  "MONOTONIC_READS",
+  "READ_YOUR_WRITES",
+  "PRIMARY_LOCAL_READ"
+]);
+
+export const AppReadRoutingPolicySchema = z.enum([
+  "PRIMARY_ONLY",
+  "REPLICAS_ROUND_ROBIN",
+  "PRIMARY_AND_REPLICAS_RR",
+  "SESSION_STICKY_REPLICA"
+]);
 
 const NonEmptyId = z.string().trim().min(1).max(128);
 const FiniteNonNegative = z.number().finite().min(0);
@@ -66,7 +87,10 @@ export const ClientConfigSchema = z.strictObject({
     .optional(),
   maxRequests: z.number().int().min(1).max(HARD_RESOURCE_CEILINGS.maxSimulationEvents).optional(),
   requestTimeoutMs: FinitePositive,
-  readRatio: z.number().finite().min(0).max(1).default(0.8)
+  readRatio: z.number().finite().min(0).max(1).default(0.8),
+  keySpaceSize: z.number().int().min(1).max(10_000).optional(),
+  sessionCount: z.number().int().min(1).max(1_000).optional(),
+  operationConsistency: ReplicationConsistencyModeSchema.optional()
 });
 
 export const LoadBalancerConfigSchema = z.strictObject({
@@ -88,7 +112,10 @@ export const ApplicationServerConfigSchema = z.strictObject({
   maxConcurrency: z.number().int().min(1).max(10_000),
   maxQueueDepth: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxQueueDepthPerComponent),
   downstreamTargetId: NonEmptyId.optional(),
-  downstreamTimeoutMs: FinitePositive.optional()
+  downstreamTimeoutMs: FinitePositive.optional(),
+  downstreamWriteTargetId: NonEmptyId.optional(),
+  downstreamReadTargets: z.array(NonEmptyId).min(1).max(HARD_RESOURCE_CEILINGS.maxNodes).optional(),
+  readRoutingPolicy: AppReadRoutingPolicySchema.optional()
 });
 
 export const DatabaseConfigSchema = z.strictObject({
@@ -97,6 +124,44 @@ export const DatabaseConfigSchema = z.strictObject({
   latencyJitterMs: FiniteNonNegative.optional(),
   maxConnections: z.number().int().min(1).max(10_000),
   maxQueueDepth: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxQueueDepthPerComponent)
+});
+
+export const ReplicatedPrimaryConfigSchema = z.strictObject({
+  replicaIds: z.array(NonEmptyId).max(HARD_RESOURCE_CEILINGS.maxNodes),
+  replicationMode: z.enum(["ASYNC", "SEMI_SYNC", "SYNC_ALL"]),
+  writeAckPolicy: z.enum(["LEADER_ONLY", "SYNC_QUORUM", "SYNC_ALL"]),
+  requiredSyncReplicas: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxNodes).optional(),
+  standbyAckStage: z.enum(["LOG_RECEIVED", "APPLIED"]).default("APPLIED"),
+  writeAckTimeoutMs: FinitePositive.optional(),
+  writeTimeoutBehavior: z.string().trim().min(1).max(64).default("RETURN_TIMEOUT_KEEP_LOCAL"),
+  crashDurabilityMode: z.enum(["DURABLE_WAL", "VOLATILE_TAIL_LOSS"]).default("DURABLE_WAL"),
+  recoveryPolicy: z.string().trim().min(1).max(64).default("FIXED_LEADER_LOG_RECONCILE"),
+  readLatencyMs: FiniteNonNegative,
+  writeLatencyMs: FiniteNonNegative,
+  latencyJitterMs: FiniteNonNegative.optional(),
+  maxConnections: z.number().int().min(1).max(10_000),
+  maxQueueDepth: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxQueueDepthPerComponent),
+  replicationDelayMs: FiniteNonNegative.optional(),
+  replicationBatchSize: z.number().int().min(1).max(1_000).optional(),
+  catchupIntervalMs: FinitePositive.optional(),
+  maxLogEntries: z.number().int().min(1).max(200_000).optional(),
+  walFlushIntervalMs: FinitePositive.optional()
+});
+
+export const ReplicatedReplicaConfigSchema = z.strictObject({
+  primaryId: NonEmptyId,
+  applyLatencyMs: FiniteNonNegative,
+  applyJitterMs: FiniteNonNegative.optional(),
+  readLatencyMs: FiniteNonNegative,
+  maxConnections: z.number().int().min(1).max(10_000),
+  maxQueueDepth: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxQueueDepthPerComponent),
+  maxOutOfOrderBuffer: z.number().int().min(1).max(10_000).optional(),
+  crashPersistence: z.enum(["PERSISTENT_KV", "VOLATILE_RESET"]).default("PERSISTENT_KV"),
+  defaultReadConsistency: ReplicationConsistencyModeSchema.default("EVENTUAL"),
+  consistencyViolationBehavior: z
+    .enum(["SERVE_ANYWAY", "FAIL_UNMET_503", "WAIT_FOR_LSN", "FORWARD_TO_PRIMARY"])
+    .default("SERVE_ANYWAY"),
+  waitForLsnTimeoutMs: FinitePositive.optional()
 });
 
 export const ClientNodeSchema = z.strictObject({
@@ -131,11 +196,29 @@ export const DatabaseNodeSchema = z.strictObject({
   config: DatabaseConfigSchema
 });
 
+export const ReplicatedPrimaryNodeSchema = z.strictObject({
+  id: NonEmptyId,
+  kind: z.literal("replicated_primary"),
+  label: z.string().trim().min(1).max(120),
+  position: PositionSchema,
+  config: ReplicatedPrimaryConfigSchema
+});
+
+export const ReplicatedReplicaNodeSchema = z.strictObject({
+  id: NonEmptyId,
+  kind: z.literal("replicated_replica"),
+  label: z.string().trim().min(1).max(120),
+  position: PositionSchema,
+  config: ReplicatedReplicaConfigSchema
+});
+
 export const NodeSchema = z.discriminatedUnion("kind", [
   ClientNodeSchema,
   LoadBalancerNodeSchema,
   ApplicationServerNodeSchema,
-  DatabaseNodeSchema
+  DatabaseNodeSchema,
+  ReplicatedPrimaryNodeSchema,
+  ReplicatedReplicaNodeSchema
 ]);
 
 export const LinkDirectionConfigSchema = z.strictObject({
@@ -223,7 +306,7 @@ export const RecordedCommandSchema = z.strictObject({
 });
 
 export const ExperimentDefinitionV1Schema = z.strictObject({
-  schemaVersion: z.literal(EXPERIMENT_SCHEMA_VERSION),
+  schemaVersion: z.enum(EXPERIMENT_SCHEMA_VERSIONS),
   engineCompatibility: z.string().trim().min(1).max(64).default(SUPPORTED_ENGINE_COMPATIBILITY),
   metadata: ExperimentMetadataSchema,
   seed: z.union([z.string().min(1).max(256), z.number().int()]),
@@ -236,6 +319,7 @@ export const ExperimentDefinitionV1Schema = z.strictObject({
 });
 
 export type ExperimentDefinitionV1 = z.infer<typeof ExperimentDefinitionV1Schema>;
+export type ExperimentDefinition = ExperimentDefinitionV1;
 export type ExperimentNode = z.infer<typeof NodeSchema>;
 export type ExperimentLink = z.infer<typeof NetworkLinkSchema>;
 export type LinkDirectionConfig = z.infer<typeof LinkDirectionConfigSchema>;
@@ -243,4 +327,6 @@ export type ClientNode = z.infer<typeof ClientNodeSchema>;
 export type LoadBalancerNode = z.infer<typeof LoadBalancerNodeSchema>;
 export type ApplicationServerNode = z.infer<typeof ApplicationServerNodeSchema>;
 export type DatabaseNode = z.infer<typeof DatabaseNodeSchema>;
+export type ReplicatedPrimaryNode = z.infer<typeof ReplicatedPrimaryNodeSchema>;
+export type ReplicatedReplicaNode = z.infer<typeof ReplicatedReplicaNodeSchema>;
 export type ExperimentScheduledFault = z.infer<typeof ScheduledFaultSchema>;

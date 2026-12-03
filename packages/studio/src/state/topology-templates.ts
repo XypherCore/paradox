@@ -114,6 +114,56 @@ export function createDefaultNode(
         }
       };
     }
+    case "replicated_primary": {
+      const id = nextUniqueId("primary", existingIds);
+      const replicas = existingNodes.filter((n) => n.kind === "replicated_replica").map((n) => n.id);
+      return {
+        id,
+        kind: "replicated_primary",
+        label: `Primary DB ${id.replace("primary-", "#")}`,
+        position: defaultPos,
+        config: {
+          replicaIds: replicas,
+          replicationMode: "ASYNC",
+          writeAckPolicy: "LEADER_ONLY",
+          standbyAckStage: "APPLIED",
+          writeTimeoutBehavior: "RETURN_TIMEOUT_KEEP_LOCAL",
+          crashDurabilityMode: "DURABLE_WAL",
+          recoveryPolicy: "FIXED_LEADER_LOG_RECONCILE",
+          readLatencyMs: 5,
+          writeLatencyMs: 12,
+          latencyJitterMs: 2,
+          maxConnections: 16,
+          maxQueueDepth: 32,
+          replicationDelayMs: 5,
+          replicationBatchSize: 16,
+          catchupIntervalMs: 50
+        }
+      };
+    }
+    case "replicated_replica": {
+      const id = nextUniqueId("replica", existingIds);
+      const firstPrimary = existingNodes.find((n) => n.kind === "replicated_primary");
+      return {
+        id,
+        kind: "replicated_replica",
+        label: `Read Replica ${id.replace("replica-", "#")}`,
+        position: defaultPos,
+        config: {
+          primaryId: firstPrimary?.id ?? "primary-1",
+          applyLatencyMs: 5,
+          applyJitterMs: 1,
+          readLatencyMs: 5,
+          maxConnections: 16,
+          maxQueueDepth: 32,
+          maxOutOfOrderBuffer: 64,
+          crashPersistence: "PERSISTENT_KV",
+          defaultReadConsistency: "EVENTUAL",
+          consistencyViolationBehavior: "SERVE_ANYWAY",
+          waitForLsnTimeoutMs: 250
+        }
+      };
+    }
   }
 }
 

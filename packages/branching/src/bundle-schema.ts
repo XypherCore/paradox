@@ -1,11 +1,13 @@
 import { PARADOX_CORE_VERSION, PARADOX_SNAPSHOT_FORMAT_VERSION, ParadoxError } from "@paradox/core";
 import {
-  EXPERIMENT_SCHEMA_VERSION,
+  AppReadRoutingPolicySchema,
+  EXPERIMENT_SCHEMA_VERSIONS,
   ExperimentDefinitionV1Schema,
   FaultDirectionSchema,
   LinkDirectionConfigSchema,
   NetworkLinkSchema,
   NodeSchema,
+  ReplicationConsistencyModeSchema,
   ScheduledFaultSchema,
   safeParseExperimentJson,
   validateExperiment,
@@ -112,6 +114,28 @@ export const BranchMutationSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("REMOVE_LINK"),
     targetId: NonEmptyId
+  }),
+  z.strictObject({
+    kind: z.literal("UPDATE_REPLICATION_POLICY"),
+    targetId: NonEmptyId,
+    replicationMode: z.enum(["ASYNC", "SEMI_SYNC", "SYNC_ALL"]).optional(),
+    writeAckPolicy: z.enum(["LEADER_ONLY", "SYNC_QUORUM", "SYNC_ALL"]).optional(),
+    requiredSyncReplicas: z.number().int().min(0).max(1_000).optional(),
+    standbyAckStage: z.enum(["LOG_RECEIVED", "APPLIED"]).optional(),
+    writeAckTimeoutMs: z.number().finite().gt(0).optional(),
+    replicationDelayMs: z.number().finite().min(0).optional()
+  }),
+  z.strictObject({
+    kind: z.literal("UPDATE_READ_CONSISTENCY"),
+    targetId: NonEmptyId,
+    defaultReadConsistency: ReplicationConsistencyModeSchema.optional(),
+    consistencyViolationBehavior: z
+      .enum(["SERVE_ANYWAY", "FAIL_UNMET_503", "WAIT_FOR_LSN", "FORWARD_TO_PRIMARY"])
+      .optional(),
+    operationConsistency: ReplicationConsistencyModeSchema.optional(),
+    readRoutingPolicy: AppReadRoutingPolicySchema.optional(),
+    downstreamWriteTargetId: NonEmptyId.optional(),
+    downstreamReadTargets: z.array(NonEmptyId).min(1).max(1_000).optional()
   })
 ]);
 
@@ -126,7 +150,7 @@ const BranchMutationRecordSchema = z.strictObject({
 const SimulationSnapshotV2Schema = z.strictObject({
   snapshotFormatVersion: z.literal(PARADOX_SNAPSHOT_FORMAT_VERSION),
   engineVersion: z.string().min(1),
-  experimentSchemaVersion: z.literal(EXPERIMENT_SCHEMA_VERSION),
+  experimentSchemaVersion: z.enum(EXPERIMENT_SCHEMA_VERSIONS),
   integrity: z.strictObject({
     algorithm: z.literal("SHA-256"),
     snapshotDigest: Sha256HexSchema

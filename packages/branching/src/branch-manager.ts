@@ -8,7 +8,7 @@ import {
 } from "@paradox/schema";
 import type { CheckpointManager } from "./checkpoint-manager.js";
 import { applyBranchMutationBatch } from "./mutations.js";
-import { verifyAndRestoreSnapshotV2 } from "./snapshot-v2.js";
+import { extractReplicationStats, verifyAndRestoreSnapshotV2 } from "./snapshot-v2.js";
 import { buildForkBoundary, type TraceLineageStore } from "./trace-lineage.js";
 import {
   BRANCHING_LIMITS,
@@ -217,12 +217,19 @@ export class BranchManager {
 
     let outcomeSummary: BranchOutcomeSummary | undefined = branch.outcomeSummary;
     if (status === "COMPLETED_BY_CONDITION" || status === "ABORTED_LIMIT_EXCEEDED") {
+      const repStats = extractReplicationStats(sim);
       outcomeSummary = {
         status,
         endTimeUs: virtualTimeUs,
         eventsProcessed,
         canonicalStateHash: sim.engine.getCanonicalStateHash(),
-        metrics: deepCloneJson(sim.metrics.getSummary(virtualTimeUs))
+        metrics: deepCloneJson(sim.metrics.getSummary(virtualTimeUs)),
+        ...(repStats
+          ? {
+              replicationSummary: repStats.summary,
+              maxReplicaLagEntries: repStats.maxReplicaLagEntries
+            }
+          : {})
       };
     }
 

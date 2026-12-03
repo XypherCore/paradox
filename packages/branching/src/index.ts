@@ -27,6 +27,8 @@ export {
   type BranchComparisonReport,
   type BranchComparisonSession,
   type BranchComparisonWarning,
+  type BranchReplicationComparison,
+  type BranchReplicationEntry,
   type CompareBranchesInput,
   type ComparisonMetricSummary,
   type ComparisonObservationWindow,

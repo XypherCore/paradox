@@ -36,7 +36,9 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
           type="button"
           className="btn btn-sm"
           onClick={() => {
-            openModelDocs(node.kind);
+            openModelDocs(
+              node.kind === "replicated_primary" || node.kind === "replicated_replica" ? "database" : node.kind
+            );
           }}
         >
           Model Docs

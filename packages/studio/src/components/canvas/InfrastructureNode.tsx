@@ -22,6 +22,10 @@ function kindLabel(kind: ExperimentNode["kind"]): string {
       return "APP SERVER";
     case "database":
       return "DATABASE";
+    case "replicated_primary":
+      return "PRIMARY DB";
+    case "replicated_replica":
+      return "READ REPLICA";
   }
 }
 

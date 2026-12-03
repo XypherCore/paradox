@@ -7,6 +7,7 @@ import {
   type SimTimeUs
 } from "@paradox/core";
 import type { ComponentMetricSummary, MetricsSnapshot, TimeSeriesPoint } from "@paradox/metrics";
+import type { ReplicationConsistencySummary } from "@paradox/protocols";
 import {
   hydrateExperiment,
   type ExperimentDefinitionV1,
@@ -21,6 +22,11 @@ import {
 } from "@paradox/trace";
 import type { BranchManager } from "./branch-manager.js";
 import type { CheckpointManager } from "./checkpoint-manager.js";
+import {
+  extractReplicationStats,
+  verifyAndRestoreSnapshotV2,
+  type ExtractedReplicationStats
+} from "./snapshot-v2.js";
 import type { TraceLineageStore } from "./trace-lineage.js";
 import type {
   BranchMutationRecord,
@@ -133,6 +139,31 @@ export interface BranchComparisonWarning {
   readonly message: string;
 }
 
+export interface BranchReplicationEntry {
+  readonly summary: ReplicationConsistencySummary;
+  readonly maxReplicaLagEntries: number;
+}
+
+export interface BranchReplicationComparison {
+  readonly branchA: BranchReplicationEntry | null;
+  readonly branchB: BranchReplicationEntry | null;
+  readonly deltas: {
+    readonly writesCommittedDelta: number | null;
+    readonly writesAcknowledgedDelta: number | null;
+    readonly writeAckTimeoutsDelta: number | null;
+    readonly uncertainTimeoutsDelta: number | null;
+    readonly expectedStaleReadsDelta: number | null;
+    readonly observedRywAnomaliesDelta: number | null;
+    readonly observedMonotonicAnomaliesDelta: number | null;
+    readonly enforcedRywViolationsDelta: number | null;
+    readonly enforcedMonotonicViolationsDelta: number | null;
+    readonly enforcedPrimaryLocalReadViolationsDelta: number | null;
+    readonly consistentPrefixViolationsDelta: number | null;
+    readonly ackedWritesLostDelta: number | null;
+    readonly maxReplicaLagEntriesDelta: number | null;
+  };
+}
+
 export interface BranchComparisonReport {
   readonly experimentId: string;
   readonly windowMode: ComparisonObservationWindow;
@@ -162,6 +193,7 @@ export interface BranchComparisonReport {
     readonly componentDeltas: readonly ComponentComparisonDelta[];
     readonly failureReasons: readonly FailureReasonDelta[];
   };
+  readonly replication?: BranchReplicationComparison;
   readonly timeSeriesOverlay: readonly ComparisonTimeSeriesPoint[];
   readonly firstDivergence: TraceDivergenceSummary | null;
   readonly firstOperationalDivergence: TraceDivergenceSummary | null;
@@ -198,6 +230,7 @@ interface ResolvedBranchTerminal {
   readonly eventsProcessed: number;
   readonly canonicalStateHash: string;
   readonly metrics: MetricsSnapshot;
+  readonly replicationStats?: ExtractedReplicationStats | undefined;
   readonly liveSim?: HydratedSimulation;
 }
 
@@ -338,7 +371,8 @@ function findBestCheckpointForHorizon(
 function resolveBranchTerminal(
   branch: ExperimentBranch,
   hydratedBranches: ReadonlyMap<string, HydratedSimulation> | undefined,
-  checkpointManager: CheckpointManager
+  checkpointManager: CheckpointManager,
+  hydrateOptions?: HydrateOptions
 ): ResolvedBranchTerminal {
   const live = hydratedBranches?.get(branch.branchId);
   if (live) {
@@ -350,31 +384,46 @@ function resolveBranchTerminal(
       eventsProcessed: live.engine.getEventsProcessed(),
       canonicalStateHash: live.engine.getCanonicalStateHash(),
       metrics: deepCloneJson(live.metrics.getSummary(endTimeUs)),
+      replicationStats: extractReplicationStats(live),
       liveSim: live
     };
   }
 
   if (branch.outcomeSummary) {
+    const replicationStats =
+      branch.outcomeSummary.replicationSummary !== undefined
+        ? {
+            summary: deepCloneJson(branch.outcomeSummary.replicationSummary),
+            maxReplicaLagEntries: branch.outcomeSummary.maxReplicaLagEntries ?? 0
+          }
+        : undefined;
     return {
       branch,
       status: branch.outcomeSummary.status,
       endTimeUs: branch.outcomeSummary.endTimeUs,
       eventsProcessed: branch.outcomeSummary.eventsProcessed,
       canonicalStateHash: branch.outcomeSummary.canonicalStateHash,
-      metrics: deepCloneJson(branch.outcomeSummary.metrics)
+      metrics: deepCloneJson(branch.outcomeSummary.metrics),
+      replicationStats
     };
   }
 
   if (branch.headCheckpointId) {
     const head = checkpointManager.getCheckpoint(branch.headCheckpointId);
     if (head && head.metricsSummary) {
+      let replicationStats: ExtractedReplicationStats | undefined;
+      if (head.snapshot.effectiveConfig.schemaVersion === "1.1.0") {
+        const restored = verifyAndRestoreSnapshotV2(head.snapshot, hydrateOptions);
+        replicationStats = extractReplicationStats(restored);
+      }
       return {
         branch,
         status: head.snapshot.kernelSnapshot.runStatus,
         endTimeUs: head.virtualTimeUs,
         eventsProcessed: head.eventsProcessed,
         canonicalStateHash: head.canonicalStateHash,
-        metrics: deepCloneJson(head.metricsSummary)
+        metrics: deepCloneJson(head.metricsSummary),
+        replicationStats
       };
     }
   }
@@ -699,6 +748,74 @@ function nullableDelta(a: number | null, b: number | null): number | null {
   return a !== null && b !== null ? b - a : null;
 }
 
+function buildReplicationComparison(
+  repA: ExtractedReplicationStats | undefined,
+  repB: ExtractedReplicationStats | undefined
+): BranchReplicationComparison | undefined {
+  if (!repA && !repB) {
+    return undefined;
+  }
+  const entryA: BranchReplicationEntry | null = repA
+    ? { summary: repA.summary, maxReplicaLagEntries: repA.maxReplicaLagEntries }
+    : null;
+  const entryB: BranchReplicationEntry | null = repB
+    ? { summary: repB.summary, maxReplicaLagEntries: repB.maxReplicaLagEntries }
+    : null;
+
+  return {
+    branchA: entryA,
+    branchB: entryB,
+    deltas: {
+      writesCommittedDelta: nullableDelta(repA?.summary.writesCommitted ?? null, repB?.summary.writesCommitted ?? null),
+      writesAcknowledgedDelta: nullableDelta(
+        repA?.summary.writesAcknowledged ?? null,
+        repB?.summary.writesAcknowledged ?? null
+      ),
+      writeAckTimeoutsDelta: nullableDelta(
+        repA?.summary.writeAckTimeouts ?? null,
+        repB?.summary.writeAckTimeouts ?? null
+      ),
+      uncertainTimeoutsDelta: nullableDelta(
+        repA?.summary.uncertainTimeoutsTotal ?? null,
+        repB?.summary.uncertainTimeoutsTotal ?? null
+      ),
+      expectedStaleReadsDelta: nullableDelta(
+        repA?.summary.expectedStaleReads ?? null,
+        repB?.summary.expectedStaleReads ?? null
+      ),
+      observedRywAnomaliesDelta: nullableDelta(
+        repA?.summary.observedSessionAnomalies.readYourWrites ?? null,
+        repB?.summary.observedSessionAnomalies.readYourWrites ?? null
+      ),
+      observedMonotonicAnomaliesDelta: nullableDelta(
+        repA?.summary.observedSessionAnomalies.monotonicReads ?? null,
+        repB?.summary.observedSessionAnomalies.monotonicReads ?? null
+      ),
+      enforcedRywViolationsDelta: nullableDelta(
+        repA?.summary.enforcedViolations.readYourWrites ?? null,
+        repB?.summary.enforcedViolations.readYourWrites ?? null
+      ),
+      enforcedMonotonicViolationsDelta: nullableDelta(
+        repA?.summary.enforcedViolations.monotonicReads ?? null,
+        repB?.summary.enforcedViolations.monotonicReads ?? null
+      ),
+      enforcedPrimaryLocalReadViolationsDelta: nullableDelta(
+        repA?.summary.enforcedViolations.primaryLocalRead ?? null,
+        repB?.summary.enforcedViolations.primaryLocalRead ?? null
+      ),
+      consistentPrefixViolationsDelta: nullableDelta(
+        repA?.summary.enforcedViolations.consistentPrefix ?? null,
+        repB?.summary.enforcedViolations.consistentPrefix ?? null
+      ),
+      ackedWritesLostDelta: nullableDelta(
+        repA?.summary.ackedWritesLost ?? null,
+        repB?.summary.ackedWritesLost ?? null
+      ),
+      maxReplicaLagEntriesDelta: nullableDelta(repA?.maxReplicaLagEntries ?? null, repB?.maxReplicaLagEntries ?? null)
+    }
+  };
+}
+
 interface PendingHorizonReplayTask {
   readonly slot: "A" | "B";
   readonly terminal: ResolvedBranchTerminal;
@@ -712,6 +829,7 @@ interface PendingHorizonReplayTask {
     readonly eventsProcessed: number;
     readonly canonicalStateHash: string;
     readonly metrics: MetricsSnapshot;
+    readonly replicationStats?: ExtractedReplicationStats | undefined;
     readonly rawTrace: RawBranchTraceInput;
   };
 }
@@ -730,8 +848,8 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
     );
   }
 
-  const termA = resolveBranchTerminal(branchA, input.hydratedBranches, input.checkpointManager);
-  const termB = resolveBranchTerminal(branchB, input.hydratedBranches, input.checkpointManager);
+  const termA = resolveBranchTerminal(branchA, input.hydratedBranches, input.checkpointManager, input.hydrateOptions);
+  const termB = resolveBranchTerminal(branchB, input.hydratedBranches, input.checkpointManager, input.hydrateOptions);
 
   const lcaCkpt = findLcaCheckpoint(branchA, branchB, input.branchManager, input.checkpointManager);
   const forkTimeUs = lcaCkpt?.virtualTimeUs ?? MIN_VIRTUAL_TIME_US;
@@ -842,6 +960,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       eventsProcessed: replaySim.engine.getEventsProcessed(),
       canonicalStateHash: replaySim.engine.getCanonicalStateHash(),
       metrics: deepCloneJson(replaySim.metrics.getSummary(horizonUs)),
+      replicationStats: extractReplicationStats(replaySim),
       rawTrace: {
         events: merged,
         forkBoundaries: input.branchManager.getForkBoundariesForBranch(task.terminal.branch.branchId),
@@ -1075,6 +1194,11 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
         "Comparison metrics summarize deterministic discrete-event simulations under configured parameters and must not be treated as production performance guarantees."
     });
 
+    const replication = buildReplicationComparison(
+      taskA ? taskA.result?.replicationStats : termA.replicationStats,
+      taskB ? taskB.result?.replicationStats : termB.replicationStats
+    );
+
     const maxOverlayMs = windowMode === "SHARED_HORIZON" ? usToMs(commonHorizonUs) : undefined;
     return {
       experimentId: branchA.experimentId,
@@ -1105,6 +1229,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
         componentDeltas,
         failureReasons
       },
+      ...(replication !== undefined ? { replication } : {}),
       timeSeriesOverlay: buildTimeSeriesOverlay(snapA.timeSeries, snapB.timeSeries, maxOverlayMs),
       firstDivergence,
       firstOperationalDivergence,
