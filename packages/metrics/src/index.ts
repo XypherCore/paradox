@@ -6,6 +6,7 @@ export {
   type LatencySummary,
   type MetricDefinition,
   type MetricsSnapshot,
+  type ResilienceSummaryView,
   type TimeSeriesPoint
 } from "./types.js";
 

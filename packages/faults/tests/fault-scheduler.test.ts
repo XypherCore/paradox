@@ -239,4 +239,86 @@ describe("@paradox/faults scheduler and directional payloads", () => {
       "f-3"
     ]);
   });
+
+  it("schedules and auto-restores CLOCK_SKEW, DISK_SLOW_IO, and DISK_FAILURE faults deterministically", () => {
+    const db = new FaultReceiver("db-1", "database");
+    const scheduler = new FaultSchedulerComponent([
+      {
+        id: "clock-1",
+        atTimeMs: 100,
+        type: "CLOCK_SKEW",
+        targetId: "db-1",
+        offsetMs: 400,
+        driftPpm: 500,
+        durationMs: 250
+      },
+      {
+        id: "slow-1",
+        atTimeMs: 150,
+        type: "DISK_SLOW_IO",
+        targetId: "db-1",
+        addedLatencyMs: 35,
+        ioScope: "ALL_IO",
+        durationMs: 200
+      },
+      {
+        id: "disk-fail-1",
+        atTimeMs: 500,
+        type: "DISK_FAILURE",
+        targetId: "db-1",
+        mode: "FAIL_WRITES",
+        durationMs: 150
+      }
+    ]);
+
+    const engine = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.1.0",
+      masterSeed: "extended-faults"
+    });
+    engine.registerComponent(db);
+    engine.registerComponent(scheduler);
+
+    const out = engine.runToCompletion();
+    expect(out.status).toBe("COMPLETED_BY_CONDITION");
+    expect(scheduler.getAppliedFaultsCount()).toBe(6);
+
+    expect(
+      db.log.map((entry) => [
+        entry.atUs / 1000,
+        entry.payload.type,
+        "autoRestoreForFaultId" in entry.payload ? entry.payload.autoRestoreForFaultId : undefined
+      ])
+    ).toEqual([
+      [100, "CLOCK_SKEW", undefined],
+      [150, "DISK_SLOW_IO", undefined],
+      [350, "CLOCK_SKEW_RESET", "clock-1"],
+      [350, "DISK_SLOW_IO_RESTORE", "slow-1"],
+      [500, "DISK_FAILURE", undefined],
+      [650, "DISK_RECOVER", "disk-fail-1"]
+    ]);
+
+    const cmd = faultInputToExternalCommand({
+      type: "DISK_SLOW_IO",
+      targetId: "db-1",
+      addedLatencyMs: 20,
+      ioScope: "WRITES_ONLY",
+      durationMs: 300
+    });
+    const roundTripped = externalCommandToFaultPayload({
+      commandSeq: 9,
+      atTimeUs: asSimTimeUs(700_000),
+      afterSeq: 5,
+      action: cmd
+    });
+    expect(roundTripped).toEqual({
+      faultId: "cmd-9",
+      type: "DISK_SLOW_IO",
+      targetId: "db-1",
+      addedLatencyMs: 20,
+      jitterMs: 0,
+      ioScope: "WRITES_ONLY",
+      durationMs: 300
+    });
+  });
 });

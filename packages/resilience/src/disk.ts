@@ -21,6 +21,8 @@ export interface DiskIoFaultSnapshot {
   readonly slowOpsCount: number;
   readonly totalAddedLatencyUs: number;
   readonly diskErrorsCount: number;
+  readonly activeSlowAutoRestoreFaultId?: string | null | undefined;
+  readonly activeFailureAutoRestoreFaultId?: string | null | undefined;
 }
 
 export type DiskIoEvaluation =
@@ -46,6 +48,8 @@ export class DiskIoFaultModel {
   private slowOpsCount = 0;
   private totalAddedLatencyUs = 0;
   private diskErrorsCount = 0;
+  private activeSlowAutoRestoreFaultId: string | null = null;
+  private activeFailureAutoRestoreFaultId: string | null = null;
 
   public getFailureMode(): DiskFailureMode {
     return this.failureMode;
@@ -67,7 +71,7 @@ export class DiskIoFaultModel {
     return this.diskErrorsCount;
   }
 
-  public applySlowIo(config: DiskSlowIoConfig): number {
+  public applySlowIo(config: DiskSlowIoConfig, timedFaultId?: string | null): number {
     if (
       typeof config.addedLatencyMs !== "number" ||
       !Number.isFinite(config.addedLatencyMs) ||
@@ -85,6 +89,7 @@ export class DiskIoFaultModel {
       ioScope: config.ioScope ?? "ALL_IO"
     };
     this.slowGeneration += 1;
+    this.activeSlowAutoRestoreFaultId = timedFaultId ?? null;
     return this.slowGeneration;
   }
 
@@ -94,12 +99,21 @@ export class DiskIoFaultModel {
     }
     this.slowIo = null;
     this.slowGeneration += 1;
+    this.activeSlowAutoRestoreFaultId = null;
     return true;
   }
 
-  public applyFailure(mode: Exclude<DiskFailureMode, "NONE"> = "FAIL_WRITES"): number {
+  public restoreSlowIoByAutoFault(faultId: string): boolean {
+    if (this.activeSlowAutoRestoreFaultId !== faultId) {
+      return false;
+    }
+    return this.restoreSlowIo();
+  }
+
+  public applyFailure(mode: Exclude<DiskFailureMode, "NONE"> = "FAIL_WRITES", timedFaultId?: string | null): number {
     this.failureMode = mode;
     this.failureGeneration += 1;
+    this.activeFailureAutoRestoreFaultId = timedFaultId ?? null;
     return this.failureGeneration;
   }
 
@@ -109,7 +123,15 @@ export class DiskIoFaultModel {
     }
     this.failureMode = "NONE";
     this.failureGeneration += 1;
+    this.activeFailureAutoRestoreFaultId = null;
     return true;
+  }
+
+  public recoverFailureByAutoFault(faultId: string): boolean {
+    if (this.activeFailureAutoRestoreFaultId !== faultId) {
+      return false;
+    }
+    return this.recoverFailure();
   }
 
   public evaluateIoOperation(op: "READ" | "WRITE", prng?: Sfc32Prng): DiskIoEvaluation {
@@ -144,7 +166,13 @@ export class DiskIoFaultModel {
       failureGeneration: this.failureGeneration,
       slowOpsCount: this.slowOpsCount,
       totalAddedLatencyUs: this.totalAddedLatencyUs,
-      diskErrorsCount: this.diskErrorsCount
+      diskErrorsCount: this.diskErrorsCount,
+      ...(this.activeSlowAutoRestoreFaultId !== null
+        ? { activeSlowAutoRestoreFaultId: this.activeSlowAutoRestoreFaultId }
+        : {}),
+      ...(this.activeFailureAutoRestoreFaultId !== null
+        ? { activeFailureAutoRestoreFaultId: this.activeFailureAutoRestoreFaultId }
+        : {})
     };
   }
 
@@ -170,5 +198,7 @@ export class DiskIoFaultModel {
     this.slowOpsCount = snap.slowOpsCount;
     this.totalAddedLatencyUs = snap.totalAddedLatencyUs;
     this.diskErrorsCount = snap.diskErrorsCount;
+    this.activeSlowAutoRestoreFaultId = snap.activeSlowAutoRestoreFaultId ?? null;
+    this.activeFailureAutoRestoreFaultId = snap.activeFailureAutoRestoreFaultId ?? null;
   }
 }

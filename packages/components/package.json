@@ -19,6 +19,7 @@
   "dependencies": {
     "@paradox/core": "workspace:*",
     "@paradox/faults": "workspace:*",
+    "@paradox/resilience": "workspace:*",
     "@paradox/trace": "workspace:*"
   }
 }

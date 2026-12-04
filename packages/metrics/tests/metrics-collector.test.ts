@@ -79,5 +79,63 @@ describe("@paradox/metrics collector", () => {
     const beforeSnap = collector.snapshot();
     collector.getSummary(asSimTimeUs(10_000_000));
     expect(collector.snapshot()).toEqual(beforeSnap);
+    expect(collector.getSummary(asSimTimeUs(2_000_000)).resilience).toBeUndefined();
+  });
+
+  it("exposes optional read-only resilience summary without mutating core snapshot fields", () => {
+    const collector = new MetricsCollector();
+    collector.recordRequestGenerated("r1", asSimTimeUs(0));
+    collector.recordRequestCompleted("r1", asSimTimeUs(10_000));
+
+    const snapBeforeProvider = collector.snapshot();
+    collector.setResilienceProvider(() => ({
+      logicalRequestsStarted: 1,
+      logicalRequestsSucceeded: 1,
+      logicalRequestsFailed: 0,
+      logicalRetriesSuppressedForSafety: 0,
+      totalTransportAttempts: 3,
+      retryAttemptsSent: 2,
+      retrySuccesses: 1,
+      retriesSuppressedByBudget: 0,
+      staleAttemptResponsesIgnored: 1,
+      brokerAccepted: 0,
+      brokerRejectedFull: 0,
+      brokerEvictedOverflow: 0,
+      consumerDeliveriesDispatched: 0,
+      consumerExecutionsSucceeded: 0,
+      consumerExecutionsNacked: 0,
+      brokerStaleAcksIgnored: 0,
+      dlqMovedTotal: 0,
+      dlqDroppedOrEvicted: 0,
+      queueMessagesLostOnCrash: 0,
+      idempotentReplaysServed: 1,
+      idempotentInFlightCoalesced: 0,
+      idempotentInFlightRejected: 0,
+      idempotencyFingerprintConflicts: 0,
+      idempotencyCacheEvictions: 0,
+      duplicateMutationsExecuted: 0,
+      writeAuditTruncated: false,
+      writeAuditEvictedCount: 0,
+      writeAuditMaxEntries: 4096,
+      circuitBreakerRejections: 0,
+      circuitBreakerTransitions: 2,
+      circuitBreakerStaleOutcomesIgnored: 1,
+      rateLimitAllowed: 2,
+      rateLimitRejected: 0,
+      rateLimitQueued: 0,
+      clockSkewEvents: 1,
+      clockSkewTimersRescheduled: 1,
+      clockSkewAnomalies: 0,
+      diskSlowIoOps: 0,
+      diskSlowAddedLatencyTotalUs: 0,
+      diskIoErrors: 0,
+      diskWalFlushFailures: 0
+    }));
+
+    expect(collector.snapshot()).toEqual(snapBeforeProvider);
+    const summary = collector.getSummary(asSimTimeUs(20_000));
+    expect(summary.completedRequests).toBe(1);
+    expect(summary.resilience?.totalTransportAttempts).toBe(3);
+    expect(summary.resilience?.circuitBreakerStaleOutcomesIgnored).toBe(1);
   });
 });

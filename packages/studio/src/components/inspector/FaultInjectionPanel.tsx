@@ -46,7 +46,20 @@ export function FaultInjectionPanel() {
     runStatus === "ABORTED_SAFETY_TIMEOUT" ||
     runStatus === "ABORTED_USER_CANCEL";
 
-  const buildFaultInput = (): LiveFaultInput | null => {
+  const buildFaultInput = ():
+    | Extract<
+        LiveFaultInput,
+        {
+          type:
+            | "NODE_CRASH"
+            | "NODE_RECOVER"
+            | "LINK_DISCONNECT"
+            | "LINK_RECONNECT"
+            | "LINK_LATENCY_SPIKE"
+            | "LINK_PACKET_LOSS";
+        }
+      >
+    | null => {
     const parsedDuration =
       durationMs.trim().length > 0 && Number.isFinite(Number(durationMs)) && Number(durationMs) > 0
         ? Number(durationMs)

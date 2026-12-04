@@ -1,5 +1,6 @@
 import {
   EventPriority,
+  MAX_VIRTUAL_TIME_US,
   ParadoxError,
   addSimTimeUs,
   assertSafeJsonStructure,
@@ -7,6 +8,7 @@ import {
   fnv1a32,
   msToUs,
   type RecordedCommand,
+  type SimTimeUs,
   type SimulationComponent,
   type SimulationContext,
   type SimulationEvent
@@ -14,15 +16,37 @@ import {
 import {
   FAULT_EVENT_KIND,
   externalCommandToFaultPayload,
+  scheduleCommandRestoreIfNeeded,
   type FaultDispatchPayload
 } from "@paradox/faults";
+import {
+  CircuitBreaker,
+  DiskIoFaultModel,
+  LocalClockModel,
+  RetryBudgetTracker,
+  TokenBucketRateLimiter,
+  applyNodeResilienceFault,
+  evaluateRetryDecision,
+  validateRetryPolicyConfig,
+  type CircuitBreakerConfig,
+  type CircuitBreakerSnapshot,
+  type DiskIoFaultSnapshot,
+  type LocalClockSnapshot,
+  type ResilienceMonitor,
+  type RetryBudgetSnapshot,
+  type RetryPolicyConfig,
+  type TokenBucketConfig,
+  type TokenBucketSnapshot
+} from "@paradox/resilience";
 import {
   NODE_DELIVERY_EVENT_KIND,
   cloneAndValidateEnvelope,
   sendOverLink,
   type LinkDirectory,
+  type MessageKind,
   type NetworkEnvelope,
   type NodeTelemetrySnapshot,
+  type ReplicationEnvelopeMeta,
   type SimulationMetricsSink
 } from "./messages.js";
 
@@ -43,17 +67,30 @@ export interface ApplicationServerOptions {
   readonly downstreamWriteTargetId?: string | undefined;
   readonly downstreamReadTargets?: readonly string[] | undefined;
   readonly readRoutingPolicy?: AppReadRoutingPolicy | undefined;
+  readonly rateLimiter?: TokenBucketConfig | undefined;
+  readonly downstreamCircuitBreaker?: CircuitBreakerConfig | undefined;
+  readonly downstreamRetryPolicy?: RetryPolicyConfig | undefined;
+  readonly attachIdempotencyKey?: boolean | undefined;
+  readonly downstreamQueueTarget?: boolean | undefined;
+  readonly resilienceMonitor?: ResilienceMonitor | undefined;
   readonly links: LinkDirectory;
   readonly metricsSink?: SimulationMetricsSink | undefined;
 }
 
 interface ActiveWorkerSlot {
+  slotKey?: string | undefined;
   requestId: string;
   phase: "LOCAL_WORK" | "AWAITING_DB";
   generation: number;
   workTimerId?: string | undefined;
   downstreamTimeoutId?: string | undefined;
   envelope: NetworkEnvelope;
+  downstreamAttempt?: number | undefined;
+  activeDownstreamTag?: string | null | undefined;
+  downstreamProbeGenerations?: Record<string, number> | undefined;
+  downstreamRetryTimerId?: string | null | undefined;
+  prevDownstreamBackoffUs?: number | undefined;
+  downstreamIdempotencyKey?: string | undefined;
 }
 
 interface AppServerSerializedSnapshot {
@@ -62,10 +99,49 @@ interface AppServerSerializedSnapshot {
   activeSlots: ActiveWorkerSlot[];
   queue: NetworkEnvelope[];
   readRrCursor?: number;
+  attachIdempotencyKey?: boolean;
+  downstreamQueueTarget?: boolean;
+  rateLimiter?: TokenBucketSnapshot<NetworkEnvelope>;
+  rateDrainEventId?: string | null;
+  downstreamCircuitBreaker?: CircuitBreakerSnapshot;
+  downstreamCooldownEventId?: string | null;
+  downstreamRetryPolicy?: RetryPolicyConfig;
+  downstreamRetryBudget?: RetryBudgetSnapshot;
+  localClock?: LocalClockSnapshot;
+  diskModel?: DiskIoFaultSnapshot;
 }
 
 const APP_LOCAL_DONE_EVENT = "paradox.app.local_done" as const;
 const APP_DOWNSTREAM_TIMEOUT_EVENT = "paradox.app.downstream_timeout" as const;
+const APP_DOWNSTREAM_RETRY_EVENT = "paradox.app.downstream_retry" as const;
+const APP_RATE_DRAIN_EVENT = "paradox.app.rate_drain" as const;
+const APP_CB_COOLDOWN_EVENT = "paradox.app.cb_cooldown" as const;
+
+function buildAppReplyKind(requestEnvelope: NetworkEnvelope, ok: boolean): MessageKind {
+  if (requestEnvelope.kind === "MQ_DELIVER") {
+    return ok ? "MQ_ACK" : "MQ_NACK";
+  }
+  return "CLIENT_RESPONSE";
+}
+
+function buildAppReplyMeta(
+  requestEnvelope: NetworkEnvelope,
+  responseMeta: ReplicationEnvelopeMeta | undefined
+): ReplicationEnvelopeMeta | undefined {
+  if (requestEnvelope.kind === "MQ_DELIVER") {
+    const mqMeta: ReplicationEnvelopeMeta = {
+      ...(responseMeta ?? {}),
+      ...(requestEnvelope.meta?.queueItemId !== undefined
+        ? { queueItemId: requestEnvelope.meta.queueItemId }
+        : {}),
+      ...(requestEnvelope.meta?.deliveryAttemptId !== undefined
+        ? { deliveryAttemptId: requestEnvelope.meta.deliveryAttemptId }
+        : {})
+    };
+    return Object.keys(mqMeta).length > 0 ? mqMeta : undefined;
+  }
+  return responseMeta !== undefined ? deepCloneJson(responseMeta) : undefined;
+}
 
 /**
  * Stateful request processor with worker pool, bounded FIFO queue, downstream blocking, and generation-guarded recovery.
@@ -85,6 +161,21 @@ export class ApplicationServerComponent implements SimulationComponent {
   private readRoutingPolicy: AppReadRoutingPolicy;
   private readonly links: LinkDirectory;
   private readonly metricsSink: SimulationMetricsSink | undefined;
+  private readonly resilienceMonitor: ResilienceMonitor | undefined;
+
+  private rateLimiter: TokenBucketRateLimiter<NetworkEnvelope> | undefined;
+  private rateDrainEventId: string | null = null;
+  private downstreamCircuitBreaker: CircuitBreaker | undefined;
+  private downstreamCooldownEventId: string | null = null;
+  private rawDownstreamRetryPolicy: RetryPolicyConfig | undefined;
+  private validatedDownstreamRetryPolicy: ReturnType<typeof validateRetryPolicyConfig> | undefined;
+  private downstreamRetryBudget: RetryBudgetTracker | undefined;
+  private attachIdempotencyKey: boolean;
+  private downstreamQueueTarget: boolean;
+  private localClock: LocalClockModel | undefined;
+  private diskModel: DiskIoFaultModel | undefined;
+  private localClockUsed = false;
+  private diskModelUsed = false;
 
   private availability: "HEALTHY" | "CRASHED" = "HEALTHY";
   private generation = 1;
@@ -106,6 +197,42 @@ export class ApplicationServerComponent implements SimulationComponent {
     this.readRoutingPolicy = options.readRoutingPolicy ?? "PRIMARY_ONLY";
     this.links = options.links;
     this.metricsSink = options.metricsSink;
+    this.resilienceMonitor = options.resilienceMonitor;
+    this.attachIdempotencyKey = options.attachIdempotencyKey ?? false;
+    this.downstreamQueueTarget = options.downstreamQueueTarget ?? false;
+    if (options.rateLimiter) {
+      this.rateLimiter = new TokenBucketRateLimiter<NetworkEnvelope>(options.rateLimiter);
+    }
+    if (options.downstreamCircuitBreaker) {
+      this.downstreamCircuitBreaker = new CircuitBreaker(options.downstreamCircuitBreaker);
+    }
+    if (options.downstreamRetryPolicy) {
+      this.rawDownstreamRetryPolicy = deepCloneJson(options.downstreamRetryPolicy);
+      this.validatedDownstreamRetryPolicy = validateRetryPolicyConfig(options.downstreamRetryPolicy);
+      this.downstreamRetryBudget = new RetryBudgetTracker(options.downstreamRetryPolicy.retryBudget);
+    }
+  }
+
+  private hasDownstreamResilience(): boolean {
+    return (
+      this.downstreamCircuitBreaker !== undefined ||
+      this.validatedDownstreamRetryPolicy !== undefined ||
+      this.attachIdempotencyKey
+    );
+  }
+
+  private ensureLocalClock(): LocalClockModel {
+    if (!this.localClock) {
+      this.localClock = new LocalClockModel();
+    }
+    return this.localClock;
+  }
+
+  private ensureDiskModel(): DiskIoFaultModel {
+    if (!this.diskModel) {
+      this.diskModel = new DiskIoFaultModel();
+    }
+    return this.diskModel;
   }
 
   public init(ctx: SimulationContext): void {
@@ -119,13 +246,49 @@ export class ApplicationServerComponent implements SimulationComponent {
       return;
     }
     if (event.kind === APP_LOCAL_DONE_EVENT) {
-      const payload = event.payload as { requestId: string; generation: number };
-      this.handleLocalDone(payload.requestId, payload.generation, event, ctx);
+      const payload = event.payload as { slotKey?: string; requestId: string; generation: number };
+      this.handleLocalDone(payload.slotKey ?? payload.requestId, payload.generation, event, ctx);
       return;
     }
     if (event.kind === APP_DOWNSTREAM_TIMEOUT_EVENT) {
-      const payload = event.payload as { requestId: string; generation: number };
-      this.handleDownstreamTimeout(payload.requestId, payload.generation, event, ctx);
+      const payload = event.payload as {
+        slotKey?: string;
+        requestId: string;
+        generation: number;
+        attemptNumber?: number;
+      };
+      this.handleDownstreamTimeout(
+        payload.slotKey ?? payload.requestId,
+        payload.generation,
+        payload.attemptNumber,
+        event,
+        ctx
+      );
+      return;
+    }
+    if (event.kind === APP_DOWNSTREAM_RETRY_EVENT) {
+      const payload = event.payload as {
+        slotKey?: string;
+        requestId: string;
+        generation: number;
+        expectedAttempt: number;
+      };
+      this.handleDownstreamRetryFire(
+        payload.slotKey ?? payload.requestId,
+        payload.generation,
+        payload.expectedAttempt,
+        event,
+        ctx
+      );
+      return;
+    }
+    if (event.kind === APP_RATE_DRAIN_EVENT) {
+      this.handleRateDrainEvent(event, ctx);
+      return;
+    }
+    if (event.kind === APP_CB_COOLDOWN_EVENT) {
+      const payload = event.payload as { expectedGeneration: number };
+      this.handleCbCooldownEvent(payload.expectedGeneration, ctx);
       return;
     }
     if (event.kind === NODE_DELIVERY_EVENT_KIND) {
@@ -134,7 +297,9 @@ export class ApplicationServerComponent implements SimulationComponent {
   }
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
-    this.applyFault(externalCommandToFaultPayload(command), ctx);
+    const payload = externalCommandToFaultPayload(command);
+    scheduleCommandRestoreIfNeeded(payload, ctx);
+    this.applyFault(payload, ctx);
   }
 
   public getTelemetry(): NodeTelemetrySnapshot {
@@ -146,15 +311,35 @@ export class ApplicationServerComponent implements SimulationComponent {
       maxSlots: this.maxConcurrency,
       queueDepth: this.queue.length,
       maxQueueDepth: this.maxQueueDepth,
-      extra: { generation: this.generation }
+      extra: {
+        generation: this.generation,
+        ...(this.rateLimiter
+          ? {
+              rateLimiterTokens: this.rateLimiter.getRemainingTokens(),
+              rateLimiterWaitQueue: this.rateLimiter.getQueueLength()
+            }
+          : {}),
+        ...(this.downstreamCircuitBreaker
+          ? {
+              circuitBreakerState: this.downstreamCircuitBreaker.getState(),
+              circuitBreakerGeneration: this.downstreamCircuitBreaker.getGeneration()
+            }
+          : {}),
+        ...(this.localClockUsed && this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {})
+      }
     };
   }
 
   public getPendingTimerEventIds(): readonly string[] {
     const ids: string[] = [];
+    if (this.rateDrainEventId !== null) ids.push(this.rateDrainEventId);
+    if (this.downstreamCooldownEventId !== null) ids.push(this.downstreamCooldownEventId);
     for (const slot of this.activeSlots.values()) {
       if (slot.workTimerId !== undefined) ids.push(slot.workTimerId);
       if (slot.downstreamTimeoutId !== undefined) ids.push(slot.downstreamTimeoutId);
+      if (slot.downstreamRetryTimerId !== undefined && slot.downstreamRetryTimerId !== null) {
+        ids.push(slot.downstreamRetryTimerId);
+      }
     }
     return ids;
   }
@@ -164,12 +349,38 @@ export class ApplicationServerComponent implements SimulationComponent {
       availability: this.availability,
       generation: this.generation,
       activeSlots: [...this.activeSlots.values()]
-        .sort((a, b) => a.requestId.localeCompare(b.requestId))
+        .sort((a, b) => (a.slotKey ?? a.requestId).localeCompare(b.slotKey ?? b.requestId))
         .map((slot) => deepCloneJson(slot)),
       queue: this.queue.map((env) => deepCloneJson(env))
     };
     if (this.downstreamWriteTargetId !== undefined || this.downstreamReadTargets.length > 0) {
       snap.readRrCursor = this.readRrCursor;
+    }
+    if (this.rateLimiter) {
+      snap.rateLimiter = this.rateLimiter.snapshot();
+      snap.rateDrainEventId = this.rateDrainEventId;
+    }
+    if (this.downstreamCircuitBreaker) {
+      snap.downstreamCircuitBreaker = this.downstreamCircuitBreaker.snapshot();
+      snap.downstreamCooldownEventId = this.downstreamCooldownEventId;
+    }
+    if (this.rawDownstreamRetryPolicy) {
+      snap.downstreamRetryPolicy = deepCloneJson(this.rawDownstreamRetryPolicy);
+    }
+    if (this.downstreamRetryBudget) {
+      snap.downstreamRetryBudget = this.downstreamRetryBudget.snapshot();
+    }
+    if (this.attachIdempotencyKey) {
+      snap.attachIdempotencyKey = true;
+    }
+    if (this.downstreamQueueTarget) {
+      snap.downstreamQueueTarget = true;
+    }
+    if (this.localClockUsed && this.localClock) {
+      snap.localClock = this.localClock.snapshot();
+    }
+    if (this.diskModelUsed && this.diskModel) {
+      snap.diskModel = this.diskModel.snapshot();
     }
     return snap;
   }
@@ -208,7 +419,8 @@ export class ApplicationServerComponent implements SimulationComponent {
         throw new ParadoxError("INVALID_STATE", `Invalid activeSlot fields in ApplicationServer snapshot for ${this.id}`);
       }
       const envelope = cloneAndValidateEnvelope(slot.envelope, this.id);
-      nextSlots.set(slot.requestId, {
+      const restoreKey = slot.slotKey ?? slot.requestId;
+      nextSlots.set(restoreKey, {
         ...(slot as ActiveWorkerSlot),
         envelope
       });
@@ -228,6 +440,92 @@ export class ApplicationServerComponent implements SimulationComponent {
       this.activeSlots.set(k, v);
     }
     this.queue = nextQueue;
+    if (s.attachIdempotencyKey !== undefined) this.attachIdempotencyKey = s.attachIdempotencyKey;
+    if (s.downstreamQueueTarget !== undefined) this.downstreamQueueTarget = s.downstreamQueueTarget;
+    if (s.rateLimiter !== undefined) {
+      if (!this.rateLimiter) {
+        this.rateLimiter = new TokenBucketRateLimiter<NetworkEnvelope>(s.rateLimiter.config);
+      }
+      this.rateLimiter.restore(s.rateLimiter);
+    }
+    this.rateDrainEventId = s.rateDrainEventId ?? null;
+    if (s.downstreamCircuitBreaker !== undefined) {
+      if (!this.downstreamCircuitBreaker) {
+        this.downstreamCircuitBreaker = new CircuitBreaker({
+          ...s.downstreamCircuitBreaker.config,
+          consecutiveFailureThreshold: s.downstreamCircuitBreaker.config.consecutiveFailureThreshold ?? undefined
+        });
+      }
+      this.downstreamCircuitBreaker.restore(s.downstreamCircuitBreaker);
+    }
+    this.downstreamCooldownEventId = s.downstreamCooldownEventId ?? null;
+    if (s.downstreamRetryPolicy !== undefined) {
+      this.rawDownstreamRetryPolicy = deepCloneJson(s.downstreamRetryPolicy);
+      this.validatedDownstreamRetryPolicy = validateRetryPolicyConfig(s.downstreamRetryPolicy);
+      if (!this.downstreamRetryBudget) {
+        this.downstreamRetryBudget = new RetryBudgetTracker(s.downstreamRetryPolicy.retryBudget);
+      }
+    }
+    if (s.downstreamRetryBudget !== undefined) {
+      if (!this.downstreamRetryBudget) {
+        this.downstreamRetryBudget = new RetryBudgetTracker(s.downstreamRetryPolicy?.retryBudget);
+      }
+      this.downstreamRetryBudget.restore(s.downstreamRetryBudget);
+    }
+    if (s.localClock !== undefined) {
+      this.localClockUsed = true;
+      this.ensureLocalClock().restore(s.localClock);
+    }
+    if (s.diskModel !== undefined) {
+      this.diskModelUsed = true;
+      this.ensureDiskModel().restore(s.diskModel);
+    }
+  }
+
+  public reconfigureResilience(
+    patch: {
+      readonly rateLimiter?: TokenBucketConfig | undefined;
+      readonly downstreamCircuitBreaker?: CircuitBreakerConfig | undefined;
+      readonly downstreamRetryPolicy?: RetryPolicyConfig | undefined;
+      readonly attachIdempotencyKey?: boolean | undefined;
+      readonly downstreamQueueTarget?: boolean | undefined;
+      readonly forceResetCircuitBreaker?: boolean | undefined;
+    },
+    ctx: SimulationContext
+  ): void {
+    if (patch.attachIdempotencyKey !== undefined) {
+      this.attachIdempotencyKey = patch.attachIdempotencyKey;
+    }
+    if (patch.downstreamQueueTarget !== undefined) {
+      this.downstreamQueueTarget = patch.downstreamQueueTarget;
+    }
+    if (patch.rateLimiter !== undefined) {
+      if (!this.rateLimiter) {
+        this.rateLimiter = new TokenBucketRateLimiter<NetworkEnvelope>(patch.rateLimiter);
+      } else {
+        this.rateLimiter.updatePolicy(patch.rateLimiter, ctx.virtualTimeUs);
+      }
+      this.scheduleNextRateDrainIfNeeded(ctx);
+    }
+    if (patch.downstreamCircuitBreaker !== undefined) {
+      if (!this.downstreamCircuitBreaker) {
+        this.downstreamCircuitBreaker = new CircuitBreaker(patch.downstreamCircuitBreaker);
+      } else {
+        this.downstreamCircuitBreaker.updateConfig(
+          patch.downstreamCircuitBreaker,
+          patch.forceResetCircuitBreaker ?? false
+        );
+      }
+    }
+    if (patch.downstreamRetryPolicy !== undefined) {
+      this.rawDownstreamRetryPolicy = deepCloneJson(patch.downstreamRetryPolicy);
+      this.validatedDownstreamRetryPolicy = validateRetryPolicyConfig(patch.downstreamRetryPolicy);
+      if (!this.downstreamRetryBudget) {
+        this.downstreamRetryBudget = new RetryBudgetTracker(patch.downstreamRetryPolicy.retryBudget);
+      } else {
+        this.downstreamRetryBudget.updateConfig(patch.downstreamRetryPolicy.retryBudget);
+      }
+    }
   }
 
   public reconfigureReadSplit(patch: {
@@ -340,52 +638,150 @@ export class ApplicationServerComponent implements SimulationComponent {
       return;
     }
 
-    if (envelope.kind === "DB_RESPONSE") {
+    if (envelope.kind === "DB_RESPONSE" || envelope.kind === "MQ_ENQUEUE_ACK") {
       this.handleDatabaseResponse(envelope, event, ctx);
       return;
     }
 
-    if (envelope.kind === "CLIENT_REQUEST") {
-      if (this.activeSlots.size < this.maxConcurrency) {
-        this.startWorkerSlot(envelope, event.eventId, ctx);
-        return;
+    if (envelope.kind === "CLIENT_REQUEST" || envelope.kind === "MQ_DELIVER") {
+      if (this.rateLimiter) {
+        const res = this.rateLimiter.tryAcquireOrEnqueue(ctx.virtualTimeUs, envelope.requestId, envelope);
+        this.resilienceMonitor?.recordRateLimitOutcome(
+          res.outcome === "ALLOWED" ? "ALLOWED" : res.outcome === "QUEUED" ? "QUEUED" : "REJECTED"
+        );
+        if (res.outcome === "REJECTED_429") {
+          ctx.emitTrace({
+            type: "RATE_LIMITED_429",
+            componentId: this.id,
+            requestId: envelope.requestId,
+            causalParentEventId: event.causalParentEventId,
+            failureReason: "RATE_LIMITED_429"
+          });
+          sendOverLink(ctx, this.links, {
+            messageId: ctx.nextEntityId("msg"),
+            kind: buildAppReplyKind(envelope, false),
+            requestId: envelope.requestId,
+            operation: envelope.operation,
+            sourceNodeId: this.id,
+            targetNodeId: envelope.replyToNodeId,
+            replyToNodeId: this.id,
+            ...(envelope.correlationTag !== undefined ? { correlationTag: envelope.correlationTag } : {}),
+            ...(buildAppReplyMeta(envelope, undefined) !== undefined
+              ? { meta: buildAppReplyMeta(envelope, undefined) }
+              : {}),
+            ok: false,
+            failureReason: "RATE_LIMITED_429",
+            causalParentEventId: event.eventId
+          });
+          return;
+        }
+        if (res.outcome === "QUEUED") {
+          ctx.emitTrace({
+            type: "RATE_LIMIT_QUEUED",
+            componentId: this.id,
+            requestId: envelope.requestId,
+            causalParentEventId: event.causalParentEventId,
+            details: { estimatedDispatchUs: res.estimatedDispatchUs }
+          });
+          this.scheduleNextRateDrainIfNeeded(ctx);
+          return;
+        }
       }
 
-      if (this.queue.length < this.maxQueueDepth) {
-        this.queue.push(envelope);
-        this.reportMetrics(ctx);
-        ctx.emitTrace({
-          type: "REQUEST_QUEUED",
-          componentId: this.id,
-          requestId: envelope.requestId,
-          causalParentEventId: event.causalParentEventId,
-          stateAfter: { queueDepth: this.queue.length, activeSlots: this.activeSlots.size }
-        });
-        return;
-      }
+      this.admitIngressRequest(envelope, event.eventId, event.causalParentEventId, ctx);
+    }
+  }
 
+  private admitIngressRequest(
+    envelope: NetworkEnvelope,
+    eventId: string,
+    causalParentEventId: string | null,
+    ctx: SimulationContext
+  ): void {
+    if (this.activeSlots.size < this.maxConcurrency) {
+      this.startWorkerSlot(envelope, eventId, ctx);
+      return;
+    }
+
+    if (this.queue.length < this.maxQueueDepth) {
+      this.queue.push(envelope);
+      this.reportMetrics(ctx);
       ctx.emitTrace({
-        type: "QUEUE_FULL_503",
+        type: "REQUEST_QUEUED",
         componentId: this.id,
         requestId: envelope.requestId,
-        causalParentEventId: event.causalParentEventId,
-        failureReason: "QUEUE_FULL_503",
-        stateAfter: { queueDepth: this.queue.length, maxQueueDepth: this.maxQueueDepth }
+        causalParentEventId,
+        stateAfter: { queueDepth: this.queue.length, activeSlots: this.activeSlots.size }
       });
-
-      sendOverLink(ctx, this.links, {
-        messageId: ctx.nextEntityId("msg"),
-        kind: "CLIENT_RESPONSE",
-        requestId: envelope.requestId,
-        operation: envelope.operation,
-        sourceNodeId: this.id,
-        targetNodeId: envelope.replyToNodeId,
-        replyToNodeId: this.id,
-        ok: false,
-        failureReason: "QUEUE_FULL_503",
-        causalParentEventId: event.eventId
-      });
+      return;
     }
+
+    ctx.emitTrace({
+      type: "QUEUE_FULL_503",
+      componentId: this.id,
+      requestId: envelope.requestId,
+      causalParentEventId,
+      failureReason: "QUEUE_FULL_503",
+      stateAfter: { queueDepth: this.queue.length, maxQueueDepth: this.maxQueueDepth }
+    });
+
+    sendOverLink(ctx, this.links, {
+      messageId: ctx.nextEntityId("msg"),
+      kind: buildAppReplyKind(envelope, false),
+      requestId: envelope.requestId,
+      operation: envelope.operation,
+      sourceNodeId: this.id,
+      targetNodeId: envelope.replyToNodeId,
+      replyToNodeId: this.id,
+      ...(envelope.correlationTag !== undefined ? { correlationTag: envelope.correlationTag } : {}),
+      ...(buildAppReplyMeta(envelope, undefined) !== undefined
+        ? { meta: buildAppReplyMeta(envelope, undefined) }
+        : {}),
+      ok: false,
+      failureReason: "QUEUE_FULL_503",
+      causalParentEventId: eventId
+    });
+  }
+
+  private scheduleNextRateDrainIfNeeded(ctx: SimulationContext): void {
+    if (!this.rateLimiter || this.availability === "CRASHED") {
+      return;
+    }
+    if (this.rateDrainEventId !== null) {
+      ctx.cancel(this.rateDrainEventId);
+      this.rateDrainEventId = null;
+    }
+    const head = this.rateLimiter.peekQueue()[0];
+    if (!head) {
+      return;
+    }
+    const waitUs = this.rateLimiter.waitTimeUsForTokens(head.costTokens, ctx.virtualTimeUs);
+    const fireAtUs = addSimTimeUs(ctx.virtualTimeUs, Math.max(1, waitUs));
+    if (fireAtUs > MAX_VIRTUAL_TIME_US) {
+      return;
+    }
+    this.rateDrainEventId = ctx.schedule({
+      timestampUs: fireAtUs,
+      priority: EventPriority.COMPONENT_WORK,
+      kind: APP_RATE_DRAIN_EVENT,
+      targetComponentId: this.id,
+      causalParentEventId: ctx.currentEventId
+    });
+  }
+
+  private handleRateDrainEvent(event: SimulationEvent, ctx: SimulationContext): void {
+    this.rateDrainEventId = null;
+    if (!this.rateLimiter || this.availability === "CRASHED") {
+      return;
+    }
+    while (this.availability === "HEALTHY") {
+      const next = this.rateLimiter.tryDequeueReadyForExecution(ctx.virtualTimeUs);
+      if (!next) {
+        break;
+      }
+      this.admitIngressRequest(next.payload, event.eventId, event.causalParentEventId, ctx);
+    }
+    this.scheduleNextRateDrainIfNeeded(ctx);
   }
 
   private startWorkerSlot(envelope: NetworkEnvelope, causalEventId: string | null, ctx: SimulationContext): void {
@@ -393,6 +789,10 @@ export class ApplicationServerComponent implements SimulationComponent {
       this.serviceJitterUs > 0 ? ctx.getPrng(this.id).nextInt(0, this.serviceJitterUs + 1) : 0;
     const doneAtUs = addSimTimeUs(ctx.virtualTimeUs, this.serviceTimeUs + jitterDelta);
     const currentGen = this.generation;
+    const slotKey =
+      this.activeSlots.has(envelope.requestId) || envelope.correlationTag !== undefined
+        ? `${envelope.requestId}::${envelope.messageId}`
+        : envelope.requestId;
 
     const timerId = ctx.schedule({
       timestampUs: doneAtUs,
@@ -400,10 +800,15 @@ export class ApplicationServerComponent implements SimulationComponent {
       kind: APP_LOCAL_DONE_EVENT,
       targetComponentId: this.id,
       causalParentEventId: causalEventId,
-      payload: { requestId: envelope.requestId, generation: currentGen }
+      payload: {
+        requestId: envelope.requestId,
+        generation: currentGen,
+        ...(slotKey !== envelope.requestId ? { slotKey } : {})
+      }
     });
 
-    this.activeSlots.set(envelope.requestId, {
+    this.activeSlots.set(slotKey, {
+      ...(slotKey !== envelope.requestId ? { slotKey } : {}),
       requestId: envelope.requestId,
       phase: "LOCAL_WORK",
       generation: currentGen,
@@ -422,7 +827,7 @@ export class ApplicationServerComponent implements SimulationComponent {
   }
 
   private handleLocalDone(
-    requestId: string,
+    slotKey: string,
     generation: number,
     event: SimulationEvent,
     ctx: SimulationContext
@@ -430,15 +835,28 @@ export class ApplicationServerComponent implements SimulationComponent {
     if (this.availability === "CRASHED" || generation !== this.generation) {
       return;
     }
-    const slot = this.activeSlots.get(requestId);
+    const slot = this.activeSlots.get(slotKey);
     if (!slot) {
       return;
     }
+    const requestId = slot.requestId;
     slot.workTimerId = undefined;
 
     const resolvedTargetId = this.selectDownstreamTarget(slot.envelope);
     if (resolvedTargetId !== undefined) {
       slot.phase = "AWAITING_DB";
+      if (this.hasDownstreamResilience()) {
+        if (this.attachIdempotencyKey && slot.envelope.operation === "WRITE") {
+          slot.downstreamIdempotencyKey =
+            slot.envelope.meta?.idempotencyKey ?? `${this.id}:${slot.requestId}:g${String(this.generation)}`;
+        }
+        slot.downstreamAttempt = 0;
+        slot.downstreamProbeGenerations = {};
+        slot.prevDownstreamBackoffUs = 0;
+        this.dispatchDownstreamAttempt(slot, resolvedTargetId, event.eventId, ctx);
+        return;
+      }
+
       if (this.downstreamTimeoutUs !== undefined) {
         slot.downstreamTimeoutId = ctx.schedule({
           timestampUs: addSimTimeUs(ctx.virtualTimeUs, this.downstreamTimeoutUs),
@@ -446,19 +864,28 @@ export class ApplicationServerComponent implements SimulationComponent {
           kind: APP_DOWNSTREAM_TIMEOUT_EVENT,
           targetComponentId: this.id,
           causalParentEventId: event.eventId,
-          payload: { requestId, generation }
+          payload: {
+            requestId,
+            generation,
+            ...(slot.slotKey !== undefined ? { slotKey: slot.slotKey } : {})
+          }
         });
       }
 
+      const outgoingTag =
+        slot.slotKey !== undefined
+          ? `${String(this.generation)}:${slot.slotKey}`
+          : String(this.generation);
+
       sendOverLink(ctx, this.links, {
         messageId: ctx.nextEntityId("msg"),
-        kind: "DB_REQUEST",
+        kind: this.downstreamQueueTarget ? "MQ_ENQUEUE" : "DB_REQUEST",
         requestId,
         operation: slot.envelope.operation,
         sourceNodeId: this.id,
         targetNodeId: resolvedTargetId,
         replyToNodeId: this.id,
-        correlationTag: String(this.generation),
+        correlationTag: outgoingTag,
         ...(slot.envelope.meta !== undefined ? { meta: deepCloneJson(slot.envelope.meta) } : {}),
         causalParentEventId: event.eventId
       });
@@ -466,6 +893,299 @@ export class ApplicationServerComponent implements SimulationComponent {
     }
 
     this.finishAndReleaseSlot(slot, true, undefined, undefined, event.eventId, ctx);
+  }
+
+  private scheduleDownstreamCooldownTimer(
+    canonicalFireUs: SimTimeUs,
+    expectedGeneration: number,
+    ctx: SimulationContext
+  ): void {
+    if (this.downstreamCooldownEventId !== null) {
+      ctx.cancel(this.downstreamCooldownEventId);
+      this.downstreamCooldownEventId = null;
+    }
+    if (canonicalFireUs > MAX_VIRTUAL_TIME_US) {
+      return;
+    }
+    this.downstreamCooldownEventId = ctx.schedule({
+      timestampUs: canonicalFireUs,
+      priority: EventPriority.COMPONENT_WORK,
+      kind: APP_CB_COOLDOWN_EVENT,
+      targetComponentId: this.id,
+      causalParentEventId: ctx.currentEventId,
+      payload: { expectedGeneration }
+    });
+  }
+
+  private handleCbCooldownEvent(expectedGeneration: number, ctx: SimulationContext): void {
+    this.downstreamCooldownEventId = null;
+    if (!this.downstreamCircuitBreaker || this.availability === "CRASHED") {
+      return;
+    }
+    const trans = this.downstreamCircuitBreaker.tryAdvanceCooldown(
+      ctx.virtualTimeUs,
+      expectedGeneration,
+      this.localClock
+    );
+    if (trans) {
+      this.resilienceMonitor?.recordCircuitBreakerTransition();
+      ctx.emitTrace({
+        type: "CIRCUIT_BREAKER_STATE_CHANGED",
+        componentId: this.id,
+        causalParentEventId: ctx.currentEventId,
+        stateBefore: { state: trans.from },
+        stateAfter: { state: trans.to, generation: trans.newGeneration }
+      });
+    }
+  }
+
+  private dispatchDownstreamAttempt(
+    slot: ActiveWorkerSlot,
+    targetNodeId: string,
+    causalEventId: string,
+    ctx: SimulationContext
+  ): void {
+    const attemptNumber = (slot.downstreamAttempt ?? 0) + 1;
+    slot.downstreamAttempt = attemptNumber;
+    const isRetry = attemptNumber > 1;
+    if (!isRetry) {
+      this.downstreamRetryBudget?.recordFirstAttempt(ctx.virtualTimeUs);
+    }
+
+    const slotKey = slot.slotKey ?? slot.requestId;
+    const attemptTag = `${String(this.generation)}:${slotKey}#da${String(attemptNumber)}`;
+    if (this.downstreamCircuitBreaker) {
+      const permit = this.downstreamCircuitBreaker.evaluateDispatch(ctx.virtualTimeUs, this.localClock);
+      if (!permit.allowed) {
+        this.resilienceMonitor?.recordCircuitBreakerRejection();
+        ctx.emitTrace({
+          type: "CIRCUIT_BREAKER_REJECTED",
+          componentId: this.id,
+          requestId: slot.requestId,
+          causalParentEventId: causalEventId,
+          failureReason: permit.failureReason,
+          details: { state: permit.state, generation: permit.currentGeneration, attemptNumber }
+        });
+        this.handleDownstreamAttemptFailure(
+          slot,
+          attemptNumber,
+          permit.failureReason,
+          false,
+          causalEventId,
+          ctx
+        );
+        return;
+      }
+      if (permit.transitioned) {
+        this.resilienceMonitor?.recordCircuitBreakerTransition();
+        if (this.downstreamCooldownEventId !== null) {
+          ctx.cancel(this.downstreamCooldownEventId);
+          this.downstreamCooldownEventId = null;
+        }
+        ctx.emitTrace({
+          type: "CIRCUIT_BREAKER_STATE_CHANGED",
+          componentId: this.id,
+          requestId: slot.requestId,
+          causalParentEventId: causalEventId,
+          stateBefore: { state: permit.transitioned.from },
+          stateAfter: { state: permit.transitioned.to, generation: permit.transitioned.newGeneration }
+        });
+      }
+      slot.downstreamProbeGenerations = {
+        ...(slot.downstreamProbeGenerations ?? {}),
+        [attemptTag]: permit.probeGeneration
+      };
+    }
+
+    slot.activeDownstreamTag = attemptTag;
+    this.resilienceMonitor?.recordTransportAttempt(isRetry);
+
+    const perAttemptTimeoutUs =
+      this.validatedDownstreamRetryPolicy?.perAttemptTimeoutUs ?? this.downstreamTimeoutUs ?? null;
+    if (perAttemptTimeoutUs !== null && ctx.virtualTimeUs + perAttemptTimeoutUs <= MAX_VIRTUAL_TIME_US) {
+      slot.downstreamTimeoutId = ctx.schedule({
+        timestampUs: addSimTimeUs(ctx.virtualTimeUs, perAttemptTimeoutUs),
+        priority: EventPriority.COMPONENT_WORK,
+        kind: APP_DOWNSTREAM_TIMEOUT_EVENT,
+        targetComponentId: this.id,
+        causalParentEventId: causalEventId,
+        payload: {
+          requestId: slot.requestId,
+          generation: slot.generation,
+          attemptNumber,
+          ...(slot.slotKey !== undefined ? { slotKey: slot.slotKey } : {})
+        }
+      });
+    }
+
+    const baseMeta = slot.envelope.meta ? deepCloneJson(slot.envelope.meta) : undefined;
+    const sendMeta: ReplicationEnvelopeMeta | undefined =
+      slot.downstreamIdempotencyKey !== undefined
+        ? {
+            ...(baseMeta ?? { key: "k1", value: slot.requestId }),
+            idempotencyKey: slot.downstreamIdempotencyKey
+          }
+        : baseMeta;
+
+    sendOverLink(ctx, this.links, {
+      messageId: ctx.nextEntityId("msg"),
+      kind: this.downstreamQueueTarget ? "MQ_ENQUEUE" : "DB_REQUEST",
+      requestId: slot.requestId,
+      operation: slot.envelope.operation,
+      sourceNodeId: this.id,
+      targetNodeId,
+      replyToNodeId: this.id,
+      correlationTag: attemptTag,
+      ...(sendMeta !== undefined ? { meta: sendMeta } : {}),
+      causalParentEventId: causalEventId
+    });
+  }
+
+  private recordDownstreamBreakerOutcome(
+    ok: boolean,
+    probeGeneration: number,
+    failureReason: string | undefined,
+    requestId: string,
+    causalParentEventId: string | null,
+    ctx: SimulationContext
+  ): void {
+    if (!this.downstreamCircuitBreaker) {
+      return;
+    }
+    const outcome = this.downstreamCircuitBreaker.recordOutcome({
+      ok,
+      probeGeneration,
+      canonicalNowUs: ctx.virtualTimeUs,
+      localClock: this.localClock,
+      failureReason
+    });
+    if (outcome.staleIgnored) {
+      this.resilienceMonitor?.recordCircuitBreakerStaleOutcomeIgnored();
+      ctx.emitTrace({
+        type: "CIRCUIT_BREAKER_STALE_OUTCOME_IGNORED",
+        componentId: this.id,
+        requestId,
+        causalParentEventId,
+        details: {
+          permitGeneration: outcome.permitGeneration,
+          currentGeneration: outcome.currentGeneration,
+          currentState: outcome.currentState
+        }
+      });
+      return;
+    }
+    if (outcome.transitioned) {
+      this.resilienceMonitor?.recordCircuitBreakerTransition();
+      ctx.emitTrace({
+        type: "CIRCUIT_BREAKER_STATE_CHANGED",
+        componentId: this.id,
+        requestId,
+        causalParentEventId,
+        stateBefore: { state: outcome.transitioned.from },
+        stateAfter: { state: outcome.transitioned.to, generation: outcome.transitioned.newGeneration }
+      });
+      if (outcome.transitioned.to === "OPEN" && outcome.transitioned.nextCooldownCanonicalUs !== undefined) {
+        this.scheduleDownstreamCooldownTimer(
+          outcome.transitioned.nextCooldownCanonicalUs,
+          outcome.transitioned.newGeneration,
+          ctx
+        );
+      } else if (outcome.transitioned.to !== "OPEN" && this.downstreamCooldownEventId !== null) {
+        ctx.cancel(this.downstreamCooldownEventId);
+        this.downstreamCooldownEventId = null;
+      }
+    }
+  }
+
+  private handleDownstreamAttemptFailure(
+    slot: ActiveWorkerSlot,
+    attemptNumber: number,
+    failureReason: string,
+    isUncertainOutcomeAfterLocalWrite: boolean,
+    causalEventId: string,
+    ctx: SimulationContext
+  ): void {
+    if (!this.validatedDownstreamRetryPolicy) {
+      this.finishAndReleaseSlot(slot, false, failureReason, undefined, causalEventId, ctx);
+      return;
+    }
+
+    const budget = this.downstreamRetryBudget ?? new RetryBudgetTracker();
+    const prng = ctx.getPrng(`${this.id}:retry`);
+    const logicalDeadlineUs =
+      this.downstreamTimeoutUs !== undefined
+        ? addSimTimeUs(ctx.virtualTimeUs, this.downstreamTimeoutUs)
+        : MAX_VIRTUAL_TIME_US;
+    const decision = evaluateRetryDecision({
+      policy: this.validatedDownstreamRetryPolicy,
+      budget,
+      operation: slot.envelope.operation,
+      hasIdempotencyKey:
+        slot.downstreamIdempotencyKey !== undefined || slot.envelope.meta?.idempotencyKey !== undefined,
+      isUncertainOutcomeAfterLocalWrite,
+      attemptNumber,
+      failureReason,
+      logicalDeadlineUs,
+      nowUs: ctx.virtualTimeUs,
+      prevDelayUs: slot.prevDownstreamBackoffUs ?? 0,
+      prng
+    });
+
+    if (!decision.shouldRetry) {
+      if (
+        decision.stopReason === "NON_IDEMPOTENT_WRITE_RETRY_BLOCKED" ||
+        decision.stopReason === "UNCERTAIN_WRITE_OUTCOME_NOT_RETRYABLE"
+      ) {
+        this.resilienceMonitor?.recordRetrySuppressedForSafety();
+      } else if (decision.stopReason === "RETRY_BUDGET_EXHAUSTED") {
+        this.resilienceMonitor?.recordRetrySuppressedByBudget();
+      }
+      this.finishAndReleaseSlot(slot, false, failureReason, undefined, causalEventId, ctx);
+      return;
+    }
+
+    if (decision.nextAttemptAtUs > MAX_VIRTUAL_TIME_US) {
+      this.finishAndReleaseSlot(slot, false, failureReason, undefined, causalEventId, ctx);
+      return;
+    }
+
+    slot.prevDownstreamBackoffUs = decision.backoffDelayUs;
+    slot.downstreamRetryTimerId = ctx.schedule({
+      timestampUs: decision.nextAttemptAtUs,
+      priority: EventPriority.COMPONENT_WORK,
+      kind: APP_DOWNSTREAM_RETRY_EVENT,
+      targetComponentId: this.id,
+      causalParentEventId: causalEventId,
+      payload: {
+        requestId: slot.requestId,
+        generation: slot.generation,
+        expectedAttempt: attemptNumber,
+        ...(slot.slotKey !== undefined ? { slotKey: slot.slotKey } : {})
+      }
+    });
+  }
+
+  private handleDownstreamRetryFire(
+    slotKey: string,
+    generation: number,
+    expectedAttempt: number,
+    event: SimulationEvent,
+    ctx: SimulationContext
+  ): void {
+    if (this.availability === "CRASHED" || generation !== this.generation) {
+      return;
+    }
+    const slot = this.activeSlots.get(slotKey);
+    if (!slot || slot.downstreamAttempt !== expectedAttempt) {
+      return;
+    }
+    slot.downstreamRetryTimerId = null;
+    const targetNodeId = this.selectDownstreamTarget(slot.envelope);
+    if (!targetNodeId) {
+      this.finishAndReleaseSlot(slot, false, "NO_DOWNSTREAM_TARGET", undefined, event.eventId, ctx);
+      return;
+    }
+    this.dispatchDownstreamAttempt(slot, targetNodeId, event.eventId, ctx);
   }
 
   private selectDownstreamTarget(envelope: NetworkEnvelope): string | undefined {
@@ -500,7 +1220,10 @@ export class ApplicationServerComponent implements SimulationComponent {
     event: SimulationEvent,
     ctx: SimulationContext
   ): void {
-    if (envelope.correlationTag !== String(this.generation)) {
+    const rawTag = envelope.correlationTag ?? "";
+    const colonIdx = rawTag.indexOf(":");
+    const tagGen = colonIdx >= 0 ? rawTag.slice(0, colonIdx) : rawTag;
+    if (tagGen !== String(this.generation)) {
       ctx.emitTrace({
         type: "ORPHANED_RESPONSE_IGNORED",
         componentId: this.id,
@@ -515,31 +1238,114 @@ export class ApplicationServerComponent implements SimulationComponent {
       return;
     }
 
-    const slot = this.activeSlots.get(envelope.requestId);
+    const afterGen = colonIdx >= 0 ? rawTag.slice(colonIdx + 1) : envelope.requestId;
+    const daIdx = afterGen.lastIndexOf("#da");
+    const lookupKey = daIdx >= 0 ? afterGen.slice(0, daIdx) : afterGen;
+    const slot = this.activeSlots.get(lookupKey) ?? this.activeSlots.get(envelope.requestId);
     if (!slot) {
       return;
     }
+
+    if (this.hasDownstreamResilience() && daIdx >= 0) {
+      const probeGen = slot.downstreamProbeGenerations?.[rawTag];
+      if (slot.activeDownstreamTag !== rawTag) {
+        if (probeGen !== undefined) {
+          this.recordDownstreamBreakerOutcome(
+            envelope.ok === true,
+            probeGen,
+            envelope.failureReason,
+            envelope.requestId,
+            event.causalParentEventId,
+            ctx
+          );
+        }
+        this.resilienceMonitor?.recordStaleAttemptIgnored();
+        ctx.emitTrace({
+          type: "STALE_ATTEMPT_RESPONSE_IGNORED",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          messageId: envelope.messageId,
+          causalParentEventId: event.causalParentEventId
+        });
+        return;
+      }
+      if (probeGen !== undefined) {
+        this.recordDownstreamBreakerOutcome(
+          envelope.ok === true,
+          probeGen,
+          envelope.failureReason,
+          envelope.requestId,
+          event.causalParentEventId,
+          ctx
+        );
+      }
+    }
+
     if (slot.downstreamTimeoutId !== undefined) {
       ctx.cancel(slot.downstreamTimeoutId);
       slot.downstreamTimeoutId = undefined;
     }
+    slot.activeDownstreamTag = null;
+
+    if (!(envelope.ok ?? false) && this.hasDownstreamResilience()) {
+      this.handleDownstreamAttemptFailure(
+        slot,
+        slot.downstreamAttempt ?? 1,
+        envelope.failureReason ?? "REJECTED",
+        envelope.meta?.uncertainTimeout === true,
+        event.eventId,
+        ctx
+      );
+      return;
+    }
+
     this.finishAndReleaseSlot(slot, envelope.ok ?? false, envelope.failureReason, envelope.meta, event.eventId, ctx);
   }
 
   private handleDownstreamTimeout(
-    requestId: string,
+    slotKey: string,
     generation: number,
+    attemptNumber: number | undefined,
     event: SimulationEvent,
     ctx: SimulationContext
   ): void {
     if (this.availability === "CRASHED" || generation !== this.generation) {
       return;
     }
-    const slot = this.activeSlots.get(requestId);
+    const slot = this.activeSlots.get(slotKey);
     if (!slot || slot.phase !== "AWAITING_DB") {
       return;
     }
+    if (attemptNumber !== undefined && slot.downstreamAttempt !== attemptNumber) {
+      return;
+    }
     slot.downstreamTimeoutId = undefined;
+
+    if (this.hasDownstreamResilience()) {
+      const tag = slot.activeDownstreamTag;
+      const probeGen = tag ? slot.downstreamProbeGenerations?.[tag] : undefined;
+      slot.activeDownstreamTag = null;
+      if (probeGen !== undefined) {
+        this.recordDownstreamBreakerOutcome(
+          false,
+          probeGen,
+          "DOWNSTREAM_TIMEOUT_504",
+          slot.requestId,
+          event.causalParentEventId,
+          ctx
+        );
+      }
+      this.handleDownstreamAttemptFailure(
+        slot,
+        attemptNumber ?? slot.downstreamAttempt ?? 1,
+        "DOWNSTREAM_TIMEOUT_504",
+        slot.envelope.operation === "WRITE",
+        event.eventId,
+        ctx
+      );
+      return;
+    }
+
     this.finishAndReleaseSlot(slot, false, "DOWNSTREAM_TIMEOUT_504", undefined, event.eventId, ctx);
   }
 
@@ -551,19 +1357,24 @@ export class ApplicationServerComponent implements SimulationComponent {
     causalEventId: string,
     ctx: SimulationContext
   ): void {
-    this.activeSlots.delete(slot.requestId);
+    this.activeSlots.delete(slot.slotKey ?? slot.requestId);
+    if (slot.downstreamRetryTimerId !== undefined && slot.downstreamRetryTimerId !== null) {
+      ctx.cancel(slot.downstreamRetryTimerId);
+    }
 
+    const replyMeta = buildAppReplyMeta(slot.envelope, responseMeta);
     sendOverLink(ctx, this.links, {
       messageId: ctx.nextEntityId("msg"),
-      kind: "CLIENT_RESPONSE",
+      kind: buildAppReplyKind(slot.envelope, ok),
       requestId: slot.requestId,
       operation: slot.envelope.operation,
       sourceNodeId: this.id,
       targetNodeId: slot.envelope.replyToNodeId,
       replyToNodeId: this.id,
+      ...(slot.envelope.correlationTag !== undefined ? { correlationTag: slot.envelope.correlationTag } : {}),
       ok,
       failureReason,
-      ...(responseMeta !== undefined ? { meta: deepCloneJson(responseMeta) } : {}),
+      ...(replyMeta !== undefined ? { meta: replyMeta } : {}),
       causalParentEventId: causalEventId
     });
 
@@ -584,6 +1395,9 @@ export class ApplicationServerComponent implements SimulationComponent {
     for (const slot of this.activeSlots.values()) {
       if (slot.workTimerId !== undefined) ctx.cancel(slot.workTimerId);
       if (slot.downstreamTimeoutId !== undefined) ctx.cancel(slot.downstreamTimeoutId);
+      if (slot.downstreamRetryTimerId !== undefined && slot.downstreamRetryTimerId !== null) {
+        ctx.cancel(slot.downstreamRetryTimerId);
+      }
       ctx.emitTrace({
         type: activeTraceType,
         componentId: this.id,
@@ -593,6 +1407,21 @@ export class ApplicationServerComponent implements SimulationComponent {
       });
     }
     this.activeSlots.clear();
+    if (this.rateDrainEventId !== null) {
+      ctx.cancel(this.rateDrainEventId);
+      this.rateDrainEventId = null;
+    }
+    if (this.rateLimiter) {
+      for (const dropped of this.rateLimiter.clearQueue()) {
+        ctx.emitTrace({
+          type: queuedTraceType,
+          componentId: this.id,
+          requestId: dropped.requestId,
+          causalParentEventId: ctx.currentEventId,
+          failureReason: reason
+        });
+      }
+    }
 
     for (const queued of this.queue) {
       ctx.emitTrace({
@@ -608,10 +1437,76 @@ export class ApplicationServerComponent implements SimulationComponent {
   }
 
   private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
+    if (payload.type === "CLOCK_SKEW" || payload.type === "CLOCK_SKEW_RESET") {
+      this.localClockUsed = true;
+    } else if (
+      payload.type === "DISK_SLOW_IO" ||
+      payload.type === "DISK_SLOW_IO_RESTORE" ||
+      payload.type === "DISK_FAILURE" ||
+      payload.type === "DISK_RECOVER"
+    ) {
+      this.diskModelUsed = true;
+    }
+
+    if (
+      applyNodeResilienceFault(payload, ctx, {
+        componentId: this.id,
+        localClock: this.localClockUsed ? this.ensureLocalClock() : undefined,
+        diskModel: this.diskModelUsed ? this.ensureDiskModel() : undefined,
+        monitor: this.resilienceMonitor,
+        onClockUpdated: () => {
+          const clock = this.ensureLocalClock();
+          if (
+            this.downstreamCircuitBreaker &&
+            this.downstreamCircuitBreaker.getConfig().cooldownClockMode === "LOCAL_CLOCK"
+          ) {
+            const wakeup = this.downstreamCircuitBreaker.recomputeCooldownWakeup(ctx.virtualTimeUs, clock);
+            if (wakeup) {
+              if (this.downstreamCooldownEventId !== null) {
+                ctx.cancel(this.downstreamCooldownEventId);
+                this.downstreamCooldownEventId = null;
+              }
+              if (wakeup.expiredImmediately) {
+                const trans = this.downstreamCircuitBreaker.tryAdvanceCooldown(
+                  ctx.virtualTimeUs,
+                  this.downstreamCircuitBreaker.getGeneration(),
+                  clock
+                );
+                if (trans) {
+                  this.resilienceMonitor?.recordCircuitBreakerTransition();
+                  ctx.emitTrace({
+                    type: "CIRCUIT_BREAKER_STATE_CHANGED",
+                    componentId: this.id,
+                    causalParentEventId: ctx.currentEventId,
+                    stateBefore: { state: trans.from },
+                    stateAfter: { state: trans.to, generation: trans.newGeneration }
+                  });
+                }
+              } else {
+                this.scheduleDownstreamCooldownTimer(
+                  wakeup.canonicalFireUs,
+                  this.downstreamCircuitBreaker.getGeneration(),
+                  ctx
+                );
+              }
+              this.resilienceMonitor?.recordClockSkewEvent(1);
+            }
+          }
+        }
+      })
+    ) {
+      return;
+    }
+
     if (payload.type === "NODE_CRASH" && this.availability !== "CRASHED") {
       this.availability = "CRASHED";
       this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "CRASHED");
       this.drainActiveAndQueued("NODE_CRASHED_DROP", "OPERATION_ABORTED_CRASH", "REQUEST_LOST_IN_CRASH", ctx);
+      if (this.downstreamCooldownEventId !== null) {
+        ctx.cancel(this.downstreamCooldownEventId);
+        this.downstreamCooldownEventId = null;
+      }
+      this.downstreamCircuitBreaker?.onNodeCrashRecover();
 
       ctx.emitTrace({
         type: "NODE_CRASHED",

@@ -1,4 +1,8 @@
 export {
+  applyNodeResilienceFault,
+  type NodeResilienceFaultHandlers
+} from "./fault-adapter.js";
+export {
   LocalClockModel,
   MAX_CLOCK_DRIFT_PPM,
   MAX_CLOCK_OFFSET_MS,

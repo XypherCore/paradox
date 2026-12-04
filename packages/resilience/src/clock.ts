@@ -26,6 +26,7 @@ export interface LocalClockSnapshot {
   readonly generation: number;
   readonly skewAppliedCount: number;
   readonly rescheduledTimersCount: number;
+  readonly activeAutoRestoreFaultId?: string | null | undefined;
 }
 
 export interface ClockSkewTransitionResult {
@@ -108,6 +109,7 @@ export class LocalClockModel {
   private generation = 0;
   private skewAppliedCount = 0;
   private rescheduledTimersCount = 0;
+  private activeAutoRestoreFaultId: string | null = null;
 
   private computeRawAt(canonicalUs: number): { readonly localUs: number; readonly rem: number } {
     const deltaCanonical = Math.max(0, Math.trunc(canonicalUs) - this.baseCanonicalUs);
@@ -153,7 +155,11 @@ export class LocalClockModel {
   /**
    * Applies an offset step jump and/or frequency drift rate at canonicalUs, advancing generation.
    */
-  public applySkew(params: ClockSkewParams, canonicalUs: SimTimeUs): ClockSkewTransitionResult {
+  public applySkew(
+    params: ClockSkewParams,
+    canonicalUs: SimTimeUs,
+    timedFaultId?: string | null
+  ): ClockSkewTransitionResult {
     const validated = validateClockSkewParams(params);
     const current = this.computeRawAt(canonicalUs);
     const unclamped = current.localUs + validated.offsetUs;
@@ -166,6 +172,7 @@ export class LocalClockModel {
     this.driftPpm = validated.driftPpm;
     this.generation += 1;
     this.skewAppliedCount += 1;
+    this.activeAutoRestoreFaultId = timedFaultId ?? null;
 
     const jumpUs = newBaseLocalUs - current.localUs;
     const direction: "FORWARD" | "BACKWARD" | "DRIFT_ONLY" =
@@ -193,6 +200,7 @@ export class LocalClockModel {
     this.offsetMs = 0;
     this.driftPpm = 0;
     this.generation += 1;
+    this.activeAutoRestoreFaultId = null;
     return {
       applied: true,
       reason: "RESTORED",
@@ -200,6 +208,23 @@ export class LocalClockModel {
       previousLocalUs: prev,
       newLocalUs: canon
     };
+  }
+
+  /**
+   * Timed auto-restore guard: restores only if this fault ID remains the active timed fault.
+   */
+  public restoreFromAutoFault(faultId: string, canonicalUs: SimTimeUs): ClockRestoreResult {
+    const prev = this.computeRawAt(canonicalUs).localUs;
+    if (this.activeAutoRestoreFaultId !== faultId) {
+      return {
+        applied: false,
+        reason: "SUPERSEDED",
+        currentGeneration: this.generation,
+        previousLocalUs: prev,
+        newLocalUs: prev
+      };
+    }
+    return this.reset(canonicalUs);
   }
 
   /**
@@ -284,7 +309,8 @@ export class LocalClockModel {
       driftPpm: this.driftPpm,
       generation: this.generation,
       skewAppliedCount: this.skewAppliedCount,
-      rescheduledTimersCount: this.rescheduledTimersCount
+      rescheduledTimersCount: this.rescheduledTimersCount,
+      ...(this.activeAutoRestoreFaultId !== null ? { activeAutoRestoreFaultId: this.activeAutoRestoreFaultId } : {})
     };
   }
 
@@ -320,5 +346,6 @@ export class LocalClockModel {
     this.generation = snap.generation;
     this.skewAppliedCount = snap.skewAppliedCount;
     this.rescheduledTimersCount = snap.rescheduledTimersCount;
+    this.activeAutoRestoreFaultId = snap.activeAutoRestoreFaultId ?? null;
   }
 }

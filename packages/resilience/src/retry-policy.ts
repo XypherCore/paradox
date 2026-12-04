@@ -199,6 +199,32 @@ export class RetryBudgetTracker {
     return this.suppressedCount;
   }
 
+  public updateConfig(config?: RetryBudgetConfig): void {
+    const windowMs = config?.windowMs ?? 10_000;
+    if (
+      !Number.isFinite(windowMs) ||
+      windowMs <= 0 ||
+      windowMs > RESILIENCE_LIMIT_CEILINGS.maxRetryBudgetWindowMs
+    ) {
+      throw new ParadoxError(
+        "INVALID_EXPERIMENT_SCHEMA",
+        `RetryBudget windowMs must be in (0, ${String(RESILIENCE_LIMIT_CEILINGS.maxRetryBudgetWindowMs)}]`
+      );
+    }
+    const ratio = config?.maxRetryRatio ?? 0.25;
+    if (!Number.isFinite(ratio) || ratio < 0) {
+      throw new ParadoxError("INVALID_EXPERIMENT_SCHEMA", "RetryBudget maxRetryRatio must be >= 0");
+    }
+    const minRetries = config?.minRetriesInWindow ?? 5;
+    if (!Number.isInteger(minRetries) || minRetries < 0) {
+      throw new ParadoxError("INVALID_EXPERIMENT_SCHEMA", "RetryBudget minRetriesInWindow must be an integer >= 0");
+    }
+    this.enabled = config?.enabled ?? false;
+    this.bucketDurationUs = Math.max(1, Math.floor(msToUs(windowMs) / NUM_BUCKETS));
+    this.maxRetryRatio = ratio;
+    this.minRetriesInWindow = minRetries;
+  }
+
   public snapshot(): RetryBudgetSnapshot {
     return {
       enabled: this.enabled,
