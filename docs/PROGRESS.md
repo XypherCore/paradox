@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-12-03  
-**Active Version:** `v0.3.0` — Replication (`release/v0.3.0` — Complete, Pending Maintainer Review)  
-**Active Branch:** `release/v0.3.0`  
-**Repository Baseline:** `v0.2.0` (Divergence) merged & tagged on `main` (`497bac3`, tag `v0.2.0`); `release/v0.3.0` created cleanly from `main`.
+**Last Updated:** 2026-12-04  
+**Active Version:** `v0.3.0` Merged & Tagged (`main` @ `97a42c0`) · Open-Source Licensing Chore (`chore/apache-2.0-license`)  
+**Active Branch:** `chore/apache-2.0-license` (branched off `main` @ `97a42c0`)  
+**Repository Baseline:** `v0.3.0` (Replication) merged & tagged on `main` (`97a42c0`, tag `v0.3.0`).
 
 ---
 
@@ -14,13 +14,22 @@
 | **`v0.0.1`** | `release/v0.0.1` | Internal documentation milestone | **Merged & Tagged (`v0.0.1`, `docs-v1`)** | 19 governance/spec documents merged to `main` (`590e341`). |
 | **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Merged & Tagged (`v0.1.0` @ `3d284eb`)** | PR #1 merged cleanly; verified `23/23` Vitest (`53/53` tests) and `7/7` E2E on `main`. |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Merged & Tagged (`v0.2.0` @ `497bac3`)** | PR #2 merged cleanly; verified `28/28` Vitest (`71/71` tests) & `10/10` Chromium E2E; see [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md). |
-| **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Complete on Branch (Phases P3.1–P3.5 — Pending Maintainer Review)** | Branched off `497bac3` (`v0.2.0`); P3.1 (`5bfb1d1`), P3.2 (`49a8f62`), P3.3 (`71d472f`), P3.4 (`7414149`), and P3.5 complete (`34/34` Vitest `105/105` tests, `14/14` Chromium E2E); see [`VERIFICATION_REPORT_v0.3.0.md`](./VERIFICATION_REPORT_v0.3.0.md). |
-| **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on `v0.3.0`. |
+| **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Merged & Tagged (`v0.3.0` @ `97a42c0`)** | PR #3 merged cleanly; verified `34/34` Vitest (`105/105` tests) & `14/14` Chromium E2E; see [`VERIFICATION_REPORT_v0.3.0.md`](./VERIFICATION_REPORT_v0.3.0.md). |
+| **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on approved `chore/apache-2.0-license` merge / `v0.4.0` charter sign-off. |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination & Consensus | **Provisional** | Depends on `v0.4.0` and explicit design approval. |
 
 ---
 
-## Active Milestone Log: `v0.3.0` (`release/v0.3.0` — Replication)
+## Active Maintenance Log: `chore/apache-2.0-license` (Post-`v0.3.0` Open-Source Licensing)
+
+- [x] **Official Apache License 2.0 & Attributions (`LICENSE`, `NOTICE`):** Verified `100%` `XypherCore` authorship across repository Git history and audited runtime/dev dependencies (`pnpm licenses list --prod`: `MIT`, `ISC`, `BSD-3-Clause` for `d3-ease@3.0.2`; zero external runtime dependencies inside `core`, `trace`, `metrics`, `faults`, `components`, `protocols`, `labs`). Added verbatim unmodified Apache-2.0 [`LICENSE`](../LICENSE) (`201` lines) and [`NOTICE`](../NOTICE) (`Copyright 2026 XypherCore` + preserved third-party dependency & algorithmic notices).
+- [x] **Workspace Manifests & CI Checks:** Updated `"license": "Apache-2.0"` across root `package.json` and all `10` workspace `package.json` files (retaining `"private": true` while npm publishing remains out of scope); updated [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) to verify official Apache-2.0 `LICENSE`, `NOTICE`, `"license": "Apache-2.0"`, `"private": true`, `*.js.map` absence, and secret hygiene.
+- [x] **Governance & Specification Sync:** Updated `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/DECISIONS.md` (`DEC-027` superseding `DEC-003` lock), `docs/VERSIONING.md`, `docs/INFRASTRUCTURE.md`, `docs/OPEN_SOURCE_READINESS_v0.3.0.md`, `docs/SECURITY.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/PROGRESS.md`, and `CHANGELOG.md`.
+- **Next Gate:** Review & PR approval for `chore/apache-2.0-license` (no auto-merge, no release tag modifications, no npm package publishing, no `v0.4.0` start).
+
+---
+
+## Completed Milestone Archive: `v0.3.0` (`release/v0.3.0` — Replication, Merged @ `97a42c0`)
 
 ### Phase P3.5 — Reference Labs `05`–`11`, Expanded Chromium E2E, GitHub Actions CI & Release Docs (`Complete`)
 - [x] **7 Replication Reference Labs (`05`–`11` in `@paradox/labs`):** Wired `@paradox/protocols` (`"workspace:*"`) into `@paradox/labs` cleanly (`pnpm-lock.yaml`, zero external dependencies added), shared link helper `replication-helpers.ts`, and delivered `05-repl-healthy-baseline`, `06-repl-async-stale-reads`, `07-repl-workload-lag-spike`, `08-repl-partition-catchup`, `09-repl-primary-crash-ack-loss`, `10-repl-sync-vs-async-tradeoffs`, and `11-repl-counterfactual-divergence` (`11` total labs in `REFERENCE_LABS`).
@@ -28,7 +37,7 @@
 - [x] **Expanded Studio Chromium E2E & Empirical Benchmarks:** Extended `packages/studio/e2e/studio.spec.ts` to `14` Playwright Chromium specs (adding Lab 06 & Lab 09 live Monitor/KV/SVG chart checks, Lab 11 counterfactual replication fork + `Branch Compare` deltas + `"1.1.0"` IndexedDB `v2` reload continuation parity, `ModelDocsModal` protocol bounds + single Close button + `1024x768` check, zero console/CSP/network violations) and recorded empirical snapshot/lineage/sliced-compare (`610.36 ms`, `median 8.084 ms`) / `100k+` benchmarks.
 - [x] **GitHub Actions CI & Full Technical Documentation:** Added commit-SHA pinned `$0` CI workflow [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (`actions/checkout` `v4.4.0`, `actions/setup-node` `v4.4.0`, `pnpm/action-setup` `v6.1.1`, `permissions: contents: read`, `pnpm install --frozen-lockfile`, `build` -> `typecheck` -> `lint` -> `test` -> `test:e2e`, privacy/source-map/secret checks) and root [`SECURITY.md`](../SECURITY.md); authored [`REPLICATION_CONSISTENCY_SPEC.md`](./REPLICATION_CONSISTENCY_SPEC.md), [`OPEN_SOURCE_READINESS_v0.3.0.md`](./OPEN_SOURCE_READINESS_v0.3.0.md), and [`VERIFICATION_REPORT_v0.3.0.md`](./VERIFICATION_REPORT_v0.3.0.md); synchronized `ARCHITECTURE.md`, `COMPONENT_MODELS.md`, `BRANCHING_COMPARISON_SPEC.md`, `ENGINE_SPEC.md`, `EXPERIMENT_SCHEMA.md`, `FAULT_MODEL.md`, `INFRASTRUCTURE.md`, `KNOWN_LIMITATIONS.md`, `PRODUCT.md`, `RELEASES.md`, `ROADMAP.md`, `SECURITY.md`, `STUDIO_SPEC.md`, `TESTING.md`, `README.md`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
 - [x] **Known limitations / deviations at P3.5:** Replication uses `FIXED_LEADER_LOG_RECONCILE` only (leader election/failover requires `v0.5.0` consensus); `SYNC_ALL` does not claim linearizability; `8 ms` worker slicing is a cooperative target rather than a hard real-time guarantee; repository stays private/unlicensed (`0` `LICENSE*` files, `sourcemap: false` in `dist/`) pending maintainer review.
-- **Next Gate (`v0.3.0`):** Explicit user review and approval of `release/v0.3.0` (`P3.1`–`P3.5`) before opening a PR / merging to `main`, tagging `v0.3.0`, or publishing (`AGENTS.md` §2).
+- **Gate Resolution:** Approved (`v0.3.0` PR #3 merged & tagged @ `97a42c0`); Apache-2.0 open-source licensing tracked separately in `chore/apache-2.0-license`.
 
 ### Phase P3.4 — PARADOX Studio Replication UI, Visualization & Worker Integration (`Complete — Approved @ 7414149`)
 - [x] **`@paradox/metrics` Read-Only Summary Determinism Fix:** Eliminated clock/queue mutation inside `MetricsCollector.getSummary(atTimeUs)` (moving trimming strictly to mutating operations and `sample()`), guaranteeing mid-run telemetry ticks and auto-checkpoints produce bit-identical `canonicalStateHash` digests against uninterrupted Node runs.

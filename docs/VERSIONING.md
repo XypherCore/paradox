@@ -1,6 +1,6 @@
 # Versioning, Branching & Release Policy
 
-**Last Updated:** 2026-12-02  
+**Last Updated:** 2026-12-04  
 PARADOX follows **Semantic Versioning (`MAJOR.MINOR.PATCH`)** combined with a strict **version-driven branch workflow**.
 
 ---
@@ -46,6 +46,6 @@ PARADOX distinguishes **three** separate version numbers so experiment definitio
 
 ## 4. Tagging & Public Release Rules
 
-- **Internal Milestone `v0.0.1`:** After `release/v0.0.1` is reviewed and merged into `main`, apply **internal Git tags only** (`v0.0.1` and `docs-v1`). **Do NOT create a public GitHub Release** for `v0.0.1`.
-- **Technical Preview `v0.1.0`:** First eligible public technical preview tag (`v0.1.0`) and static bundle deployment (only after explicit release approval).
-- **Licensing Lock:** The repository remains private and unlicensed across `v0.0.1`; no OSS license selection or source publishing occurs without explicit approval.
+- **Internal Milestone `v0.0.1`:** Internal documentation baseline (`v0.0.1`, `docs-v1`); zero public GitHub Release.
+- **Technical Previews & Releases (`v0.1.0`–`v0.3.0`):** Tagged `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), and `v0.3.0` (`97a42c0`) cleanly on `main`.
+- **Open-Source License:** Codebase is licensed under **Apache License, Version 2.0** ([LICENSE](../LICENSE), [NOTICE](../NOTICE)). Workspace packages declare `"license": "Apache-2.0"` while keeping `"private": true` until explicit package publishing approval.

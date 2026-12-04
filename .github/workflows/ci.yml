@@ -57,18 +57,23 @@ jobs:
       - name: Run Playwright Chromium E2E & CSP security suite
         run: pnpm test:e2e
 
-      - name: Audit bundle privacy, license boundaries & source maps
+      - name: Audit Apache-2.0 license, package metadata & bundle safety
         run: |
           set -euo pipefail
+          test -f LICENSE
+          test -f NOTICE
+          grep -q "Version 2.0, January 2004" LICENSE
           test -z "$(find packages/studio/dist -name '*.js.map')"
-          test -z "$(find . -maxdepth 2 -iname 'LICENSE*')"
           node -e '
             const fs = require("node:fs");
             const files = ["package.json", ...fs.readdirSync("packages").map((d) => `packages/${d}/package.json`)];
             for (const f of files) {
               const pkg = JSON.parse(fs.readFileSync(f, "utf8"));
+              if (pkg.license !== "Apache-2.0") {
+                throw new Error(`${f} must declare "license": "Apache-2.0"`);
+              }
               if (pkg.private !== true) {
-                throw new Error(`${f} must keep "private": true`);
+                throw new Error(`${f} must keep "private": true until package publishing is explicitly authorized`);
               }
             }
           '

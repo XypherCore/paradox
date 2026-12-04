@@ -1,7 +1,7 @@
 # PARADOX `v0.3.0` (Replication) — Known Limitations & Scope Boundaries
 
-**Applies To:** `release/v0.3.0` (`v0.3.0` — Replication, Phases P3.1–P3.5 Complete)  
-**Last Updated:** 2026-12-03
+**Applies To:** `v0.3.0` (`main` @ `97a42c0` + `chore/apache-2.0-license`)  
+**Last Updated:** 2026-12-04
 
 ---
 
@@ -37,5 +37,5 @@
 
 1. **Local Browser Storage Only (`IndexedDB v2`):** Saved experiments and multi-branch trees persist strictly inside `paradox-studio-db` (`v2`) on the active browser origin. Saving a workspace persists `baseExperiment`, checkpoints (`MANUAL`/`AUTO`/`BRANCH_BASE` snapshots), branch metadata, and ancestry-shared `TraceSegment`s; reloading a branch initializes from its persisted `BRANCH_BASE` checkpoint (`PAUSED`) and replays deterministically to identical terminal state. Private/incognito browsing or browser storage eviction clears local entries cleanly; export critical workspaces via **Import / Export** (`Workspace Bundle v2.0.0`).
 2. **Telemetry & Network Guarantee:** Simulation workers enforce defense-in-depth global API restrictions (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator.sendBeacon`) alongside production HTTP Content Security Policy (`connect-src 'none'`).
-3. **Static Hosting Visibility & Source Map Exclusion:** Because Studio executes as a static client bundle (target host: Cloudflare Pages Free), compiled JavaScript assets are browser-inspectable even while the Git repository remains private. Production builds enforce `sourcemap: false` in [`packages/studio/vite.config.ts`](../packages/studio/vite.config.ts) so `.js.map` source maps are excluded from deployment artifacts. Never paste confidential production configs, internal endpoints, or credentials into experiments or exported workspace bundles.
+3. **Static Hosting Visibility & Source Map Exclusion:** Because Studio executes as a static client bundle (target host: Cloudflare Pages Free), compiled JavaScript assets are browser-inspectable. Production builds keep `sourcemap: false` in [`packages/studio/vite.config.ts`](../packages/studio/vite.config.ts) to exclude `.js.map` source maps and keep deployment assets compact (`<= 25 MiB` file limit). Never paste confidential production configs, internal endpoints, or credentials into experiments or exported workspace bundles.
 4. **Build Chunk Size Advisory:** Studio's primary UI JS chunk (`1,116.37 kB` uncompressed / `302.05 kB` gzipped) and simulation worker (`399.72 kB`) stay well under Cloudflare Pages' `25 MiB` per-file ceiling (`5` dist files total, zero source maps); manual code-splitting remains a minor future refinement.
