@@ -320,6 +320,18 @@ importers:
         specifier: workspace:*
         version: link:../trace
 
+  packages/resilience:
+    dependencies:
+      '@paradox/core':
+        specifier: workspace:*
+        version: link:../core
+      '@paradox/faults':
+        specifier: workspace:*
+        version: link:../faults
+      '@paradox/trace':
+        specifier: workspace:*
+        version: link:../trace
+
   packages/schema:
     dependencies:
       '@paradox/components':

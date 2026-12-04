@@ -33,6 +33,7 @@ export default tseslint.config(
       "packages/trace/src/**/*.ts",
       "packages/metrics/src/**/*.ts",
       "packages/faults/src/**/*.ts",
+      "packages/resilience/src/**/*.ts",
       "packages/components/src/**/*.ts",
       "packages/protocols/src/**/*.ts",
       "packages/schema/src/**/*.ts",
