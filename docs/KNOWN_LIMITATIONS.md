@@ -1,6 +1,6 @@
-# PARADOX `v0.3.0` (Replication) — Known Limitations & Scope Boundaries
+# PARADOX `v0.3.0` / `v0.3.1` (Replication & Persistence Patch) — Known Limitations & Scope Boundaries
 
-**Applies To:** `v0.3.0` (`main` @ `97a42c0` + `chore/apache-2.0-license`)  
+**Applies To:** `v0.3.0` (`main` @ `7e1168f`, Apache-2.0) and `v0.3.1` persistence patch (`release/v0.3.1`)  
 **Last Updated:** 2026-12-04
 
 ---
@@ -35,7 +35,7 @@
 
 ## 4. Persistence, Privacy & Browser Runtime Notes
 
-1. **Local Browser Storage Only (`IndexedDB v2`):** Saved experiments and multi-branch trees persist strictly inside `paradox-studio-db` (`v2`) on the active browser origin. Saving a workspace persists `baseExperiment`, checkpoints (`MANUAL`/`AUTO`/`BRANCH_BASE` snapshots), branch metadata, and ancestry-shared `TraceSegment`s; reloading a branch initializes from its persisted `BRANCH_BASE` checkpoint (`PAUSED`) and replays deterministically to identical terminal state. Private/incognito browsing or browser storage eviction clears local entries cleanly; export critical workspaces via **Import / Export** (`Workspace Bundle v2.0.0`).
+1. **Local Browser Storage Only (`IndexedDB v3`):** Saved experiments and multi-branch trees persist strictly inside `paradox-studio-db` (`v3` since `v0.3.1`) on the active browser origin. Child stores (`checkpoints_v3`, `branches_v3`, `traceSegments_v3`) isolate entries using bijective `"${experimentId.length}:${experimentId}:${entityId}"` keys, and upgrading from `v2` runs atomically (with rollback on error) while repairing `experiments.schemaVersion` and preserving incompatible workspaces untouched. **Important unrecoverability limitation:** due to the pre-`v0.3.1` IndexedDB `v2` defect (unscoped keys causing later saves to overwrite earlier experiments' shared `"trunk"` / `"ckpt-*"` / `"seg-*"` IDs), any child rows **previously overwritten in browser IndexedDB `v2` under `v0.2.0` or `v0.3.0` cannot be recovered by `v0.3.1`**; missing or partial overwritten workspaces raise an explicit diagnostic notice while leaving remaining IndexedDB records intact. Private/incognito browsing or browser storage eviction clears local entries cleanly; export critical workspaces via **Import / Export** (`Workspace Bundle v2.0.0`).
 2. **Telemetry & Network Guarantee:** Simulation workers enforce defense-in-depth global API restrictions (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator.sendBeacon`) alongside production HTTP Content Security Policy (`connect-src 'none'`).
 3. **Static Hosting Visibility & Source Map Exclusion:** Because Studio executes as a static client bundle (target host: Cloudflare Pages Free), compiled JavaScript assets are browser-inspectable. Production builds keep `sourcemap: false` in [`packages/studio/vite.config.ts`](../packages/studio/vite.config.ts) to exclude `.js.map` source maps and keep deployment assets compact (`<= 25 MiB` file limit). Never paste confidential production configs, internal endpoints, or credentials into experiments or exported workspace bundles.
-4. **Build Chunk Size Advisory:** Studio's primary UI JS chunk (`1,116.37 kB` uncompressed / `302.05 kB` gzipped) and simulation worker (`399.72 kB`) stay well under Cloudflare Pages' `25 MiB` per-file ceiling (`5` dist files total, zero source maps); manual code-splitting remains a minor future refinement.
+4. **Build Chunk Size Advisory:** Studio's primary UI JS chunk (`1,120.19 kB` uncompressed / `303.18 kB` gzipped) and simulation worker (`399.72 kB`) stay well under Cloudflare Pages' `25 MiB` per-file ceiling (`5` dist files total, zero source maps); manual code-splitting remains planned for `v0.4.0`.

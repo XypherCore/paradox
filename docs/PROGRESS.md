@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-04  
-**Active Version:** `v0.3.0` Merged & Tagged (`main` @ `97a42c0`) · Open-Source Licensing Chore (`chore/apache-2.0-license`)  
-**Active Branch:** `chore/apache-2.0-license` (branched off `main` @ `97a42c0`)  
-**Repository Baseline:** `v0.3.0` (Replication) merged & tagged on `main` (`97a42c0`, tag `v0.3.0`).
+**Active Version:** `v0.3.1` Studio Persistence Patch (`release/v0.3.1`) — Ready for Maintainer Review  
+**Active Branch:** `release/v0.3.1` (branched off synchronized `main` @ `7e1168f`)  
+**Repository Baseline:** `v0.3.0` (`97a42c0`) + `chore/apache-2.0-license` (PR #4 merged to `main` @ `7e1168f`).
 
 ---
 
@@ -15,17 +15,28 @@
 | **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Merged & Tagged (`v0.1.0` @ `3d284eb`)** | PR #1 merged cleanly; verified `23/23` Vitest (`53/53` tests) and `7/7` E2E on `main`. |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Merged & Tagged (`v0.2.0` @ `497bac3`)** | PR #2 merged cleanly; verified `28/28` Vitest (`71/71` tests) & `10/10` Chromium E2E; see [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md). |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Merged & Tagged (`v0.3.0` @ `97a42c0`)** | PR #3 merged cleanly; verified `34/34` Vitest (`105/105` tests) & `14/14` Chromium E2E; see [`VERIFICATION_REPORT_v0.3.0.md`](./VERIFICATION_REPORT_v0.3.0.md). |
-| **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Planned** | Depends on approved `chore/apache-2.0-license` merge / `v0.4.0` charter sign-off. |
+| **`v0.3.1`** | `release/v0.3.1` | Studio IndexedDB `v3` Persistence Hotfix | **Prepared for Review** | Scoped IndexedDB `v3` migration (`checkpoints_v3`, `branches_v3`, `traceSegments_v3`), bijective keys, `schemaVersion` metadata fix, `PARADOX_CORE_VERSION = "0.3.0"` preserved; see [`VERIFICATION_REPORT_v0.3.1.md`](./VERIFICATION_REPORT_v0.3.1.md). |
+| **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Approved Plan — Gated on `v0.3.1` Release** | Begins only after `v0.3.1` is merged, tagged/released per maintainer approval, and `main` is synchronized. |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination & Consensus | **Provisional** | Depends on `v0.4.0` and explicit design approval. |
 
 ---
 
-## Active Maintenance Log: `chore/apache-2.0-license` (Post-`v0.3.0` Open-Source Licensing)
+## Active Patch Release Log: `v0.3.1` (`release/v0.3.1` — Studio Persistence Hotfix)
+
+- [x] **Defect Reproduction on `main` (`7e1168f`):** Reproduced cross-experiment IndexedDB `v2` primary-key collision in Chromium where saving Lab 06 (`lab-06-repl-async-stale-reads`) overwrote Lab 01's shared `"trunk"`, `"ckpt-trunk-1"`, and `"seg-trunk-1"` rows and wrote top-level `schemaVersion: "1.0.0"` on a `"1.1.0"` experiment, causing subsequent Lab 01 reload failure (`UNKNOWN_ERROR: INVALID_STATE: Branch "trunk" not found`).
+- [x] **IndexedDB `v3` Scoped Persistence & Rollback-Safe Migration ([`packages/studio/src/storage/indexeddb.ts`](../packages/studio/src/storage/indexeddb.ts)):** Bumped `PARADOX_IDB_VERSION = 3`, migrated child stores to `checkpoints_v3`, `branches_v3`, and `traceSegments_v3` with bijective length-prefixed `storageKey`s (`encodeScopedStorageKey` / `decodeScopedStorageKey` + `stripStorageKey`), fixed `buildValidatedRecord()` to persist `cleanDef.schemaVersion`, preserved legacy/incompatible records untouched, repaired `schemaVersion` during `v2 -> v3` upgrade with full rollback on quota/abort error, and added integrity errors when persisted `hasWorkspaceTree` workspaces lost child rows pre-patch.
+- [x] **Versioning & Snapshot Compatibility:** Bumped root `package.json` and `packages/studio/package.json` to `"0.3.1"` while keeping `PARADOX_CORE_VERSION = "0.3.0"` and engine/protocol packages at `"0.3.0"` (`SimulationSnapshotV2`, `WorkspaceBundleV2`, and `pnpm-lock.yaml` frozen lockfile intact).
+- [x] **Unrecoverability Notice & Verification:** Documented that child rows previously overwritten in browser IndexedDB `v2` under `v0.2.0`/`v0.3.0` cannot be recovered by `v0.3.1`; added unit/rollback/isolation tests (`packages/studio/tests/studio-store.test.ts`) and Chromium E2E isolation + `v2 -> v3` migration tests (`packages/studio/e2e/studio.spec.ts`), updated [`CHANGELOG.md`](../CHANGELOG.md), [`docs/KNOWN_LIMITATIONS.md`](./KNOWN_LIMITATIONS.md), [`docs/VERSIONING.md`](./docs/VERSIONING.md), [`README.md`](../README.md), and authored [`docs/VERIFICATION_REPORT_v0.3.1.md`](./VERIFICATION_REPORT_v0.3.1.md).
+- **Next Gate:** Review PR for `release/v0.3.1` -> maintain clean branch history -> **do not merge into `main`, tag `v0.3.1`, publish releases, or start `release/v0.4.0` without explicit maintainer approval**.
+
+---
+
+## Completed Maintenance Archive: `chore/apache-2.0-license` (Merged into `main` @ `7e1168f`)
 
 - [x] **Official Apache License 2.0 & Attributions (`LICENSE`, `NOTICE`):** Verified `100%` `XypherCore` authorship across repository Git history and audited runtime/dev dependencies (`pnpm licenses list --prod`: `MIT`, `ISC`, `BSD-3-Clause` for `d3-ease@3.0.2`; zero external runtime dependencies inside `core`, `trace`, `metrics`, `faults`, `components`, `protocols`, `labs`). Added verbatim unmodified Apache-2.0 [`LICENSE`](../LICENSE) (`201` lines) and [`NOTICE`](../NOTICE) (`Copyright 2026 XypherCore` + preserved third-party dependency & algorithmic notices).
 - [x] **Workspace Manifests & CI Checks:** Updated `"license": "Apache-2.0"` across root `package.json` and all `10` workspace `package.json` files (retaining `"private": true` while npm publishing remains out of scope); updated [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) to verify official Apache-2.0 `LICENSE`, `NOTICE`, `"license": "Apache-2.0"`, `"private": true`, `*.js.map` absence, and secret hygiene.
 - [x] **Governance & Specification Sync:** Updated `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/DECISIONS.md` (`DEC-027` superseding `DEC-003` lock), `docs/VERSIONING.md`, `docs/INFRASTRUCTURE.md`, `docs/OPEN_SOURCE_READINESS_v0.3.0.md`, `docs/SECURITY.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/PROGRESS.md`, and `CHANGELOG.md`.
-- **Next Gate:** Review & PR approval for `chore/apache-2.0-license` (no auto-merge, no release tag modifications, no npm package publishing, no `v0.4.0` start).
+- **Gate Resolution:** Merged into `main` via PR #4 (`7e1168f`).
 
 ---
 

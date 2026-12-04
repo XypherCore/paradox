@@ -21,10 +21,10 @@ PARADOX distinguishes **three** separate version numbers so experiment definitio
 
 | Identifier | Example | Compatibility Contract |
 | :--- | :--- | :--- |
-| **Product / Package Version** (`productVersion`) | `0.3.0` | Tracks overall workspace release milestone (`release/v0.3.0`). |
-| **Experiment Schema Version** (`schemaVersion`) | `"1.0.0"` / `"1.1.0"` (`>=0.1.0 <0.4.0`) | Versioned declarative JSON contract for saved/exported experiments. `"1.0.0"` experiments (`v0.1.0`/`v0.2.0`) import cleanly into `v0.3.0` (`DEC-020`); replication experiments require `"1.1.0"` (`v0.3.0` P3.3). |
+| **Product / Package Version** (`productVersion`) | `0.3.1` (Studio patch) / `0.3.0` (core libs) | Tracks overall workspace release milestone (`release/v0.3.0`, `release/v0.3.1`). Patch releases (`0.3.1`) may update `@paradox/studio` without breaking `0.3.0` core snapshots. |
+| **Experiment Schema Version** (`schemaVersion`) | `"1.0.0"` / `"1.1.0"` (`>=0.1.0 <0.4.0`) | Versioned declarative JSON contract for saved/exported experiments. `"1.0.0"` experiments (`v0.1.0`/`v0.2.0`) import cleanly into `v0.3.0`/`v0.3.1` (`DEC-020`); replication experiments require `"1.1.0"` (`v0.3.0` P3.3). |
 | **Workspace Bundle Version** (`bundleVersion`) | `"2.0.0"` | Portable multi-branch checkpoint + trace segment JSON bundle introduced in `v0.2.0` (`<= 16 MiB`, SHA-256 verified). |
-| **Engine & Snapshot Version** (`engineVersion`, `snapshotFormatVersion`) | `"0.3.0"` / `2` | Tracks simulation core semantics and serialized checkpoint format. **Cross-version `SimulationSnapshot` compatibility is explicitly NOT guaranteed**: restoring a checkpoint created under an older engine version is rejected cleanly (`INCOMPATIBLE_SNAPSHOT_VERSION`). |
+| **Engine & Snapshot Version** (`engineVersion`, `snapshotFormatVersion`) | `"0.3.0"` / `2` | Tracks simulation core semantics and serialized checkpoint format (`PARADOX_CORE_VERSION` retained at `"0.3.0"` in `v0.3.1` to preserve checkpoint parity). **Cross-version `SimulationSnapshot` compatibility is explicitly NOT guaranteed**: restoring a checkpoint created under an older engine version is rejected cleanly (`INCOMPATIBLE_SNAPSHOT_VERSION`). |
 
 ---
 

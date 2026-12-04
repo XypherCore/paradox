@@ -873,4 +873,409 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 2);
     expect(consoleErrors).toEqual([]);
   });
+
+  test("isolates concurrent Lab 01 and Lab 06 workspaces in IndexedDB v3 without overwriting shared IDs", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    // 1. Run & save Lab 01 (1.0.0) with checkpoint + completed trunk
+    const lab01Card = page.locator("li.item-card", {
+      hasText: "01 — Healthy 3-Tier Baseline"
+    });
+    await lab01Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+    await page.getByRole("button", { name: "Step", exact: true }).click();
+    await page.getByRole("button", { name: "Step", exact: true }).click();
+    await page.getByTestId("capture-checkpoint-btn").click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    const lab01Hash = await page.getByTestId("worker-status-pill").getAttribute("data-canonical-hash");
+    expect(lab01Hash).toBeTruthy();
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    await expect(
+      page.locator("section", { hasText: "Local Saved (IndexedDB)" }).locator("li.item-card", {
+        hasText: "01 — Healthy 3-Tier Baseline"
+      })
+    ).toBeVisible();
+
+    // 2. Switch to Lab 06 (1.1.0), capture checkpoint (shares ckpt-trunk-1 / trunk / seg-trunk-1 IDs), complete & save
+    const lab06Card = page.locator("li.item-card", {
+      hasText: "06 — Async Replication Stale Reads & Session Anomalies"
+    });
+    await lab06Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+    await page.getByRole("button", { name: "Step", exact: true }).click();
+    await page.getByTestId("capture-checkpoint-btn").click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    const lab06Hash = await page.getByTestId("worker-status-pill").getAttribute("data-canonical-hash");
+    expect(lab06Hash).toBeTruthy();
+    expect(lab06Hash).not.toEqual(lab01Hash);
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    await expect(
+      page.locator("section", { hasText: "Local Saved (IndexedDB)" }).locator("li.item-card", {
+        hasText: "06 — Async Replication Stale Reads & Session Anomalies"
+      })
+    ).toBeVisible();
+
+    // 3. Verify genuine Chromium IndexedDB v3 schema, repaired schemaVersion, and isolated scoped rows
+    const idbInspection = await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open("paradox-studio-db");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(new Error(req.error?.message ?? "Failed to open IndexedDB"));
+      });
+      try {
+        const storeNames = Array.from(db.objectStoreNames).sort();
+        const tx = db.transaction(
+          ["experiments", "checkpoints_v3", "branches_v3", "traceSegments_v3"],
+          "readonly"
+        );
+        const readAll = (name: string) =>
+          new Promise<Record<string, unknown>[]>((resolve, reject) => {
+            const req = tx.objectStore(name).getAll();
+            req.onsuccess = () => resolve(req.result as Record<string, unknown>[]);
+            req.onerror = () => reject(new Error(req.error?.message ?? `Failed reading ${name}`));
+          });
+        const [experiments, checkpoints, branches, segments] = await Promise.all([
+          readAll("experiments"),
+          readAll("checkpoints_v3"),
+          readAll("branches_v3"),
+          readAll("traceSegments_v3")
+        ]);
+        return {
+          version: db.version,
+          storeNames,
+          experiments: experiments.map((e) => ({
+            id: e["id"],
+            schemaVersion: e["schemaVersion"],
+            defSchemaVersion: (e["definition"] as Record<string, unknown> | undefined)?.["schemaVersion"]
+          })),
+          branchKeys: branches.map((b) => ({
+            storageKey: b["storageKey"],
+            experimentId: b["experimentId"],
+            branchId: b["branchId"]
+          })),
+          checkpointExperimentIds: Array.from(new Set(checkpoints.map((c) => c["experimentId"]))),
+          segmentExperimentIds: Array.from(new Set(segments.map((s) => s["experimentId"])))
+        };
+      } finally {
+        db.close();
+      }
+    });
+
+    expect(idbInspection.version).toBe(3);
+    expect(idbInspection.storeNames).toEqual([
+      "branches_v3",
+      "checkpoints_v3",
+      "experiments",
+      "traceSegments_v3"
+    ]);
+    expect(idbInspection.experiments).toEqual(
+      expect.arrayContaining([
+        { id: "lab-01-healthy-three-tier", schemaVersion: "1.0.0", defSchemaVersion: "1.0.0" },
+        { id: "lab-06-repl-async-stale-reads", schemaVersion: "1.1.0", defSchemaVersion: "1.1.0" }
+      ])
+    );
+    expect(idbInspection.branchKeys).toEqual(
+      expect.arrayContaining([
+        {
+          storageKey: "25:lab-01-healthy-three-tier:trunk",
+          experimentId: "lab-01-healthy-three-tier",
+          branchId: "trunk"
+        },
+        {
+          storageKey: "29:lab-06-repl-async-stale-reads:trunk",
+          experimentId: "lab-06-repl-async-stale-reads",
+          branchId: "trunk"
+        }
+      ])
+    );
+    expect(idbInspection.checkpointExperimentIds.sort()).toEqual([
+      "lab-01-healthy-three-tier",
+      "lab-06-repl-async-stale-reads"
+    ]);
+    expect(idbInspection.segmentExperimentIds.sort()).toEqual([
+      "lab-01-healthy-three-tier",
+      "lab-06-repl-async-stale-reads"
+    ]);
+
+    // 4. Reload browser and independently restore & replay BOTH saved workspaces
+    await page.reload();
+    const savedSection = page.locator("section", { hasText: "Local Saved (IndexedDB)" });
+    const savedLab01 = savedSection.locator("li.item-card", {
+      hasText: "01 — Healthy 3-Tier Baseline"
+    });
+    const savedLab06 = savedSection.locator("li.item-card", {
+      hasText: "06 — Async Replication Stale Reads & Session Anomalies"
+    });
+    await expect(savedLab01).toBeVisible();
+    await expect(savedLab06).toBeVisible();
+
+    await savedLab01.getByRole("button", { name: "Load", exact: true }).click();
+    await expect(page.locator("#exp-name-input")).toHaveValue(/Healthy 3-Tier Baseline/i);
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-canonical-hash",
+      lab01Hash!,
+      { timeout: 20_000 }
+    );
+
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    await savedLab06.getByRole("button", { name: "Load", exact: true }).click();
+    await expect(page.locator("#exp-name-input")).toHaveValue(/Async Replication Stale Reads/i);
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-canonical-hash",
+      lab06Hash!,
+      { timeout: 20_000 }
+    );
+
+    // Clean up saved entries
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    await savedLab01.getByRole("button", { name: "Delete", exact: true }).click();
+    await savedLab06.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(savedLab01).toHaveCount(0);
+    await expect(savedLab06).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("migrates real Chromium paradox-studio-db v2 to v3 atomically, repairs schemaVersion, and preserves incompatible rows", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    // Produce a genuine runtime Lab 06 (1.1.0) persisted payload first, then downgrade it into a real v2 IDB database
+    const lab06Card = page.locator("li.item-card", {
+      hasText: "06 — Async Replication Stale Reads & Session Anomalies"
+    });
+    await lab06Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+    await page.getByRole("button", { name: "Step", exact: true }).click();
+    await page.getByTestId("capture-checkpoint-btn").click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    const expectedLab06Hash = await page.getByTestId("worker-status-pill").getAttribute("data-canonical-hash");
+    expect(expectedLab06Hash).toBeTruthy();
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    await expect(
+      page.locator("section", { hasText: "Local Saved (IndexedDB)" }).locator("li.item-card", {
+        hasText: "06 — Async Replication Stale Reads & Session Anomalies"
+      })
+    ).toBeVisible();
+
+    const capturedPayload = await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open("paradox-studio-db");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(new Error(req.error?.message ?? "Failed to open IndexedDB"));
+      });
+      try {
+        const tx = db.transaction(
+          ["experiments", "checkpoints_v3", "branches_v3", "traceSegments_v3"],
+          "readonly"
+        );
+        const readAll = (name: string) =>
+          new Promise<Record<string, unknown>[]>((resolve, reject) => {
+            const req = tx.objectStore(name).getAll();
+            req.onsuccess = () => resolve(req.result as Record<string, unknown>[]);
+            req.onerror = () => reject(new Error(req.error?.message ?? `Failed reading ${name}`));
+          });
+        const [experiments, checkpoints, branches, segments] = await Promise.all([
+          readAll("experiments"),
+          readAll("checkpoints_v3"),
+          readAll("branches_v3"),
+          readAll("traceSegments_v3")
+        ]);
+        const strip = (row: Record<string, unknown>) => {
+          const copy = { ...row };
+          delete copy["storageKey"];
+          return copy;
+        };
+        const exp = { ...experiments[0]! };
+        // Simulate pre-v0.3.1 bug where 1.1.0 experiments were stored with top-level schemaVersion "1.0.0"
+        exp["schemaVersion"] = "1.0.0";
+        return {
+          experiment: exp,
+          checkpoints: checkpoints.map(strip),
+          branches: branches.map(strip),
+          segments: segments.map(strip)
+        };
+      } finally {
+        db.close();
+      }
+    });
+
+    // Replace paradox-studio-db with a genuine schema v2 database on the same origin without open app DB handles
+    await page.route("http://127.0.0.1:4173/__seed-v2-idb", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: "<!doctype html><html><body>seed-v2</body></html>"
+      })
+    );
+    await page.goto("/__seed-v2-idb");
+
+    await page.evaluate(async (payload) => {
+      await new Promise<void>((resolve, reject) => {
+        const del = indexedDB.deleteDatabase("paradox-studio-db");
+        del.onsuccess = () => resolve();
+        del.onerror = () => reject(new Error(del.error?.message ?? "Failed deleting IndexedDB"));
+        del.onblocked = () => reject(new Error("deleteDatabase blocked while seeding v2 IDB"));
+      });
+
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open("paradox-studio-db", 2);
+        req.onupgradeneeded = () => {
+          const d = req.result;
+          d.createObjectStore("experiments", { keyPath: "id" });
+          const ckpts = d.createObjectStore("checkpoints", { keyPath: "checkpointId" });
+          ckpts.createIndex("by_experiment", "experimentId", { unique: false });
+          const branches = d.createObjectStore("branches", { keyPath: "branchId" });
+          branches.createIndex("by_experiment", "experimentId", { unique: false });
+          const segs = d.createObjectStore("traceSegments", { keyPath: "segmentId" });
+          segs.createIndex("by_experiment", "experimentId", { unique: false });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(new Error(req.error?.message ?? "Failed seeding v2 IndexedDB"));
+      });
+
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(
+            ["experiments", "checkpoints", "branches", "traceSegments"],
+            "readwrite"
+          );
+          tx.objectStore("experiments").put(payload.experiment);
+          tx.objectStore("experiments").put({
+            id: "future-incompatible-9-9-0",
+            name: "Incompatible Future Workspace",
+            schemaVersion: "9.9.0",
+            updatedAtIso: "2026-12-04T00:00:00.000Z",
+            byteSize: 128,
+            definition: { schemaVersion: "9.9.0", metadata: { id: "future-incompatible-9-9-0" } }
+          });
+          for (const row of payload.checkpoints) tx.objectStore("checkpoints").put(row);
+          for (const row of payload.branches) tx.objectStore("branches").put(row);
+          for (const row of payload.segments) tx.objectStore("traceSegments").put(row);
+          tx.objectStore("branches").put({
+            branchId: "future-branch-1",
+            experimentId: "future-incompatible-9-9-0",
+            parentBranchId: null
+          });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(new Error(tx.error?.message ?? "v2 seed transaction failed"));
+          tx.onabort = () => reject(new Error(tx.error?.message ?? "v2 seed transaction aborted"));
+        });
+      } finally {
+        db.close();
+      }
+    }, capturedPayload);
+
+    await page.unroute("http://127.0.0.1:4173/__seed-v2-idb");
+
+    // Returning to "/" triggers atomic v2 -> v3 upgrade when Studio initializes IndexedDB storage
+    await page.goto("/");
+
+    const migratedCard = page
+      .locator("section", { hasText: "Local Saved (IndexedDB)" })
+      .locator("li.item-card", {
+        hasText: "06 — Async Replication Stale Reads & Session Anomalies"
+      });
+    await expect(migratedCard).toBeVisible();
+
+    const postMigration = await page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open("paradox-studio-db");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(new Error(req.error?.message ?? "Failed opening migrated IndexedDB"));
+      });
+      try {
+        const storeNames = Array.from(db.objectStoreNames).sort();
+        const tx = db.transaction(["experiments", "branches_v3"], "readonly");
+        const readAll = (name: string) =>
+          new Promise<Record<string, unknown>[]>((resolve, reject) => {
+            const req = tx.objectStore(name).getAll();
+            req.onsuccess = () => resolve(req.result as Record<string, unknown>[]);
+            req.onerror = () => reject(new Error(req.error?.message ?? `Failed reading ${name}`));
+          });
+        const [experiments, branches] = await Promise.all([
+          readAll("experiments"),
+          readAll("branches_v3")
+        ]);
+        const lab06Exp = experiments.find((e) => e["id"] === "lab-06-repl-async-stale-reads");
+        const futureExp = experiments.find((e) => e["id"] === "future-incompatible-9-9-0");
+        const futureBranch = branches.find(
+          (b) => b["experimentId"] === "future-incompatible-9-9-0" && b["branchId"] === "future-branch-1"
+        );
+        return {
+          version: db.version,
+          storeNames,
+          lab06SchemaVersion: lab06Exp?.["schemaVersion"],
+          futureExpPreserved: Boolean(futureExp),
+          futureBranchStorageKey: futureBranch?.["storageKey"]
+        };
+      } finally {
+        db.close();
+      }
+    });
+
+    expect(postMigration.version).toBe(3);
+    expect(postMigration.storeNames).toEqual([
+      "branches_v3",
+      "checkpoints_v3",
+      "experiments",
+      "traceSegments_v3"
+    ]);
+    expect(postMigration.lab06SchemaVersion).toBe("1.1.0");
+    expect(postMigration.futureExpPreserved).toBe(true);
+    expect(postMigration.futureBranchStorageKey).toBe("25:future-incompatible-9-9-0:future-branch-1");
+
+    // Load migrated Lab 06 workspace and verify deterministic replay produces exact canonical hash
+    await migratedCard.getByRole("button", { name: "Load", exact: true }).click();
+    await expect(page.locator("#exp-name-input")).toHaveValue(/Async Replication Stale Reads/i);
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-canonical-hash",
+      expectedLab06Hash!,
+      { timeout: 20_000 }
+    );
+
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    await migratedCard.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(migratedCard).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
 });

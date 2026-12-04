@@ -3,10 +3,14 @@ import { asSimTimeUs } from "@paradox/core";
 import {
   BranchManager,
   CheckpointManager,
-  TraceLineageStore
+  TraceLineageStore,
+  parseAndValidateWorkspaceBundleJson,
+  serializeWorkspaceBundle,
+  verifyAndRestoreSnapshotV2
 } from "@paradox/branching";
 import { LAB_DB_SATURATION_CASCADE, LAB_HEALTHY_THREE_TIER } from "@paradox/labs";
 import {
+  EXPERIMENT_SCHEMA_VERSION,
   EXPERIMENT_SCHEMA_VERSION_1_1,
   REPLICATION_ENGINE_COMPATIBILITY,
   type ExperimentDefinitionV1
@@ -16,9 +20,14 @@ import {
   IndexedDbExperimentRepository,
   PARADOX_IDB_BRANCHES_STORE,
   PARADOX_IDB_CHECKPOINTS_STORE,
+  PARADOX_IDB_LEGACY_BRANCHES_STORE,
+  PARADOX_IDB_LEGACY_CHECKPOINTS_STORE,
+  PARADOX_IDB_LEGACY_SEGMENTS_STORE,
   PARADOX_IDB_SEGMENTS_STORE,
   PARADOX_IDB_STORE,
-  StudioStorageError
+  StudioStorageError,
+  decodeScopedStorageKey,
+  encodeScopedStorageKey
 } from "../src/storage/indexeddb.js";
 import type { SimulationTelemetrySnapshot } from "../src/types/worker-protocol.js";
 
@@ -29,11 +38,21 @@ function createMultiStoreFakeIdbFactory(
     readonly seedOrphans?: {
       readonly checkpoints?: readonly { readonly checkpointId: string; readonly experimentId: string }[];
     };
+    readonly seedLegacyV2Stores?: {
+      readonly experiments?: readonly unknown[];
+      readonly checkpoints?: readonly unknown[];
+      readonly branches?: readonly unknown[];
+      readonly traceSegments?: readonly unknown[];
+    };
   } = {}
 ): {
   readonly factory: IDBFactory;
   readonly getStoreRows: (storeName: string) => unknown[];
+  readonly getStoreNames: () => string[];
+  readonly getDbVersion: () => number;
+  readonly setThrowQuotaOnStore: (storeName: string | null) => void;
 } {
+  let quotaStore: string | null = options.throwQuotaOnStore ?? null;
   const stores = new Map<string, Map<string, unknown>>([
     [PARADOX_IDB_STORE, new Map()],
     [PARADOX_IDB_CHECKPOINTS_STORE, new Map()],
@@ -42,15 +61,16 @@ function createMultiStoreFakeIdbFactory(
   ]);
   const keyPaths = new Map<string, string>([
     [PARADOX_IDB_STORE, "id"],
-    [PARADOX_IDB_CHECKPOINTS_STORE, "checkpointId"],
-    [PARADOX_IDB_BRANCHES_STORE, "branchId"],
-    [PARADOX_IDB_SEGMENTS_STORE, "segmentId"]
+    [PARADOX_IDB_CHECKPOINTS_STORE, "storageKey"],
+    [PARADOX_IDB_BRANCHES_STORE, "storageKey"],
+    [PARADOX_IDB_SEGMENTS_STORE, "storageKey"]
   ]);
   const existingStoreNames = new Set<string>(
-    options.seedV1Experiments || options.seedOrphans
+    options.seedV1Experiments || options.seedOrphans || options.seedLegacyV2Stores
       ? [PARADOX_IDB_STORE]
       : []
   );
+  let dbVersion = options.seedLegacyV2Stores ? 2 : options.seedV1Experiments || options.seedOrphans ? 1 : 0;
 
   for (const row of options.seedV1Experiments ?? []) {
     if (row && typeof row === "object" && "id" in row) {
@@ -58,20 +78,92 @@ function createMultiStoreFakeIdbFactory(
     }
   }
   for (const row of options.seedOrphans?.checkpoints ?? []) {
+    existingStoreNames.add(PARADOX_IDB_STORE);
     existingStoreNames.add(PARADOX_IDB_CHECKPOINTS_STORE);
-    stores.get(PARADOX_IDB_CHECKPOINTS_STORE)!.set(row.checkpointId, structuredClone(row));
+    existingStoreNames.add(PARADOX_IDB_BRANCHES_STORE);
+    existingStoreNames.add(PARADOX_IDB_SEGMENTS_STORE);
+    const storageKey = encodeScopedStorageKey(row.experimentId, row.checkpointId);
+    stores.get(PARADOX_IDB_CHECKPOINTS_STORE)!.set(
+      storageKey,
+      structuredClone({ ...row, storageKey })
+    );
+    dbVersion = 3;
   }
 
-  const makeRequest = <T>(
-    exec: () => T,
-    txState?: {
-      aborted: boolean;
-      pendingOps: number;
-      snapshotBeforeWrite: Map<string, Map<string, unknown>>;
-      txObj: Record<string, unknown>;
-    },
-    storeName?: string
-  ) => {
+  if (options.seedLegacyV2Stores) {
+    existingStoreNames.add(PARADOX_IDB_LEGACY_CHECKPOINTS_STORE);
+    existingStoreNames.add(PARADOX_IDB_LEGACY_BRANCHES_STORE);
+    existingStoreNames.add(PARADOX_IDB_LEGACY_SEGMENTS_STORE);
+    keyPaths.set(PARADOX_IDB_LEGACY_CHECKPOINTS_STORE, "checkpointId");
+    keyPaths.set(PARADOX_IDB_LEGACY_BRANCHES_STORE, "branchId");
+    keyPaths.set(PARADOX_IDB_LEGACY_SEGMENTS_STORE, "segmentId");
+    const ckMap = new Map<string, unknown>();
+    const brMap = new Map<string, unknown>();
+    const segMap = new Map<string, unknown>();
+    for (const r of options.seedLegacyV2Stores.experiments ?? []) {
+      if (r && typeof r === "object" && "id" in r) {
+        stores.get(PARADOX_IDB_STORE)!.set(String((r as { id: string }).id), structuredClone(r));
+      }
+    }
+    for (const r of options.seedLegacyV2Stores.checkpoints ?? []) {
+      if (r && typeof r === "object" && "checkpointId" in r) {
+        ckMap.set(String((r as { checkpointId: string }).checkpointId), structuredClone(r));
+      }
+    }
+    for (const r of options.seedLegacyV2Stores.branches ?? []) {
+      if (r && typeof r === "object" && "branchId" in r) {
+        brMap.set(String((r as { branchId: string }).branchId), structuredClone(r));
+      }
+    }
+    for (const r of options.seedLegacyV2Stores.traceSegments ?? []) {
+      if (r && typeof r === "object" && "segmentId" in r) {
+        segMap.set(String((r as { segmentId: string }).segmentId), structuredClone(r));
+      }
+    }
+    stores.set(PARADOX_IDB_LEGACY_CHECKPOINTS_STORE, ckMap);
+    stores.set(PARADOX_IDB_LEGACY_BRANCHES_STORE, brMap);
+    stores.set(PARADOX_IDB_LEGACY_SEGMENTS_STORE, segMap);
+  }
+
+  interface TxState {
+    aborted: boolean;
+    pendingOps: number;
+    snapshotBeforeWrite: Map<string, Map<string, unknown>>;
+    snapshotKeyPaths?: Map<string, string>;
+    snapshotStoreNames?: Set<string>;
+    snapshotVersion?: number;
+    txObj: Record<string, unknown>;
+    onAbortRollback?: () => void;
+  }
+
+  const restoreTxSnapshot = (txState: TxState): void => {
+    for (const key of [...stores.keys()]) {
+      if (!txState.snapshotBeforeWrite.has(key)) {
+        stores.delete(key);
+      }
+    }
+    for (const [sName, prevMap] of txState.snapshotBeforeWrite) {
+      stores.set(sName, prevMap);
+    }
+    if (txState.snapshotKeyPaths) {
+      keyPaths.clear();
+      for (const [k, v] of txState.snapshotKeyPaths) {
+        keyPaths.set(k, v);
+      }
+    }
+    if (txState.snapshotStoreNames) {
+      existingStoreNames.clear();
+      for (const s of txState.snapshotStoreNames) {
+        existingStoreNames.add(s);
+      }
+    }
+    if (txState.snapshotVersion !== undefined) {
+      dbVersion = txState.snapshotVersion;
+    }
+    txState.onAbortRollback?.();
+  };
+
+  const makeRequest = <T>(exec: () => T, txState?: TxState, storeName?: string) => {
     const req: Record<string, unknown> = {
       result: undefined,
       error: null,
@@ -81,15 +173,13 @@ function createMultiStoreFakeIdbFactory(
     if (txState) txState.pendingOps += 1;
     queueMicrotask(() => {
       if (txState?.aborted) return;
-      if (storeName && options.throwQuotaOnStore === storeName) {
+      if (storeName && quotaStore === storeName) {
         req.error = { name: "QuotaExceededError", message: "Quota exceeded" };
         if (txState) {
           txState.pendingOps -= 1;
           txState.txObj.error = req.error;
           txState.aborted = true;
-          for (const [sName, prevMap] of txState.snapshotBeforeWrite) {
-            stores.set(sName, prevMap);
-          }
+          restoreTxSnapshot(txState);
           (req.onerror as (() => void) | null)?.();
           queueMicrotask(() => {
             (txState.txObj.onabort as (() => void) | null)?.();
@@ -116,17 +206,15 @@ function createMultiStoreFakeIdbFactory(
     return req as unknown as IDBRequest<T>;
   };
 
-  const makeStoreApi = (
-    storeName: string,
-    txState: {
-      snapshotBeforeWrite: Map<string, Map<string, unknown>>;
-      aborted: boolean;
-      pendingOps: number;
-      txObj: Record<string, unknown>;
-    }
-  ) => {
-    const map = stores.get(storeName) ?? new Map<string, unknown>();
-    const kp = keyPaths.get(storeName) ?? "id";
+  const makeStoreApi = (storeName: string, txState: TxState) => {
+    const getMap = () => {
+      let m = stores.get(storeName);
+      if (!m) {
+        m = new Map<string, unknown>();
+        stores.set(storeName, m);
+      }
+      return m;
+    };
 
     return {
       indexNames: {
@@ -138,7 +226,7 @@ function createMultiStoreFakeIdbFactory(
           makeRequest(() => {
             if (idxName !== "by_experiment") return [];
             const keys: string[] = [];
-            for (const [k, v] of map.entries()) {
+            for (const [k, v] of getMap().entries()) {
               if (v && typeof v === "object" && (v as { experimentId?: unknown }).experimentId === expId) {
                 keys.push(k);
               }
@@ -149,7 +237,7 @@ function createMultiStoreFakeIdbFactory(
           makeRequest(() => {
             if (idxName !== "by_experiment") return [];
             const vals: unknown[] = [];
-            for (const v of map.values()) {
+            for (const v of getMap().values()) {
               if (v && typeof v === "object" && (v as { experimentId?: unknown }).experimentId === expId) {
                 vals.push(structuredClone(v));
               }
@@ -160,25 +248,28 @@ function createMultiStoreFakeIdbFactory(
       put: (value: Record<string, unknown>) =>
         makeRequest(
           () => {
+            const kp = keyPaths.get(storeName) ?? "id";
             const key = String(value[kp]);
-            map.set(key, structuredClone(value));
+            getMap().set(key, structuredClone(value));
             return key;
           },
           txState,
           storeName
         ),
-      get: (id: string) => makeRequest(() => structuredClone(map.get(id)), txState),
-      getAll: () => makeRequest(() => [...map.values()].map((v) => structuredClone(v)), txState),
+      get: (id: string) => makeRequest(() => structuredClone(getMap().get(id)), txState),
+      getAll: () => makeRequest(() => [...getMap().values()].map((v) => structuredClone(v)), txState),
       delete: (id: string) =>
         makeRequest(() => {
-          map.delete(id);
+          getMap().delete(id);
           return undefined;
         }, txState)
     };
   };
 
   const factory = {
-    open: () => {
+    open: (_name: string, requestedVersion = 1) => {
+      let upgradeTxState: TxState | null = null;
+
       const db: Record<string, unknown> = {
         objectStoreNames: {
           contains: (name: string) => existingStoreNames.has(name)
@@ -187,12 +278,20 @@ function createMultiStoreFakeIdbFactory(
           existingStoreNames.add(name);
           if (!stores.has(name)) stores.set(name, new Map());
           if (opts?.keyPath) keyPaths.set(name, opts.keyPath);
-          return makeStoreApi(name, {
-            snapshotBeforeWrite: new Map(),
-            aborted: false,
-            pendingOps: 0,
-            txObj: {}
-          });
+          return makeStoreApi(
+            name,
+            upgradeTxState ?? {
+              snapshotBeforeWrite: new Map(),
+              aborted: false,
+              pendingOps: 0,
+              txObj: {}
+            }
+          );
+        },
+        deleteObjectStore: (name: string) => {
+          existingStoreNames.delete(name);
+          stores.delete(name);
+          keyPaths.delete(name);
         },
         close: () => undefined,
         onversionchange: null,
@@ -213,15 +312,13 @@ function createMultiStoreFakeIdbFactory(
             onabort: null,
             abort: () => {
               txState.aborted = true;
-              for (const [sName, prevMap] of snapshotBeforeWrite) {
-                stores.set(sName, prevMap);
-              }
+              restoreTxSnapshot(txState);
               queueMicrotask(() => {
                 (txObj.onabort as (() => void) | null)?.();
               });
             }
           };
-          const txState = {
+          const txState: TxState = {
             snapshotBeforeWrite,
             aborted: false,
             pendingOps: 0,
@@ -235,18 +332,66 @@ function createMultiStoreFakeIdbFactory(
       const openReq: Record<string, unknown> = {
         result: db,
         error: null,
-        transaction: {
-          objectStore: (n: string) =>
-            makeStoreApi(n, { snapshotBeforeWrite: new Map(), aborted: false, pendingOps: 0, txObj: {} })
-        },
+        transaction: null,
         onupgradeneeded: null,
         onblocked: null,
         onsuccess: null,
         onerror: null
       };
+
       queueMicrotask(() => {
-        (openReq.onupgradeneeded as (() => void) | null)?.();
-        (openReq.onsuccess as (() => void) | null)?.();
+        if (requestedVersion > dbVersion) {
+          const snapStores = new Map<string, Map<string, unknown>>();
+          for (const [k, m] of stores.entries()) {
+            snapStores.set(k, new Map<string, unknown>([...m.entries()].map(([ek, ev]) => [ek, structuredClone(ev)])));
+          }
+          const upgradeTxObj: Record<string, unknown> = {
+            error: null,
+            oncomplete: null,
+            onerror: null,
+            onabort: null,
+            abort: () => {
+              if (!upgradeTxState || upgradeTxState.aborted) return;
+              upgradeTxState.aborted = true;
+              restoreTxSnapshot(upgradeTxState);
+              openReq.error = upgradeTxObj.error ?? { name: "AbortError", message: "Upgrade transaction aborted" };
+              queueMicrotask(() => {
+                (upgradeTxObj.onabort as (() => void) | null)?.();
+                (openReq.onerror as (() => void) | null)?.();
+              });
+            }
+          };
+          upgradeTxState = {
+            snapshotBeforeWrite: snapStores,
+            snapshotKeyPaths: new Map(keyPaths),
+            snapshotStoreNames: new Set(existingStoreNames),
+            snapshotVersion: dbVersion,
+            aborted: false,
+            pendingOps: 0,
+            txObj: upgradeTxObj,
+            onAbortRollback: () => {
+              openReq.error = upgradeTxObj.error ?? { name: "AbortError", message: "Upgrade aborted" };
+              queueMicrotask(() => {
+                (openReq.onerror as (() => void) | null)?.();
+              });
+            }
+          };
+          upgradeTxObj.objectStore = (storeName: string) => makeStoreApi(storeName, upgradeTxState!);
+          upgradeTxObj.oncomplete = () => {
+            if (!upgradeTxState?.aborted) {
+              dbVersion = requestedVersion;
+              (openReq.onsuccess as (() => void) | null)?.();
+            }
+          };
+          openReq.transaction = upgradeTxObj;
+          (openReq.onupgradeneeded as (() => void) | null)?.();
+          if (!upgradeTxState.aborted && upgradeTxState.pendingOps === 0) {
+            dbVersion = requestedVersion;
+            (openReq.onsuccess as (() => void) | null)?.();
+          }
+        } else {
+          (openReq.onsuccess as (() => void) | null)?.();
+        }
       });
       return openReq as unknown as IDBOpenDBRequest;
     }
@@ -254,7 +399,12 @@ function createMultiStoreFakeIdbFactory(
 
   return {
     factory,
-    getStoreRows: (name: string) => [...(stores.get(name)?.values() ?? [])]
+    getStoreRows: (name: string) => [...(stores.get(name)?.values() ?? [])],
+    getStoreNames: () => [...existingStoreNames].sort(),
+    getDbVersion: () => dbVersion,
+    setThrowQuotaOnStore: (name: string | null) => {
+      quotaStore = name;
+    }
   };
 }
 
@@ -752,9 +902,274 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     const bundle = mgr.exportWorkspaceBundle(repl11Exp, "2026-12-03T12:15:00.000Z");
     await repo.saveWorkspace(bundle, bundle.exportedAtIso);
     const loaded = await repo.loadWorkspace(repl11Exp.metadata.id);
+    expect(loaded?.record.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_1);
     expect(loaded?.bundle?.baseExperiment.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_1);
     expect(loaded?.bundle?.branches).toHaveLength(2);
 
     store.getState().dispose();
+  });
+
+  it("enforces bijective scoped keys, isolates concurrent multi-experiment IDB workspaces, and preserves bundle v2 / snapshot parity", async () => {
+    // 1. Delimiter-adversarial collision resistance proof
+    const key1 = encodeScopedStorageKey("a", "b:c");
+    const key2 = encodeScopedStorageKey("a:b", "c");
+    const key3 = encodeScopedStorageKey("exp::1", "trunk");
+    const key4 = encodeScopedStorageKey("exp", "1::trunk");
+    const key5 = encodeScopedStorageKey("unicode-\u{1F680}", "ckpt:1");
+    expect(new Set([key1, key2, key3, key4, key5]).size).toBe(5);
+    expect(decodeScopedStorageKey(key1)).toEqual({ experimentId: "a", entityId: "b:c" });
+    expect(decodeScopedStorageKey(key2)).toEqual({ experimentId: "a:b", entityId: "c" });
+    expect(decodeScopedStorageKey(key5)).toEqual({ experimentId: "unicode-\u{1F680}", entityId: "ckpt:1" });
+
+    // Helper to build a complete 2-branch workspace for any experiment definition
+    const buildWorkspace = (exp: ExperimentDefinitionV1, forkName: string) => {
+      const l = new TraceLineageStore();
+      const c = new CheckpointManager(l);
+      const m = new BranchManager(c, l);
+      const { sim } = m.initTrunkWorkspace(exp);
+      sim.engine.initialize();
+      for (let i = 0; i < 4; i++) sim.engine.step();
+      const cp1 = m.recordCheckpointOnBranch({ sim, effectiveConfig: exp, branchId: "trunk", kind: "MANUAL" });
+      for (let i = 0; i < 3; i++) sim.engine.step();
+      m.recordCheckpointOnBranch({ sim, effectiveConfig: exp, branchId: "trunk", kind: "MANUAL" });
+      const forked = m.forkBranch({ parentCheckpointId: cp1.checkpointId, name: forkName });
+      forked.sim.engine.runToCompletion();
+      m.syncBranchProgress(forked.branch.branchId, forked.sim);
+      return {
+        bundle: m.exportWorkspaceBundle(exp, "2026-12-04T10:00:00.000Z"),
+        forkHash: forked.sim.engine.getCanonicalStateHash()
+      };
+    };
+
+    const expA: ExperimentDefinitionV1 = {
+      ...LAB_HEALTHY_THREE_TIER.definition,
+      metadata: { id: "a", name: "Delimiter Exp A (1.0.0)" }
+    };
+    const expB: ExperimentDefinitionV1 = {
+      ...LAB_DB_SATURATION_CASCADE.definition,
+      metadata: { id: "a:b", name: "Delimiter Exp B (1.0.0)" }
+    };
+    const expC: ExperimentDefinitionV1 = {
+      ...LAB_HEALTHY_THREE_TIER.definition,
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_1,
+      engineCompatibility: REPLICATION_ENGINE_COMPATIBILITY,
+      metadata: { id: "repl-exp-c", name: "Schema 1.1.0 Multi-Workspace C" }
+    };
+
+    const wsA = buildWorkspace(expA, "Fork Alpha");
+    const wsB = buildWorkspace(expB, "Fork Beta");
+    const wsC = buildWorkspace(expC, "Fork Gamma");
+
+    const fake = createMultiStoreFakeIdbFactory();
+    const repo = new IndexedDbExperimentRepository(fake.factory);
+
+    await repo.saveWorkspace(wsA.bundle);
+    await repo.saveWorkspace(wsB.bundle);
+    await repo.saveWorkspace(wsC.bundle);
+
+    const savedList = await repo.listExperiments();
+    expect(savedList).toHaveLength(3);
+    expect(savedList.find((r) => r.id === "a")?.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION);
+    expect(savedList.find((r) => r.id === "a:b")?.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION);
+    expect(savedList.find((r) => r.id === "repl-exp-c")?.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_1);
+
+    // Every experiment's trunk, branch-1, ckpt-trunk-1..2, seg-trunk-* coexist without overwriting!
+    const branchesRows = fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE);
+    expect(branchesRows.filter((b) => (b as { branchId?: string }).branchId === "trunk")).toHaveLength(3);
+
+    // Load A, B, C cleanly; strip storageKey before strict bundle validation & checkpoint execution
+    for (const [id, ws] of [
+      ["a", wsA],
+      ["a:b", wsB],
+      ["repl-exp-c", wsC]
+    ] as const) {
+      const loaded = await repo.loadWorkspace(id);
+      expect(loaded?.bundle).not.toBeNull();
+      expect(loaded!.bundle!.branches).toHaveLength(2);
+      expect("storageKey" in (loaded!.bundle!.branches[0] as unknown as Record<string, unknown>)).toBe(false);
+      expect("storageKey" in (loaded!.bundle!.checkpoints[0] as unknown as Record<string, unknown>)).toBe(false);
+      expect("storageKey" in (loaded!.bundle!.traceSegments[0] as unknown as Record<string, unknown>)).toBe(false);
+
+      const strictCheck = parseAndValidateWorkspaceBundleJson(serializeWorkspaceBundle(loaded!.bundle!));
+      expect(strictCheck.valid).toBe(true);
+
+      const branchCkpt = loaded!.bundle!.checkpoints.find((c) => c.branchId === "branch-1")!;
+      const restored = verifyAndRestoreSnapshotV2(branchCkpt.snapshot);
+      const outcome = restored.engine.runToCompletion();
+      expect(outcome.canonicalStateHash).toBe(ws.forkHash);
+    }
+
+    // Deleting Exp B preserves A & C; orphan sweep touches nothing live
+    await repo.deleteExperiment("a:b");
+    expect(await repo.purgeOrphanedWorkspaceRecords()).toBe(0);
+    expect((await repo.loadWorkspace("a"))?.bundle?.branches).toHaveLength(2);
+    expect((await repo.loadWorkspace("repl-exp-c"))?.bundle?.branches).toHaveLength(2);
+  });
+
+  it("performs atomic rollback-safe v2->v3 IDB upgrade, repairs schemaVersion metadata, and preserves incompatible/unrecoverable records", async () => {
+    const expOk: ExperimentDefinitionV1 = {
+      ...LAB_HEALTHY_THREE_TIER.definition,
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_1,
+      engineCompatibility: REPLICATION_ENGINE_COMPATIBILITY,
+      metadata: { id: "v3-mig-110", name: "Migrated 1.1.0 Workspace" }
+    };
+    const l = new TraceLineageStore();
+    const c = new CheckpointManager(l);
+    const m = new BranchManager(c, l);
+    const { sim } = m.initTrunkWorkspace(expOk);
+    sim.engine.initialize();
+    for (let i = 0; i < 4; i++) sim.engine.step();
+    m.recordCheckpointOnBranch({ sim, effectiveConfig: expOk, branchId: "trunk", kind: "MANUAL" });
+    sim.engine.runToCompletion();
+    m.syncBranchProgress("trunk", sim);
+    const okBundle = m.exportWorkspaceBundle(expOk, "2026-12-03T12:00:00.000Z");
+
+    const incompatibleV020Exp: ExperimentDefinitionV1 = {
+      ...LAB_DB_SATURATION_CASCADE.definition,
+      metadata: { id: "legacy-v020", name: "Incompatible v0.2.0 Workspace" },
+      engineCompatibility: ">=0.1.0 <0.3.0"
+    };
+    const l2 = new TraceLineageStore();
+    const c2 = new CheckpointManager(l2);
+    const m2 = new BranchManager(c2, l2);
+    const { sim: sim2 } = m2.initTrunkWorkspace(incompatibleV020Exp);
+    sim2.engine.initialize();
+    for (let i = 0; i < 3; i++) sim2.engine.step();
+    m2.recordCheckpointOnBranch({ sim: sim2, effectiveConfig: incompatibleV020Exp, branchId: "trunk", kind: "MANUAL" });
+    const legacyBundle = m2.exportWorkspaceBundle(incompatibleV020Exp);
+
+    // Pre-corrupted v2 experiments: one missing branch metadata, one missing all child rows while hasWorkspaceTree=true
+    const corruptedExp: ExperimentDefinitionV1 = {
+      ...LAB_HEALTHY_THREE_TIER.definition,
+      metadata: { id: "pre-corrupted-exp", name: "Pre-Corrupted v2 Experiment" }
+    };
+    const corruptedAllLostExp: ExperimentDefinitionV1 = {
+      ...LAB_HEALTHY_THREE_TIER.definition,
+      metadata: { id: "pre-corrupted-all-lost", name: "Pre-Corrupted All-Lost v2 Experiment" }
+    };
+
+    const fake = createMultiStoreFakeIdbFactory({
+      throwQuotaOnStore: PARADOX_IDB_CHECKPOINTS_STORE,
+      seedLegacyV2Stores: {
+        experiments: [
+          {
+            id: expOk.metadata.id,
+            name: expOk.metadata.name,
+            // Simulate historical buildValidatedRecord() bug writing "1.0.0" for a 1.1.0 lab
+            schemaVersion: EXPERIMENT_SCHEMA_VERSION,
+            updatedAtIso: "2026-12-03T12:00:00.000Z",
+            byteSize: 2048,
+            definition: expOk,
+            hasWorkspaceTree: true,
+            branchCount: 1,
+            checkpointCount: 1
+          },
+          {
+            id: incompatibleV020Exp.metadata.id,
+            name: incompatibleV020Exp.metadata.name,
+            schemaVersion: incompatibleV020Exp.schemaVersion,
+            updatedAtIso: "2026-12-01T10:00:00.000Z",
+            byteSize: 1500,
+            definition: incompatibleV020Exp,
+            hasWorkspaceTree: true,
+            branchCount: 1,
+            checkpointCount: 1
+          },
+          {
+            id: corruptedExp.metadata.id,
+            name: corruptedExp.metadata.name,
+            schemaVersion: corruptedExp.schemaVersion,
+            updatedAtIso: "2026-12-02T10:00:00.000Z",
+            byteSize: 1500,
+            definition: corruptedExp,
+            hasWorkspaceTree: true,
+            branchCount: 1,
+            checkpointCount: 1
+          },
+          {
+            id: corruptedAllLostExp.metadata.id,
+            name: corruptedAllLostExp.metadata.name,
+            schemaVersion: corruptedAllLostExp.schemaVersion,
+            updatedAtIso: "2026-12-02T10:05:00.000Z",
+            byteSize: 1500,
+            definition: corruptedAllLostExp,
+            hasWorkspaceTree: true,
+            branchCount: 1,
+            checkpointCount: 1
+          }
+        ],
+        checkpoints: [
+          ...okBundle.checkpoints,
+          {
+            ...legacyBundle.checkpoints[0]!,
+            checkpointId: "ckpt-legacy-v020",
+            snapshot: {
+              ...legacyBundle.checkpoints[0]!.snapshot,
+              engineVersion: "0.2.0"
+            }
+          },
+          {
+            ...okBundle.checkpoints[0]!,
+            checkpointId: "ckpt-orphan-corrupted",
+            experimentId: corruptedExp.metadata.id
+          }
+        ],
+        branches: [
+          ...okBundle.branches,
+          {
+            ...legacyBundle.branches[0]!,
+            branchId: "branch-legacy-v020"
+          }
+        ],
+        traceSegments: [
+          ...okBundle.traceSegments,
+          {
+            ...legacyBundle.traceSegments[0]!,
+            segmentId: "seg-legacy-v020"
+          }
+        ]
+      }
+    });
+
+    const repo = new IndexedDbExperimentRepository(fake.factory);
+
+    // 1. Mid-upgrade quota error rolls back completely to v2 without losing any legacy stores or rows!
+    await expect(repo.listExperiments()).rejects.toSatisfy(
+      (err: unknown) => err instanceof StudioStorageError && err.code === "QUOTA_EXCEEDED"
+    );
+    expect(fake.getDbVersion()).toBe(2);
+    expect(fake.getStoreNames()).toContain(PARADOX_IDB_LEGACY_CHECKPOINTS_STORE);
+    expect(fake.getStoreRows(PARADOX_IDB_LEGACY_CHECKPOINTS_STORE)).toHaveLength(3);
+
+    // 2. Once quota clears, upgrade retries cleanly to v3, removes legacy unscoped stores, and repairs schemaVersion
+    fake.setThrowQuotaOnStore(null);
+    const listAfter = await repo.listExperiments();
+    expect(fake.getDbVersion()).toBe(3);
+    expect(fake.getStoreNames()).not.toContain(PARADOX_IDB_LEGACY_CHECKPOINTS_STORE);
+    expect(fake.getStoreNames()).not.toContain(PARADOX_IDB_LEGACY_BRANCHES_STORE);
+    expect(fake.getStoreNames()).not.toContain(PARADOX_IDB_LEGACY_SEGMENTS_STORE);
+    expect(listAfter.find((r) => r.id === expOk.metadata.id)?.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_1);
+    expect((fake.getStoreRows(PARADOX_IDB_STORE).find((r) => (r as { id: string }).id === expOk.metadata.id) as { schemaVersion: string }).schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_1);
+
+    // Surviving v0.3.0 workspace loads & verifies cleanly under PARADOX_CORE_VERSION === "0.3.0"
+    const loadedOk = await repo.loadWorkspace(expOk.metadata.id);
+    expect(loadedOk?.bundle?.checkpoints).toHaveLength(1);
+    expect(verifyAndRestoreSnapshotV2(loadedOk!.bundle!.checkpoints[0]!.snapshot).engine.getCanonicalStateHash()).toBe(
+      loadedOk!.bundle!.checkpoints[0]!.canonicalStateHash
+    );
+
+    // Incompatible v0.2.0 workspace & pre-corrupted v2 experiment fail safely without deleting rows
+    await expect(repo.loadWorkspace(incompatibleV020Exp.metadata.id)).rejects.toSatisfy(
+      (err: unknown) => err instanceof StudioStorageError && err.message.includes("incompatible snapshot version")
+    );
+    await expect(repo.loadWorkspace(corruptedExp.metadata.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof StudioStorageError && err.message.includes("cannot be recovered by v0.3.1")
+    );
+    await expect(repo.loadWorkspace(corruptedAllLostExp.metadata.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof StudioStorageError && err.message.includes("cannot be recovered by v0.3.1")
+    );
+    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(3);
   });
 });

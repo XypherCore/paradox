@@ -5,7 +5,7 @@
 
 A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, checkpointing/forking counterfactual timelines, simulating primary-replica replication & consistency guarantees, reproducing experiments, and comparing architectural behavior.
 
-> **Repository Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), and `v0.3.0` (`97a42c0`) are merged & tagged on `main` alongside internal `v0.0.1`/`docs-v1` tags.
+> **Repository Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), `v0.3.0` (`97a42c0`), and Apache-2.0 open-source adoption (`7e1168f`) are merged on `main`. Active patch candidate **`v0.3.1`** (`release/v0.3.1` Studio IndexedDB `v3` scoped persistence hotfix) is prepared for review prior to starting `v0.4.0`.
 >
 > **License:** Copyright 2026 XypherCore. Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE) (preserving third-party open-source attributions).
 
@@ -43,6 +43,7 @@ A deterministic, interactive distributed systems simulation laboratory for model
 - [docs/DECISIONS.md](./docs/DECISIONS.md) — Architecture Decision Records distinguishing confirmed requirements, recommendations, assumptions, and unresolved questions.
 - [docs/PROGRESS.md](./docs/PROGRESS.md) — Cross-session milestone and phase tracking ledger.
 - [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md) — Intentional `v0.1.0`–`v0.3.0` abstractions, safety bounds, and replication/comparison caveats.
+- [docs/VERIFICATION_REPORT_v0.3.1.md](./docs/VERIFICATION_REPORT_v0.3.1.md) — `v0.3.1` Studio IndexedDB `v3` persistence patch verification, migration rollback proof & release readiness report.
 - [docs/VERIFICATION_REPORT_v0.3.0.md](./docs/VERIFICATION_REPORT_v0.3.0.md) — `v0.3.0` Replication verification, empirical benchmarks, CSP security, E2E, and CI readiness report.
 - [docs/OPEN_SOURCE_READINESS_v0.3.0.md](./docs/OPEN_SOURCE_READINESS_v0.3.0.md) — `v0.3.0` open-source readiness checklist & pre-publication gate.
 - [docs/VERIFICATION_REPORT_v0.2.0.md](./docs/VERIFICATION_REPORT_v0.2.0.md) — Archived `v0.2.0` Divergence verification report.
@@ -58,11 +59,11 @@ A deterministic, interactive distributed systems simulation laboratory for model
 
 ---
 
-## Target Local Environment (`v0.3.0`)
+## Target Local Environment (`v0.3.1` / `main` @ `7e1168f`)
 
-Active baseline (`main` @ `97a42c0`, tag `v0.3.0`):
+Active baseline (`main` @ `7e1168f`, Apache-2.0) with `release/v0.3.1` Studio persistence patch:
 - **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
 - **Package Manager:** `pnpm@12.23.0` (via Corepack `0.34.5`, using local `.pnpm-store`)
-- **Workspace Packages (`10`):** `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs`, `@paradox/studio` (`version: 0.3.0`, `"license": "Apache-2.0"`)
+- **Workspace Packages (`10`):** `@paradox/core`..`@paradox/labs` (`0.3.0`, preserving `PARADOX_CORE_VERSION = "0.3.0"` snapshot compatibility) and `@paradox/studio` (`0.3.1`), all `"license": "Apache-2.0"`
 - **Language Baseline:** TypeScript `6.0.2` (strict mode, zero `baseUrl`, explicit `"types"` arrays)
 - **Verification Commands:** `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`

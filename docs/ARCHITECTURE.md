@@ -76,7 +76,7 @@ flowchart TD
 | **`@paradox/schema`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols` | `zod` | Versioned JSON schema (`"1.0.0"` / `"1.1.0"`), security sanitization, semantic topology & replication policy checks, shared hydrator |
 | **`@paradox/branching`** *(v0.2.0)* | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema` | `zod` | `CheckpointManager`, `BranchManager`, immutable trace segments, allowlisted mutations (`14` kinds), cooperative sliced comparative analytics |
 | **`@paradox/labs`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching` | *(none)* | `11` deterministic reference experiments (`01`–`04` core, `05`–`11` replication & Divergence) and assertion suites |
-| **`@paradox/studio`** | All `9` workspace library packages | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB `v2` adapter, React Flow canvas, inspectors, replication & branching workbench |
+| **`@paradox/studio`** | All `9` workspace library packages | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB `v3` scoped adapter, React Flow canvas, inspectors, replication & branching workbench |
 
 ### Capabilities Deferred to `v0.4.0+`
 - `@paradox/protocols` expansions: message queues, retries, circuit breakers, rate limiters, clock skew & disk faults (`v0.4.0`); Raft leader election & verifiable consensus (`v0.5.0`).
