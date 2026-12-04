@@ -61,7 +61,7 @@ Measured locally on Node `v24.12.0` against compiled `packages/*/dist/` builds (
    ```
    Verified in Playwright Chromium E2E across standard, branching, and replication journeys with **zero CSP violations**, **zero outbound non-origin network calls**, and **zero console errors**.
 2. **GitHub Actions CI (`.github/workflows/ci.yml`) & `SECURITY.md`:**
-   - Configured commit-SHA pinned third-party actions (`actions/checkout`, `pnpm/action-setup`, `actions/setup-node`), `permissions: { contents: read }`, concurrency cancellation, single-runner `$0` footprint, `pnpm install --frozen-lockfile`, automated `typecheck` / `lint` / `build` / `test` / `test:e2e`, plus source-map/license/privacy/secret checks.
+   - Configured commit-SHA pinned third-party actions (`actions/checkout` `v4.4.0`, `actions/setup-node` `v4.4.0`, `pnpm/action-setup` `v6.1.1`), `permissions: { contents: read }`, concurrency cancellation, single-runner `$0` footprint, `pnpm install --frozen-lockfile`, fresh-checkout `build` -> `typecheck` -> `lint` -> `test` -> `test:e2e`, plus source-map/license/privacy/secret checks.
    - Root [`SECURITY.md`](../SECURITY.md) added with private pre-release disclosure rules and strict zero-credential policies.
 3. **Dependency License Distribution (`pnpm licenses list`):**
    - `MIT` (`130`), `Apache-2.0` (`18`), `ISC` (`9`), `BSD-2-Clause` (`6`), `BSD-3-Clause` (`2`), `BlueOak-1.0.0` (`2`), plus dev/build-only `MPL-2.0` (`2`: `lightningcss` / `lightningcss-darwin-x64`) and `CC-BY-4.0` (`1`: `caniuse-lite`) which do not ship in runtime browser bundles.

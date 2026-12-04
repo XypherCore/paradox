@@ -16,7 +16,7 @@ These standards apply to all engineering work on **PARADOX** across all version 
    - `release/v0.4.0` — Advanced resilience
    - `release/v0.5.0` — Distributed coordination and consensus
 3. **Subordinate branches:** Temporary feature/phase branches (e.g., `v0.3.0/p3-protocols`) may branch off the active `release/vX.Y.Z` branch where justified, merging back into `release/vX.Y.Z` after phase verification.
-4. **Commits & CI:** Use focused, reviewable commits structured per implementation phase; all pushes/PRs to `main` or `release/**` run [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) (`pnpm install --frozen-lockfile`, `typecheck`, `lint`, `build`, `test`, `test:e2e`, and privacy/source-map guards).
+4. **Commits & CI:** Use focused, reviewable commits structured per implementation phase; all pushes/PRs to `main` or `release/**` run [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) (`pnpm install --frozen-lockfile`, `build`, `typecheck`, `lint`, `test`, `test:e2e`, and privacy/source-map guards).
 5. **Merge & Tag Gate:** Merging `release/vX.Y.Z` into `main` and applying release tags requires explicit maintainer review and approval.
 
 ---

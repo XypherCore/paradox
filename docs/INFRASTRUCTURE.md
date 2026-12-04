@@ -40,7 +40,7 @@ All installed packages below are pinned to exact semver versions (zero `^` or `~
 ## 2. Hosting & CI Cost Analysis (Zero Paid Infrastructure)
 
 ### CI Verification (`$0` Cost Guardrails)
-- **Workflow:** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm test`, Chromium `pnpm test:e2e`, source-map absence, `"private": true`, `LICENSE*` absence, and secret scans using commit-SHA pinned GitHub Actions (`actions/checkout`, `pnpm/action-setup`, `actions/setup-node`), `permissions: { contents: read }`, concurrency cancellation, single-runner execution, and zero paid external services.
+- **Workflow:** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, Chromium `pnpm test:e2e`, source-map absence, `"private": true`, `LICENSE*` absence, and secret scans using commit-SHA pinned GitHub Actions (`actions/checkout`, `actions/setup-node`, `pnpm/action-setup`), `permissions: { contents: read }`, concurrency cancellation, single-runner execution, and zero paid external services.
 
 ### Local Execution (`v0.1.0`)
 - **Cost:** **$0**. Runs locally via Vite preview or static files with IndexedDB storage.

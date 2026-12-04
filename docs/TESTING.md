@@ -16,9 +16,9 @@
 ### Tier 1: Toolchain & Static Integrity Gate (Every Phase)
 ```sh
 pnpm install --frozen-lockfile
-pnpm -r typecheck
-pnpm -r lint
-pnpm -r build
+pnpm build
+pnpm typecheck
+pnpm lint
 ```
 
 ### Tier 2: Unit, Behavioral & Property Tests (`pnpm test` via Vitest)
