@@ -1,13 +1,13 @@
 # PARADOX
 
-**Last Updated:** 2026-12-03  
+**Last Updated:** 2026-12-04  
 **PARADOX — Engineered by XypherCore**
 
 A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, checkpointing/forking counterfactual timelines, simulating primary-replica replication & consistency guarantees, reproducing experiments, and comparing architectural behavior.
 
-> **Repository Status:** `v0.1.0` (Genesis) and `v0.2.0` (Divergence, `497bac3`) are merged & tagged on `main` alongside internal `v0.0.1`/`docs-v1` tags. **`v0.3.0` — Replication** (`release/v0.3.0`) has completed all implementation & verification phases (`P3.1`–`P3.5`) and is ready for maintainer release review.
+> **Repository Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), and `v0.3.0` (`97a42c0`) are merged & tagged on `main` alongside internal `v0.0.1`/`docs-v1` tags.
 >
-> **Proprietary / Unlicensed Notice:** This repository is private and currently unlicensed. No open-source license has been granted; do not redistribute, publish, or relicense without explicit written approval from XypherCore.
+> **License:** Copyright 2026 XypherCore. Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE) (preserving third-party open-source attributions).
 
 ---
 
@@ -49,8 +49,10 @@ A deterministic, interactive distributed systems simulation laboratory for model
 - [docs/VERIFICATION_REPORT_v0.1.0.md](./docs/VERIFICATION_REPORT_v0.1.0.md) — Archived `v0.1.0` Genesis verification report.
 
 ### Repository Standards
+- [LICENSE](./LICENSE) — Official, unmodified Apache License, Version 2.0.
+- [NOTICE](./NOTICE) — Copyright statement (`Copyright 2026 XypherCore`) and preserved third-party software & algorithmic attributions.
 - [AGENTS.md](./AGENTS.md) — Persistent AI agent engineering instructions.
-- [CONTRIBUTING.md](./CONTRIBUTING.md) — Development standards, TypeScript conventions, and review gates.
+- [CONTRIBUTING.md](./CONTRIBUTING.md) — Development standards, TypeScript conventions, and Apache-2.0 contribution terms.
 - [SECURITY.md](./SECURITY.md) — Security policy, offline CSP/worker isolation, and vulnerability disclosure rules.
 - [CHANGELOG.md](./CHANGELOG.md) — Version and phase release history.
 
@@ -58,9 +60,9 @@ A deterministic, interactive distributed systems simulation laboratory for model
 
 ## Target Local Environment (`v0.3.0`)
 
-Active baseline (`release/v0.3.0` off `v0.2.0` @ `497bac3`):
+Active baseline (`main` @ `97a42c0`, tag `v0.3.0`):
 - **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
 - **Package Manager:** `pnpm@12.23.0` (via Corepack `0.34.5`, using local `.pnpm-store`)
-- **Workspace Packages (`10`):** `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs`, `@paradox/studio` (`version: 0.3.0`)
+- **Workspace Packages (`10`):** `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs`, `@paradox/studio` (`version: 0.3.0`, `"license": "Apache-2.0"`)
 - **Language Baseline:** TypeScript `6.0.2` (strict mode, zero `baseUrl`, explicit `"types"` arrays)
 - **Verification Commands:** `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`

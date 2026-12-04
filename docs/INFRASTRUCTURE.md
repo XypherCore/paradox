@@ -1,7 +1,7 @@
 # PARADOX — Infrastructure, Toolchain, Dependencies & Hosting Analysis
 
-**Last Updated:** 2026-12-03  
-**Verification Basis:** Verified across `release/v0.3.0` (`2026-12-03`) via clean `pnpm install --frozen-lockfile --offline`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (including Node vs `@vitest/web-worker` parity across all `11` reference labs), `pnpm test:e2e` (`14/14` Playwright Chromium E2E tests), and local `pnpm licenses list` scan.
+**Last Updated:** 2026-12-04  
+**Verification Basis:** Verified across `release/v0.3.0` (`2026-12-03`) and `chore/apache-2.0-license` (`2026-12-04`) via clean `pnpm install --frozen-lockfile --offline`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`, and local `pnpm licenses list` scans.
 
 ---
 
@@ -31,16 +31,16 @@ All installed packages below are pinned to exact semver versions (zero `^` or `~
 | **`@types/node`** | `26.6.11` | Root config TS types | MIT | Scoped strictly to root `vitest.config.ts`; excluded from `@paradox/core` (`"types": []`). |
 | **`@playwright/test`** | `1.65.1` | Browser E2E tests | Apache-2.0 | Runtime-verified in Phase P1.7 (`playwright@1.65.1`, `playwright-core@1.65.1`, Chromium Headless Shell `159.0.8154.6` / r1255) against production `vite preview` + strict CSP. |
 
-### Transitive License Audit Summary (`node_modules/.pnpm`, `2026-12-01`)
-- **Runtime browser dependencies (`@paradox/*` transitive closure):** 100% permissive (`MIT`).
-- **Build/dev-only tooling breakdown:** `MIT` (402 entries), `ISC` (48), `Apache-2.0` (51), `BSD-2-Clause` (14), `BSD-3-Clause` (6), `BlueOak-1.0.0` (6), plus two Vite build-time dev-only transitive packages: `lightningcss` / `lightningcss-darwin-x64` (`1.33.0`, `MPL-2.0`) and `caniuse-lite` (`1.0.30001829`, `CC-BY-4.0`). Neither `lightningcss` nor `caniuse-lite` ships in runtime application bundles.
+### Transitive License Audit Summary (`node_modules/.pnpm`, `2026-12-04`)
+- **Runtime browser dependencies (`@paradox/*` transitive closure):** 100% Apache-2.0-compatible permissive licenses (`MIT` (`react`, `react-dom`, `scheduler`, `react-compiler-runtime`, `@xyflow/react`, `@xyflow/system`, `zod`, `zustand`, `@tanstack/react-virtual`, `@tanstack/virtual-core`, `classcat`), `ISC` (`d3-*`), and `BSD-3-Clause` (`d3-ease@3.0.2`)); zero external runtime deps inside `@paradox/core`, `trace`, `metrics`, `faults`, `components`, `protocols`, and `labs`. All required third-party attributions are preserved in [NOTICE](../NOTICE).
+- **Build/dev-only tooling breakdown (`pnpm licenses list`):** `MIT` (`130`), `Apache-2.0` (`18`), `ISC` (`9`), `BSD-2-Clause` (`6`), `BSD-3-Clause` (`2`), `BlueOak-1.0.0` (`2`), plus two Vite build-time dev-only transitive packages: `lightningcss` / `lightningcss-darwin-x64` (`1.33.0`, `MPL-2.0`) and `caniuse-lite` (`1.0.30001829`, `CC-BY-4.0`). Neither `lightningcss` nor `caniuse-lite` ships in runtime application bundles.
 
 ---
 
 ## 2. Hosting & CI Cost Analysis (Zero Paid Infrastructure)
 
 ### CI Verification (`$0` Cost Guardrails)
-- **Workflow:** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, Chromium `pnpm test:e2e`, source-map absence, `"private": true`, `LICENSE*` absence, and secret scans using commit-SHA pinned GitHub Actions (`actions/checkout`, `actions/setup-node`, `pnpm/action-setup`), `permissions: { contents: read }`, concurrency cancellation, single-runner execution, and zero paid external services.
+- **Workflow:** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, Chromium `pnpm test:e2e`, official Apache-2.0 `LICENSE` & `NOTICE` presence, `"license": "Apache-2.0"` + `"private": true` manifest checks, source-map absence, and secret scans using commit-SHA pinned GitHub Actions (`actions/checkout`, `actions/setup-node`, `pnpm/action-setup`), `permissions: { contents: read }`, concurrency cancellation, single-runner execution, and zero paid external services.
 
 ### Local Execution (`v0.1.0`)
 - **Cost:** **$0**. Runs locally via Vite preview or static files with IndexedDB storage.
@@ -58,11 +58,11 @@ Verified terms & technical limits (`2026-11-29`):
 | Provider | Commercial Use on Free Tier? | Limits / Reason Rejected |
 | :--- | :--- | :--- |
 | **Vercel (Hobby)** | **No** (personal/non-commercial only) | Prohibited by Vercel Fair Use / Terms for business or startup use (`Pro` costs $20/mo). |
-| **GitHub Pages (Free)** | **No** (prohibited for commercial SaaS/businesses) | Terms disallow commercial business hosting; free tier also requires public repositories (violates private repo rule). |
+| **GitHub Pages (Free)** | **No** (prohibited for commercial SaaS/businesses) | Terms disallow commercial business or startup product hosting. |
 | **Netlify (Free Starter)** | Yes | Hard **300 credits/month** pool (15 credits/prod deploy, 20 credits/GB bandwidth) that **automatically pauses all sites** upon exhaustion. Cloudflare Pages Free offers unlimited static bandwidth without pause-risk. |
 
 ---
 
 ## 3. Public Bundle Security Reminder
 
-Deploying static bundles to Cloudflare Pages makes every compiled JavaScript asset publicly downloadable and readable in browser DevTools, regardless of the GitHub repository remaining private. Production Vite builds explicitly enforce `sourcemap: false` in [`packages/studio/vite.config.ts`](../packages/studio/vite.config.ts) so TypeScript `.js.map` source maps are excluded from deployment artifacts while the repository remains private. All source code, comments, and reference labs must remain strictly free of credentials, internal endpoints, and proprietary secrets.
+Deploying static bundles to Cloudflare Pages makes every compiled JavaScript asset publicly downloadable and readable in browser DevTools. Production Vite builds keep `sourcemap: false` in [`packages/studio/vite.config.ts`](../packages/studio/vite.config.ts) so static hosting deploys compact production assets (`<= 25 MiB` file limits). All source code, comments, and reference labs must remain strictly free of credentials, internal endpoints, and proprietary secrets.

@@ -8,6 +8,15 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Changed (`chore/apache-2.0-license` — Open-Source Licensing Adoption)
+- **Apache License 2.0 & Attributions:** Added official, unmodified Apache License, Version 2.0 [`LICENSE`](./LICENSE) and [`NOTICE`](./NOTICE) (`Copyright 2026 XypherCore`) preserving third-party runtime notices (`MIT`, `ISC`, `BSD-3-Clause` `d3-ease`), Playwright/TypeScript dev tooling notices, and algorithmic/academic citations (`SFC32`, `SplitMix32`, DDIA/PDIS-1994/Raft references).
+- **Workspace Metadata & CI:** Added `"license": "Apache-2.0"` to root `package.json` and all `10` workspace `package.json` manifests (keeping `"private": true` until explicit package publishing authorization); updated [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) to verify `LICENSE`, `NOTICE`, `"license": "Apache-2.0"`, and bundle safety.
+- **Governance & Documentation:** Updated [`README.md`](./README.md), [`AGENTS.md`](./AGENTS.md), [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`SECURITY.md`](./SECURITY.md), [`docs/DECISIONS.md`](./docs/DECISIONS.md) (`DEC-027`), [`docs/VERSIONING.md`](./docs/VERSIONING.md), [`docs/INFRASTRUCTURE.md`](./docs/INFRASTRUCTURE.md), [`docs/OPEN_SOURCE_READINESS_v0.3.0.md`](./docs/OPEN_SOURCE_READINESS_v0.3.0.md), [`docs/SECURITY.md`](./docs/SECURITY.md), [`docs/KNOWN_LIMITATIONS.md`](./docs/KNOWN_LIMITATIONS.md), [`docs/PROGRESS.md`](./docs/PROGRESS.md), and `CHANGELOG.md`.
+
+---
+
+## [0.3.0] — 2026-12-03 (Replication — Merged & Tagged @ `97a42c0`)
+
 ### Added / Changed (`v0.3.0` — Replication on `release/v0.3.0`, Phase P3.5 Reference Labs, CI & Release Verification)
 - **`@paradox/labs` (7 Deterministic Replication Reference Labs & Adversarial Tests):**
   - Wired `@paradox/protocols` (`"workspace:*"`) into `@paradox/labs` (`pnpm-lock.yaml`, zero external deps) and authored shared link helper + labs `05-repl-healthy-baseline`, `06-repl-async-stale-reads`, `07-repl-workload-lag-spike`, `08-repl-partition-catchup`, `09-repl-primary-crash-ack-loss`, `10-repl-sync-vs-async-tradeoffs`, and `11-repl-counterfactual-divergence` (`11` labs total).

@@ -1,6 +1,6 @@
 # PARADOX — Security & Resource Safety Specification
 
-**Last Updated:** 2026-12-03
+**Last Updated:** 2026-12-04
 
 ---
 
@@ -65,6 +65,6 @@ Before initializing `@paradox/core` inside `simulation.worker.ts`, bootstrap cod
 ## 5. Privacy, Telemetry & Public Bundle Disclosure Risk
 
 - **Zero Telemetry / Zero Auth / Zero Payments:** `v0.1.0` collects zero analytics, zero PII, zero cookies, and makes zero backend API calls.
-- **Private Repository vs. Publicly Deployed Browser Bundles:** Keeping the source repository private on GitHub does **NOT** hide client-side code once static bundles are deployed publicly (e.g., to Cloudflare Pages). Anyone loading PARADOX Studio in a browser can inspect and de-minify downloaded JavaScript bundles. Therefore:
-  - **Never** embed proprietary secrets, API keys, internal XypherCore hostnames, or confidential customer data in source files, comments, or reference labs.
+- **Static Browser Bundles & Zero Secrets:** Both this Apache-2.0 open-source repository and static browser deployments (e.g., Cloudflare Pages) expose inspectable source and compiled JavaScript assets. Therefore:
+  - **Never** embed credentials, API keys, internal XypherCore hostnames, or confidential data in source files, comments, or reference labs.
   - Display clear in-app warnings advising users **never** to enter confidential production architecture details or credentials into PARADOX Studio or exported JSON files.

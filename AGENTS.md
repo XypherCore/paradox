@@ -22,10 +22,10 @@ This file defines mandatory rules for AI engineering agents (including AGY) work
 
 ## 3. Licensing, Security & Privacy Guardrails
 
-- **Unlicensed private repository**: Keep all workspace packages `"private": true`. Do **not** create a `LICENSE` file, add OSS license headers, or publish source code/packages without explicit user approval.
-- **Permissive dependency gate**: Every third-party dependency must use a verified permissive license (`MIT`, `Apache-2.0`, `ISC`, or `BSD`), be pinned to an exact version (no `^` or `~`), and be justified in [docs/INFRASTRUCTURE.md](./docs/INFRASTRUCTURE.md).
+- **Apache License 2.0 (`LICENSE` & `NOTICE`):** PARADOX (`XypherCore/paradox`, Copyright 2026 XypherCore) is licensed under the Apache License, Version 2.0 ([LICENSE](./LICENSE), [NOTICE](./NOTICE)). Keep `"license": "Apache-2.0"` across root and all workspace `package.json` manifests, preserve third-party attribution notices in [NOTICE](./NOTICE), keep `"private": true` / do not publish packages to npm or modify existing release tags without explicit maintainer authorization, and do not modify the official Apache 2.0 text in `LICENSE`.
+- **Permissive dependency gate**: Every third-party dependency must use a verified permissive license (`MIT`, `Apache-2.0`, `ISC`, or `BSD`), be pinned to an exact version (no `^` or `~`), and be justified in [docs/INFRASTRUCTURE.md](./docs/INFRASTRUCTURE.md) and [NOTICE](./NOTICE).
 - **Zero fabricated claims**: Never describe npm registry metadata or web searches as verified runtime compatibility. Runtime compatibility is established **only** by actual clean install, typecheck, lint, build, and test execution (starting in `v0.1.0` Phase 1).
-- **Public bundle awareness**: Even while this Git repository is private, static browser deployments ship inspectable JS bundles. Never embed secrets, credentials, internal endpoints, or sensitive customer configuration in source code or reference labs.
+- **Public bundle awareness**: Both this open-source repository and static browser deployments expose inspectable code. Never embed secrets, credentials, internal endpoints, or sensitive customer configuration in source code or reference labs.
 - **Strict simulation isolation**: Simulation workers must run offline (`connect-src 'none'` CSP primary control + Worker network API restriction defense in depth) and never execute imported JSON/user code.
 
 ## 4. Non-Negotiable Engineering Invariants

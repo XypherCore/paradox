@@ -1,13 +1,11 @@
 # Security Policy — PARADOX
 
-**Status:** Private, unlicensed pre-public-release repository (`XypherCore/paradox`).
+**Status:** Public Open-Source Repository (`XypherCore/paradox` · Licensed under [Apache License 2.0](./LICENSE), Copyright 2026 XypherCore).
 
 ## Reporting Security Issues
 
-Before public open-source release:
-
-1. **Private repository testers and maintainers:** Report suspected vulnerabilities, determinism breaks that violate snapshot/digest integrity verification, CSP bypasses, or accidental secret exposures privately through your designated XypherCore engineering maintainer channel or private repository security advisory. Do **not** open public issues or commit proof-of-concept secrets.
-2. **Never include secrets in reports or fixtures:** Never attach real production credentials, internal hostnames, tokens, or proprietary architectures in issue descriptions, test fixtures, `.json` bundles, or pull requests.
+1. **Private Vulnerability Disclosure:** Report suspected vulnerabilities, determinism breaks that violate snapshot/digest integrity verification, CSP bypasses, or accidental credential exposures via GitHub Private Vulnerability Reporting / Security Advisories on `XypherCore/paradox` or through your designated XypherCore maintainer contact before public disclosure.
+2. **Never include secrets in reports or fixtures:** Never attach real production credentials, internal hostnames, tokens, or confidential user data in issue descriptions, test fixtures, `.json` bundles, or pull requests.
 
 ## Security & Isolation Controls
 
@@ -17,6 +15,6 @@ PARADOX runs simulations **100% locally in the browser** (`Web Worker` + `Indexe
 - **Worker Network Lockdown:** Before hydrating `@paradox/core`, [`packages/studio/src/worker/simulation.worker.ts`](./packages/studio/src/worker/simulation.worker.ts) shadows browser network APIs (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator.sendBeacon`) as defense-in-depth.
 - **Safe Untrusted JSON Parsing:** Experiment v1 (`<= 2 MiB`) and Workspace Bundle v2 (`<= 16 MiB`) imports block prototype pollution keys (`__proto__`, `constructor`, `prototype`), enforce `maxJsonDepth = 32`, validate against Zod `strictObject` schemas (`z.config({ jitless: true })`), and verify SHA-256 integrity digests before snapshot/segment restoration.
 - **No Dynamic Code Execution:** `eval`, `new Function`, and unsafe HTML injection are disallowed across the codebase.
-- **Public Bundle Awareness:** Static hosting serves compiled JS chunks in the browser even while source remains private. Production builds enforce `sourcemap: false` and disallow embedding credentials or internal endpoints.
+- **Static Bundle Hygiene:** Production Vite builds enforce `sourcemap: false` and disallow embedding credentials or internal endpoints in bundles or reference labs.
 
 For full architectural details, bounds, and threat matrices, see [docs/SECURITY.md](./docs/SECURITY.md).
