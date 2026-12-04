@@ -19,6 +19,7 @@ export {
   NodeSchema,
   PositionSchema,
   REPLICATION_ENGINE_COMPATIBILITY,
+  RESILIENCE_ENGINE_COMPATIBILITY,
   RecordedCommandSchema,
   ReplicatedPrimaryConfigSchema,
   ReplicatedPrimaryNodeSchema,
@@ -73,5 +74,5 @@ export {
 
 export const SCHEMA_PACKAGE_INFO = {
   packageName: "@paradox/schema",
-  version: "0.3.0"
+  version: "0.4.0"
 } as const;

@@ -46,5 +46,5 @@ export function getReferenceLabById(id: string): ReferenceLab | undefined {
 
 export const LABS_PACKAGE_INFO = {
   packageName: "@paradox/labs",
-  version: "0.3.0"
+  version: "0.4.0"
 } as const;

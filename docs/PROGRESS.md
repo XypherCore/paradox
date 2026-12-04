@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-04  
-**Active Version:** `v0.3.1` Studio Persistence Patch (`release/v0.3.1`) — Ready for Maintainer Review  
-**Active Branch:** `release/v0.3.1` (branched off synchronized `main` @ `7e1168f`)  
-**Repository Baseline:** `v0.3.0` (`97a42c0`) + `chore/apache-2.0-license` (PR #4 merged to `main` @ `7e1168f`).
+**Active Version:** `v0.4.0` — Resilience (Phase `P4.1` Complete on `release/v0.4.0` — Awaiting Code Review)  
+**Active Branch:** `release/v0.4.0` (branched off synchronized `main` @ `8174797`)  
+**Repository Baseline:** `v0.3.1` (`8174797` PR #5 merged: IndexedDB `v3` scoped persistence) + `Apache-2.0` (`7e1168f` PR #4 merged) + `v0.3.0` (`97a42c0`).
 
 ---
 
@@ -15,13 +15,25 @@
 | **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Merged & Tagged (`v0.1.0` @ `3d284eb`)** | PR #1 merged cleanly; verified `23/23` Vitest (`53/53` tests) and `7/7` E2E on `main`. |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Merged & Tagged (`v0.2.0` @ `497bac3`)** | PR #2 merged cleanly; verified `28/28` Vitest (`71/71` tests) & `10/10` Chromium E2E; see [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md). |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Merged & Tagged (`v0.3.0` @ `97a42c0`)** | PR #3 merged cleanly; verified `34/34` Vitest (`105/105` tests) & `14/14` Chromium E2E; see [`VERIFICATION_REPORT_v0.3.0.md`](./VERIFICATION_REPORT_v0.3.0.md). |
-| **`v0.3.1`** | `release/v0.3.1` | Studio IndexedDB `v3` Persistence Hotfix | **Prepared for Review** | Scoped IndexedDB `v3` migration (`checkpoints_v3`, `branches_v3`, `traceSegments_v3`), bijective keys, `schemaVersion` metadata fix, `PARADOX_CORE_VERSION = "0.3.0"` preserved; see [`VERIFICATION_REPORT_v0.3.1.md`](./VERIFICATION_REPORT_v0.3.1.md). |
-| **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Approved Plan — Gated on `v0.3.1` Release** | Begins only after `v0.3.1` is merged, tagged/released per maintainer approval, and `main` is synchronized. |
+| **`v0.3.1`** | `release/v0.3.1` | Studio IndexedDB `v3` Persistence Hotfix | **Merged (`8174797`, PR #5)** | Scoped IndexedDB `v3` migration, bijective keys, `schemaVersion` metadata fix; see [`VERIFICATION_REPORT_v0.3.1.md`](./VERIFICATION_REPORT_v0.3.1.md). |
+| **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **In Progress (`P4.1` Complete — Review Gate)** | `P4.1` baseline remediation & `@paradox/resilience` primitives complete (`37/37` Vitest files, `117/117` tests, `16/16` E2E). |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination & Consensus | **Provisional** | Depends on `v0.4.0` and explicit design approval. |
 
 ---
 
-## Active Patch Release Log: `v0.3.1` (`release/v0.3.1` — Studio Persistence Hotfix)
+## Active Milestone Log: `v0.4.0` (`release/v0.4.0` — Resilience)
+
+### Phase P4.1 — Baseline Remediation & `@paradox/resilience` Primitives (`Complete — Ready for Review`)
+- [x] **Synchronized Baseline & Workspace Setup (`11` Packages at `0.4.0`):** Synchronized `main` cleanly (`8174797`, incorporating `v0.3.1` PR #5), branched `release/v0.4.0`, bumped `PARADOX_CORE_VERSION = "0.4.0"` and all workspace package versions to `"0.4.0"` (`"license": "Apache-2.0"`, `"private": true`), updated `NOTICE`, added `packages/resilience` (`tsconfig`, ESLint strict determinism globs), and updated `pnpm-lock.yaml` cleanly offline (`pnpm install --offline` — zero network requests, zero new npm dependencies).
+- [x] **Baseline Defect Remediation:** Added shared fault-target scope classification (`classifyFaultTargetScope` in `@paradox/faults`), replaced binary node/link fault assumptions in `packages/schema/src/validator.ts` (`recordedCommands` now reject client targets, unsupported kinds, and invalid latency/rate/direction params), fixed `assessExperimentEngineCompatibility` (`v0.1.0`/`v0.2.0`/`v0.3.0` recognition on `0.4.0`) + `migrateLegacyExperimentToCurrentEngine` (`"1.1.0"` replication compatibility range preservation), exported `RESILIENCE_ENGINE_COMPATIBILITY = ">=0.4.0 <0.5.0"`, replaced `Date.now()` fault ID generation in `FaultInjectionPanel.tsx` with deterministic unused-ID selection, and widened `studio-store.ts` replication draft upgrade check.
+- [x] **`@paradox/resilience` State Machines, Clocks, Disk Faults & Budgets:** Implemented `TokenBucketRateLimiter` (exact `BigInt` remainder preservation + wait-queue token acquisition gate), `CircuitBreaker` (generation-aware probe isolation + local/canonical cooldown support), `RetryPolicyEngine` + `RetryBudgetTracker` (`O(1)` 10-bucket tracker + explicit uncertain-write-timeout/non-idempotent-write blocks), `BoundedIdempotencyCache` (concurrent `IN_FLIGHT` protection, fingerprint validation, atomic commit/abort, `PERSISTENT` vs `VOLATILE` crash durability), `LocalClockModel` (canonical-decoupled `BigInt` skew/drift, generation-guarded precedence, timer rescheduling), `DiskIoFaultModel`, `ResilienceMonitor` (disjoint lifecycle metrics + bounded duplicate-write LRU with explicit truncation counters), `assertAggregateResilienceBudget` (`4 MiB` aggregate memory budget), and `RESILIENCE_MODEL_DOCS`.
+- [x] **Verification & Legacy Compatibility Checks:** Extended `validator.test.ts` (`v0.3.0` `"1.1.0"` migration & `recordedCommands` validation), `studio-store.test.ts` (preserving incompatible `v0.2.0` AND `v0.3.0` snapshots untouched under `0.4.0`), and added `packages/resilience/tests/*` (`10` invariant/property tests covering fractional `BigInt` refill conservation, queued-token acquisition, stale probe-generation isolation, uncertain write retry safety, concurrent in-flight idempotency coalescing/conflicts, clock jump/drift timer rescheduling, truncation disclosure, and aggregate budget caps).
+- [x] **Known limitations / deviations at P4.1:** Integration of `CLOCK_SKEW`/`DISK_*` faults into `@paradox/faults`, runtime `MessageQueueComponent` and component resilience wiring (`P4.2`), `"1.2.0"` schema & branching mutations (`P4.3`), Studio resilience UI (`P4.4`), and reference labs `12`–`19` (`P4.5`) remain intentionally deferred to their assigned phases.
+- **Next Gate:** **STOP for Code Review** before beginning Phase `P4.2` (`@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/metrics`).
+
+---
+
+## Completed Milestone Archive: `v0.3.1` (`release/v0.3.1` — Merged @ `8174797`)
 
 - [x] **Defect Reproduction on `main` (`7e1168f`):** Reproduced cross-experiment IndexedDB `v2` primary-key collision in Chromium where saving Lab 06 (`lab-06-repl-async-stale-reads`) overwrote Lab 01's shared `"trunk"`, `"ckpt-trunk-1"`, and `"seg-trunk-1"` rows and wrote top-level `schemaVersion: "1.0.0"` on a `"1.1.0"` experiment, causing subsequent Lab 01 reload failure (`UNKNOWN_ERROR: INVALID_STATE: Branch "trunk" not found`).
 - [x] **IndexedDB `v3` Scoped Persistence & Rollback-Safe Migration ([`packages/studio/src/storage/indexeddb.ts`](../packages/studio/src/storage/indexeddb.ts)):** Bumped `PARADOX_IDB_VERSION = 3`, migrated child stores to `checkpoints_v3`, `branches_v3`, and `traceSegments_v3` with bijective length-prefixed `storageKey`s (`encodeScopedStorageKey` / `decodeScopedStorageKey` + `stripStorageKey`), fixed `buildValidatedRecord()` to persist `cleanDef.schemaVersion`, preserved legacy/incompatible records untouched, repaired `schemaVersion` during `v2 -> v3` upgrade with full rollback on quota/abort error, and added integrity errors when persisted `hasWorkspaceTree` workspaces lost child rows pre-patch.

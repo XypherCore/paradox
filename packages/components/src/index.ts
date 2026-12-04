@@ -39,5 +39,5 @@ export {
 
 export const COMPONENTS_PACKAGE_INFO = {
   packageName: "@paradox/components",
-  version: "0.3.0"
+  version: "0.4.0"
 } as const;

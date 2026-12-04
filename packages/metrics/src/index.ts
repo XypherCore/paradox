@@ -11,5 +11,5 @@ export {
 
 export const METRICS_PACKAGE_INFO = {
   packageName: "@paradox/metrics",
-  version: "0.3.0"
+  version: "0.4.0"
 } as const;

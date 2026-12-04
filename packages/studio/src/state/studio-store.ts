@@ -16,6 +16,7 @@ import type { ProtocolModelDoc, ReplicationConsistencySummary } from "@paradox/p
 import {
   EXPERIMENT_SCHEMA_VERSION_1_1,
   REPLICATION_ENGINE_COMPATIBILITY,
+  SUPPORTED_ENGINE_COMPATIBILITY,
   hasReplicationFeatures,
   validateExperiment,
   type ExperimentDefinitionV1,
@@ -294,6 +295,7 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
     const nextDraft =
       hasReplicationFeatures(mutatedDraft) &&
       (mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1 ||
+        mutatedDraft.engineCompatibility === SUPPORTED_ENGINE_COMPATIBILITY ||
         mutatedDraft.engineCompatibility === ">=0.1.0 <0.2.0" ||
         mutatedDraft.engineCompatibility === ">=0.1.0 <0.3.0" ||
         mutatedDraft.engineCompatibility === ">=0.1.0 <0.4.0")

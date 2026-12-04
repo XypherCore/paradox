@@ -8,6 +8,7 @@ import {
   type ResourceLimits
 } from "@paradox/core";
 import { validateReplicationPolicyConfig } from "@paradox/protocols";
+import { classifyFaultTargetScope } from "@paradox/faults";
 import {
   EXPERIMENT_SCHEMA_VERSION_1_1,
   EXPERIMENT_SCHEMA_VERSIONS,
@@ -98,28 +99,34 @@ export function assessExperimentEngineCompatibility(
     };
   }
 
-  const v010: SemverTuple = [0, 1, 0];
-  const v020: SemverTuple = [0, 2, 0];
-  const v030: SemverTuple = [0, 3, 0];
-  const isLegacyGenesis =
-    compareSemver(engineTuple, v020) >= 0 &&
-    satisfiesRange(v010, declared) === true &&
-    declared.includes("<0.2.0");
-  const isLegacyDivergence =
-    compareSemver(engineTuple, v030) >= 0 &&
-    satisfiesRange(v020, declared) === true &&
-    declared.includes("<0.3.0");
+  const legacyRungs: readonly {
+    readonly label: string;
+    readonly probeVersion: SemverTuple;
+    readonly minEngine: SemverTuple;
+    readonly maxBoundToken: string;
+  }[] = [
+    { label: "v0.3.0", probeVersion: [0, 3, 0], minEngine: [0, 4, 0], maxBoundToken: "<0.4.0" },
+    { label: "v0.2.0", probeVersion: [0, 2, 0], minEngine: [0, 3, 0], maxBoundToken: "<0.3.0" },
+    { label: "v0.1.0", probeVersion: [0, 1, 0], minEngine: [0, 2, 0], maxBoundToken: "<0.2.0" }
+  ];
 
-  if (nativeMatch === false && (isLegacyGenesis || isLegacyDivergence)) {
-    const legacyLabel = isLegacyDivergence && !isLegacyGenesis ? "v0.2.0" : "v0.1.0";
-    return {
-      compatible: true,
-      legacyGenesisRange: true,
-      exactRuntimeMatch: false,
-      declaredRange: declared,
-      currentEngineVersion,
-      advisoryNotice: `Experiment declares ${legacyLabel} compatibility (${declared}). Declarative definition imports cleanly on engine ${currentEngineVersion}, without guaranteeing identical cross-version digests to ${legacyLabel}.`
-    };
+  if (nativeMatch === false) {
+    for (const rung of legacyRungs) {
+      if (
+        compareSemver(engineTuple, rung.minEngine) >= 0 &&
+        satisfiesRange(rung.probeVersion, declared) === true &&
+        declared.includes(rung.maxBoundToken)
+      ) {
+        return {
+          compatible: true,
+          legacyGenesisRange: true,
+          exactRuntimeMatch: false,
+          declaredRange: declared,
+          currentEngineVersion,
+          advisoryNotice: `Experiment declares ${rung.label} compatibility (${declared}). Declarative definition imports cleanly on engine ${currentEngineVersion}, without guaranteeing identical cross-version digests to ${rung.label}.`
+        };
+      }
+    }
   }
 
   return {
@@ -132,7 +139,8 @@ export function assessExperimentEngineCompatibility(
 }
 
 /**
- * Deterministically upgrades a validated Genesis v0.1.0 ExperimentDefinitionV1 metadata range to v0.2.0 compatibility.
+ * Deterministically upgrades a validated legacy ExperimentDefinitionV1 compatibility range to current bounds
+ * while preserving schema capability floor (1.0.0 generic vs 1.1.0 replication).
  */
 export function migrateLegacyExperimentToCurrentEngine(def: ExperimentDefinitionV1): ExperimentDefinitionV1 {
   const cloned = deepCloneJson(def);
@@ -143,9 +151,13 @@ export function migrateLegacyExperimentToCurrentEngine(def: ExperimentDefinition
       `Cannot migrate experiment with incompatible engineCompatibility "${cloned.engineCompatibility}"`
     );
   }
+  const targetCompat =
+    cloned.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_1 || hasReplicationFeatures(cloned)
+      ? REPLICATION_ENGINE_COMPATIBILITY
+      : SUPPORTED_ENGINE_COMPATIBILITY;
   return {
     ...cloned,
-    engineCompatibility: SUPPORTED_ENGINE_COMPATIBILITY
+    engineCompatibility: targetCompat
   };
 }
 
@@ -958,8 +970,8 @@ export function validateExperiment(input: unknown): ValidationResult {
       });
     }
 
-    const isNodeFault = fault.type === "NODE_CRASH" || fault.type === "NODE_RECOVER";
-    if (isNodeFault) {
+    const faultScope = classifyFaultTargetScope(fault.type);
+    if (faultScope === "node") {
       const targetNode = nodeMap.get(fault.targetId);
       if (!targetNode) {
         issues.push({
@@ -978,7 +990,7 @@ export function validateExperiment(input: unknown): ValidationResult {
           fieldPath: `faults.${String(i)}.targetId`
         });
       }
-    } else {
+    } else if (faultScope === "link") {
       if (!linkMap.has(fault.targetId)) {
         issues.push({
           code: "UNKNOWN_FAULT_TARGET",
@@ -997,6 +1009,14 @@ export function validateExperiment(input: unknown): ValidationResult {
           issues
         );
       }
+    } else {
+      issues.push({
+        code: "UNSUPPORTED_FAULT_TYPE",
+        severity: "error",
+        message: `Unsupported fault type "${String(fault.type)}"`,
+        entityId: fault.id,
+        fieldPath: `faults.${String(i)}.type`
+      });
     }
   }
 
@@ -1023,14 +1043,108 @@ export function validateExperiment(input: unknown): ValidationResult {
     prevCmdSeq = cmd.commandSeq;
     prevAfterSeq = cmd.afterSeq;
 
-    const isNodeCmd = cmd.action.kind === "NODE_CRASH" || cmd.action.kind === "NODE_RECOVER";
-    if (isNodeCmd ? !nodeMap.has(cmd.action.targetId) : !linkMap.has(cmd.action.targetId)) {
+    const cmdScope = classifyFaultTargetScope(cmd.action.kind);
+    if (cmdScope === null) {
       issues.push({
-        code: "UNKNOWN_COMMAND_TARGET",
+        code: "UNSUPPORTED_COMMAND_KIND",
         severity: "error",
-        message: `Recorded command ${String(cmd.commandSeq)} references missing target "${cmd.action.targetId}"`,
-        fieldPath: `recordedCommands.${String(i)}.action.targetId`
+        message: `Recorded command ${String(cmd.commandSeq)} has unsupported action kind "${cmd.action.kind}"`,
+        fieldPath: `recordedCommands.${String(i)}.action.kind`
       });
+      continue;
+    }
+
+    if (cmdScope === "node") {
+      const targetNode = nodeMap.get(cmd.action.targetId);
+      if (!targetNode) {
+        issues.push({
+          code: "UNKNOWN_COMMAND_TARGET",
+          severity: "error",
+          message: `Recorded command ${String(cmd.commandSeq)} references missing node "${cmd.action.targetId}"`,
+          fieldPath: `recordedCommands.${String(i)}.action.targetId`
+        });
+      } else if (targetNode.kind === "client") {
+        issues.push({
+          code: "INVALID_COMMAND_TARGET_KIND",
+          severity: "error",
+          message: `Recorded command "${cmd.action.kind}" cannot target Client generator "${targetNode.id}"`,
+          fieldPath: `recordedCommands.${String(i)}.action.targetId`
+        });
+      }
+    } else {
+      if (!linkMap.has(cmd.action.targetId)) {
+        issues.push({
+          code: "UNKNOWN_COMMAND_TARGET",
+          severity: "error",
+          message: `Recorded command ${String(cmd.commandSeq)} references missing link "${cmd.action.targetId}"`,
+          fieldPath: `recordedCommands.${String(i)}.action.targetId`
+        });
+      }
+      const params = cmd.action.params;
+      if (
+        params.direction !== undefined &&
+        params.direction !== "BOTH" &&
+        params.direction !== "FORWARD" &&
+        params.direction !== "REVERSE"
+      ) {
+        issues.push({
+          code: "INVALID_COMMAND_PARAMS",
+          severity: "error",
+          message: `Recorded command ${String(cmd.commandSeq)} has invalid direction "${String(params.direction)}"`,
+          fieldPath: `recordedCommands.${String(i)}.action.params.direction`
+        });
+      }
+      if (cmd.action.kind === "LINK_LATENCY_SPIKE") {
+        if (
+          typeof params.addedLatencyMs !== "number" ||
+          !Number.isFinite(params.addedLatencyMs) ||
+          params.addedLatencyMs < 0
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} LINK_LATENCY_SPIKE requires finite addedLatencyMs >= 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.addedLatencyMs`
+          });
+        }
+        if (
+          params.durationMs !== undefined &&
+          (typeof params.durationMs !== "number" || !Number.isFinite(params.durationMs) || params.durationMs <= 0)
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} durationMs must be finite > 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.durationMs`
+          });
+        }
+      }
+      if (cmd.action.kind === "LINK_PACKET_LOSS") {
+        if (
+          typeof params.packetLossRate !== "number" ||
+          !Number.isFinite(params.packetLossRate) ||
+          params.packetLossRate < 0 ||
+          params.packetLossRate > 1
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} LINK_PACKET_LOSS requires packetLossRate in [0, 1]`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.packetLossRate`
+          });
+        }
+        if (
+          params.durationMs !== undefined &&
+          (typeof params.durationMs !== "number" || !Number.isFinite(params.durationMs) || params.durationMs <= 0)
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} durationMs must be finite > 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.durationMs`
+          });
+        }
+      }
     }
   }
 

@@ -90,7 +90,12 @@ export function FaultInjectionPanel() {
     if (!faultInput) return;
 
     if (isIdle) {
-      const id = `fault-${String(draftExperiment.faults.length + 1)}-${String(Date.now()).slice(-4)}`;
+      const used = new Set(draftExperiment.faults.map((f) => f.id));
+      let nextIdx = draftExperiment.faults.length + 1;
+      while (used.has(`fault-${String(nextIdx)}`)) {
+        nextIdx += 1;
+      }
+      const id = `fault-${String(nextIdx)}`;
       addScheduledFault({
         ...faultInput,
         id,

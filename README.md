@@ -5,7 +5,7 @@
 
 A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, checkpointing/forking counterfactual timelines, simulating primary-replica replication & consistency guarantees, reproducing experiments, and comparing architectural behavior.
 
-> **Repository Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), `v0.3.0` (`97a42c0`), and Apache-2.0 open-source adoption (`7e1168f`) are merged on `main`. Active patch candidate **`v0.3.1`** (`release/v0.3.1` Studio IndexedDB `v3` scoped persistence hotfix) is prepared for review prior to starting `v0.4.0`.
+> **Repository Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), `v0.3.0` (`97a42c0`), Apache-2.0 open-source adoption (`7e1168f`), and the `v0.3.1` IndexedDB `v3` persistence patch (`8174797`) are merged on `main`. Active milestone **`v0.4.0` — Resilience** is underway on **`release/v0.4.0`** (`P4.1` complete; awaiting code review).
 >
 > **License:** Copyright 2026 XypherCore. Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE) (preserving third-party open-source attributions).
 
@@ -59,11 +59,11 @@ A deterministic, interactive distributed systems simulation laboratory for model
 
 ---
 
-## Target Local Environment (`v0.3.1` / `main` @ `7e1168f`)
+## Target Local Environment (`v0.4.0` `P4.1` / `main` @ `8174797`)
 
-Active baseline (`main` @ `7e1168f`, Apache-2.0) with `release/v0.3.1` Studio persistence patch:
+Active milestone (`release/v0.4.0` branched off `main` @ `8174797`, Apache-2.0):
 - **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
 - **Package Manager:** `pnpm@12.23.0` (via Corepack `0.34.5`, using local `.pnpm-store`)
-- **Workspace Packages (`10`):** `@paradox/core`..`@paradox/labs` (`0.3.0`, preserving `PARADOX_CORE_VERSION = "0.3.0"` snapshot compatibility) and `@paradox/studio` (`0.3.1`), all `"license": "Apache-2.0"`
+- **Workspace Packages (`11`):** `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/resilience`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs`, `@paradox/studio` (`version: 0.4.0`, `"license": "Apache-2.0"`, `"private": true`)
 - **Language Baseline:** TypeScript `6.0.2` (strict mode, zero `baseUrl`, explicit `"types"` arrays)
 - **Verification Commands:** `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`

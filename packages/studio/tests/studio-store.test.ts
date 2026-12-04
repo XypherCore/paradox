@@ -614,7 +614,7 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     store.getState().dispose();
   });
 
-  it("preserves legacy v0.1.0/v0.2.0 definitions and incompatible v0.2.0 snapshot workspaces in IndexedDB without deleting data", async () => {
+  it("preserves legacy v0.1.0/v0.2.0/v0.3.0 definitions and incompatible v0.2.0/v0.3.0 snapshot workspaces in IndexedDB without deleting data", async () => {
     const legacyV2Exp: ExperimentDefinitionV1 = {
       ...LAB_DB_SATURATION_CASCADE.definition,
       engineCompatibility: ">=0.1.0 <0.3.0"
@@ -639,6 +639,33 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     const incompatibleV2Bundle = {
       ...bundle,
       checkpoints: [v2Ckpt]
+    };
+
+    // Simulate persisted v0.3.0 workspace carrying engineVersion="0.3.0" & <0.4.0 range
+    const legacyV3Exp: ExperimentDefinitionV1 = {
+      ...LAB_HEALTHY_THREE_TIER.definition,
+      metadata: { id: "legacy-v3-snapshot-exp", name: "Legacy v0.3.0 Snapshot Workspace" },
+      engineCompatibility: ">=0.1.0 <0.4.0"
+    };
+    const l3 = new TraceLineageStore();
+    const c3 = new CheckpointManager(l3);
+    const m3 = new BranchManager(c3, l3);
+    const { sim: sim3 } = m3.initTrunkWorkspace(legacyV3Exp);
+    sim3.engine.initialize();
+    for (let i = 0; i < 3; i++) sim3.engine.step();
+    m3.recordCheckpointOnBranch({ sim: sim3, effectiveConfig: legacyV3Exp, branchId: "trunk", kind: "MANUAL" });
+    const bundle3 = m3.exportWorkspaceBundle(legacyV3Exp, "2026-12-03T12:00:00.000Z");
+    const incompatibleV3Bundle = {
+      ...bundle3,
+      checkpoints: [
+        {
+          ...bundle3.checkpoints[0]!,
+          snapshot: {
+            ...bundle3.checkpoints[0]!.snapshot,
+            engineVersion: "0.3.0"
+          }
+        }
+      ]
     };
 
     const futureExp = {
@@ -676,30 +703,38 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     });
     const repo = new IndexedDbExperimentRepository(fake.factory);
     await repo.saveWorkspace(incompatibleV2Bundle, "2026-12-01T12:00:00.000Z");
+    await repo.saveWorkspace(incompatibleV3Bundle, "2026-12-03T12:00:00.000Z");
 
     const store = createStudioStore({ repository: repo });
     await store.getState().refreshSavedExperiments();
 
-    // v0.2.0 declarative definition imports cleanly into list; future unreadable row is hidden from list but untouched in IDB
+    // v0.2.0 & v0.3.0 declarative definitions import cleanly into list; future unreadable row stays hidden & untouched
     expect(store.getState().savedExperiments.some((e) => e.id === legacyV2Exp.metadata.id)).toBe(true);
-    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(2);
-    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(2);
-    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(1);
+    expect(store.getState().savedExperiments.some((e) => e.id === legacyV3Exp.metadata.id)).toBe(true);
+    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(3);
+    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(3);
+    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(2);
 
-    // Loading incompatible v0.2.0 snapshot fails cleanly with clear message and preserves every IDB record
+    // Loading incompatible v0.2.0 and v0.3.0 snapshots fails cleanly and preserves every IDB record
     await expect(repo.loadWorkspace(legacyV2Exp.metadata.id)).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof StudioStorageError &&
         err.code === "INVALID_EXPERIMENT" &&
         err.message.includes("incompatible snapshot version")
     );
-    await store.getState().loadSavedExperiment(legacyV2Exp.metadata.id);
+    await expect(repo.loadWorkspace(legacyV3Exp.metadata.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof StudioStorageError &&
+        err.code === "INVALID_EXPERIMENT" &&
+        err.message.includes("incompatible snapshot version")
+    );
+    await store.getState().loadSavedExperiment(legacyV3Exp.metadata.id);
     expect(store.getState().storageStatusMessage).toContain("incompatible snapshot version");
     expect(store.getState().storageStatusMessage).toContain("preserved untouched");
 
-    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(2);
-    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(2);
-    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(1);
+    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(3);
+    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(3);
+    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(2);
 
     store.getState().dispose();
   });
@@ -1151,7 +1186,7 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     expect(listAfter.find((r) => r.id === expOk.metadata.id)?.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_1);
     expect((fake.getStoreRows(PARADOX_IDB_STORE).find((r) => (r as { id: string }).id === expOk.metadata.id) as { schemaVersion: string }).schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_1);
 
-    // Surviving v0.3.0 workspace loads & verifies cleanly under PARADOX_CORE_VERSION === "0.3.0"
+    // Surviving upgraded workspace loads & verifies cleanly under current PARADOX_CORE_VERSION
     const loadedOk = await repo.loadWorkspace(expOk.metadata.id);
     expect(loadedOk?.bundle?.checkpoints).toHaveLength(1);
     expect(verifyAndRestoreSnapshotV2(loadedOk!.bundle!.checkpoints[0]!.snapshot).engine.getCanonicalStateHash()).toBe(

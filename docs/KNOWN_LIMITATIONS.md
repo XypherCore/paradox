@@ -1,6 +1,6 @@
-# PARADOX `v0.3.0` / `v0.3.1` (Replication & Persistence Patch) — Known Limitations & Scope Boundaries
+# PARADOX `v0.3.1` / `v0.4.0` (Phase `P4.1`) — Known Limitations & Scope Boundaries
 
-**Applies To:** `v0.3.0` (`main` @ `7e1168f`, Apache-2.0) and `v0.3.1` persistence patch (`release/v0.3.1`)  
+**Applies To:** `main` (`v0.3.1` @ `8174797`, Apache-2.0) and `release/v0.4.0` (`P4.1` baseline remediation & `@paradox/resilience` primitives)  
 **Last Updated:** 2026-12-04
 
 ---
@@ -21,7 +21,7 @@
 1. **Shared Seed Derivation Without Branch Salting (`DEC-016`):** Existing component PRNG states preserve inside `SimulationSnapshotV2`, and newly added entities derive streams deterministically from `(masterSeed, streamKey)` without `branchId` salting. Consequently, timing or capacity changes alter draw order and cause legitimate stochastic PRNG path divergence (`PRNG_PATH_DIVERGENCE` disclosure in `BranchCompareTab`).
 2. **Comparison Final Digest & Divergence Slicing (`P3.1` Remediated):** `createBranchComparisonSession` executes `SHARED_HORIZON` replay, cooperative `IncrementalSha256` stitched-trace hashing (`DIGESTING_A` / `DIGESTING_B`), and `findFirstTraceDivergence` analysis (`ANALYZING_STRUCTURAL` / `ANALYZING_OPERATIONAL`) across cooperative `~8 ms` wall-clock target slices (note: cooperative target, not a hard real-time OS guarantee; empirically `62` slices @ `median 8.084 ms` / `p95 8.441 ms` with a single `106.882 ms` peak report/collection slice on a 1,000-request replication comparison).
 3. **Checkpoint & Branch Ceilings:** Automatic checkpointing defaults to `OFF` (`maxAuto = 20` FIFO per branch protecting `MANUAL`, `pinned`, and fork-parent checkpoints; `hardMaxCheckpointsPerExperiment = 100`, `maxBranchesPerExperiment = 16` default / `hardMaxBranchesPerExperiment = 32` hard cap, `maxWorkspaceBundleBytes = 16 MiB`).
-4. **No Cross-Version Snapshot Restoration:** `SimulationSnapshotV2` strictly requires matching `engineVersion` (`"0.3.0"` on `release/v0.3.0`) and `snapshotFormatVersion === 2`. Declarative `ExperimentDefinitionV1` JSON (`"1.0.0"` `>=0.1.0 <0.4.0` and `"1.1.0"` `>=0.3.0 <0.4.0`) remains cleanly importable in `v0.3.0`, and incompatible saved workspace rows remain preserved untouched in IndexedDB rather than being silently purged.
+4. **No Cross-Version Snapshot Restoration:** `SimulationSnapshotV2` strictly requires matching `engineVersion` (`"0.4.0"` on `release/v0.4.0`) and `snapshotFormatVersion === 2`. Declarative `ExperimentDefinitionV1` JSON (`"1.0.0"` `>=0.1.0 <0.5.0` and `"1.1.0"` `>=0.3.0 <0.5.0`, plus legacy `v0.1.0`/`v0.2.0`/`v0.3.0` imports) remains cleanly importable on `"0.4.0"`, and incompatible `v0.2.0`/`v0.3.0` saved workspace rows remain preserved untouched in IndexedDB rather than being silently purged.
 
 ---
 

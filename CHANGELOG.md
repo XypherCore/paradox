@@ -6,7 +6,21 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ---
 
-## [Unreleased]
+## [Unreleased — `release/v0.4.0` (Resilience)]
+
+### Added / Changed (`v0.4.0` — Resilience on `release/v0.4.0`, Phase P4.1 Baseline Remediation & Primitives)
+- **Synchronized Baseline (`main` @ `8174797`):** Branched `release/v0.4.0` cleanly off synchronized `main` incorporating `v0.3.1` IndexedDB `v3` scoped persistence (PR #5) and Apache-2.0 open-source adoption (PR #4).
+- **`@paradox/resilience` (`v0.4.0`, 11th Workspace Package — Layer 1.5):**
+  - Scaffolded pure-ES2022 deterministic resilience library (`packages/resilience`, `"license": "Apache-2.0"`, `"private": true`, zero external dependencies, covered by ESLint no-DOM/network/random/clock rules in `eslint.config.mjs` and documented in `NOTICE`).
+  - Implemented `TokenBucketRateLimiter` (exact `BigInt` micro-token fixed-point refill conserving fractional remainders across arbitrary step sizes with zero drift, queued wait-list admission requiring token acquisition prior to execution, and `updatePolicy` capacity clamping).
+  - Implemented `CircuitBreaker` (`CLOSED`/`OPEN`/`HALF_OPEN`, circular sliding outcome window, consecutive failure triggers, generation-aware probe correlation preventing late responses from obsolete breaker states from corrupting active recovery cycles, and canonical or local-clock cooldown resolution).
+  - Implemented `RetryPolicyEngine` & `RetryBudgetTracker` (`O(1)` 10-bucket sliding budget, closed-form `FIXED`/`EXPONENTIAL` backoff + isolated `Sfc32Prng` jitter modes, logical deadline clamping, and explicit blocking of non-idempotent/uncertain write retries unless explicitly enabled).
+  - Implemented `BoundedIdempotencyCache` (concurrent `IN_FLIGHT` duplicate coalescing or `IDEMPOTENCY_IN_FLIGHT_409` protection, request fingerprint conflict detection `IDEMPOTENCY_CONFLICT_409`, local-clock TTL expiry, atomic `commit`/`abortInFlight`, and `PERSISTENT` vs `VOLATILE` crash semantics).
+  - Implemented `LocalClockModel` (canonical-clock-decoupled `BigInt` offset + ppm drift, generation-guarded overlapping fault/reset precedence, and exact local timer rescheduling), `DiskIoFaultModel` (independent slow-I/O and failure generations), `ResilienceMonitor` (disjoint logical/attempt/broker/consumer counters + bounded write-audit LRU with explicit truncation/eviction disclosures), `RESILIENCE_MODEL_DOCS`, and `assessAggregateResilienceBudget` (`4 MiB` aggregate resilience memory cap).
+- **Baseline Remediation & Compatibility (`@paradox/core`, `@paradox/faults`, `@paradox/schema`, `@paradox/studio`):**
+  - Added fault-target classification registry (`classifyFaultTargetScope`) in `@paradox/faults` and updated `packages/schema/src/validator.ts` to validate both scheduled `faults` and `recordedCommands` uniformly (rejecting client command targets, unsupported kinds, and invalid latency/loss parameters cleanly).
+  - Fixed `assessExperimentEngineCompatibility` (recognizing `v0.1.0`, `v0.2.0`, and `v0.3.0` compatibility ranges natively on `0.4.0`), fixed `migrateLegacyExperimentToCurrentEngine` to preserve `"1.1.0"` replication compatibility bounds (`>=0.3.0 <0.5.0`), exported `RESILIENCE_ENGINE_COMPATIBILITY`, updated `SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.5.0"`, `PARADOX_CORE_VERSION = "0.4.0"`, and all workspace packages to `0.4.0`.
+  - Replaced `Date.now()` pre-run scheduled fault ID generation in `FaultInjectionPanel.tsx` with deterministic unused-ID selection, updated `studio-store.ts` auto-upgrade match, updated `pnpm-lock.yaml` offline cleanly, and added property/invariant/compatibility tests (`37/37` Vitest files).
 
 ---
 

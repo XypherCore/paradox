@@ -62,24 +62,26 @@ flowchart TD
 
 ---
 
-## 2. Monorepo Package DAG (`10` Packages — Acyclic)
+## 2. Monorepo Package DAG (`11` Packages — Acyclic)
 
-### Active `v0.3.0` Workspace Packages
+### Active `v0.4.0` (Phase `P4.1`) Workspace Packages
 | Package | Internal Dependencies | External Runtime Dependencies | Responsibility |
 | :--- | :--- | :--- | :--- |
 | **`@paradox/core`** | *(none)* | *(none)* | Virtual clock, indexed binary min-heap, SFC32 PRNG, `canonicalStringify`/`sha256Hex`/`IncrementalSha256`, engine loop, snapshots, error types |
 | **`@paradox/trace`** | `@paradox/core` | *(none)* | Bounded causal event ledger, ancestor/descendant queries, cooperative incremental SHA-256 trace digest |
 | **`@paradox/metrics`** | `@paradox/core`, `@paradox/trace` | *(none)* | Windowed throughput, terminal request latency percentiles, queue/utilization/downtime time series |
-| **`@paradox/faults`** | `@paradox/core` | *(none)* | Fault definitions, directional targeting (`BOTH`/`FORWARD`/`REVERSE`), command log recording |
-| **`@paradox/components`** | `@paradox/core`, `@paradox/faults`, `@paradox/trace` | *(none)* | Client (with session watermarks), LoadBalancer, ApplicationServer (read-write split routing), Database, BidirectionalNetworkLink, ModelDocs |
-| **`@paradox/protocols`** *(v0.3.0)* | `@paradox/core`, `@paradox/faults`, `@paradox/trace`, `@paradox/metrics`, `@paradox/components` | *(none)* | Primary-replica replication (`ASYNC`/`SEMI_SYNC`/`SYNC_ALL`), epoch recovery, consistency models, invariant monitor, `PROTOCOL_MODEL_DOCS` |
-| **`@paradox/schema`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols` | `zod` | Versioned JSON schema (`"1.0.0"` / `"1.1.0"`), security sanitization, semantic topology & replication policy checks, shared hydrator |
+| **`@paradox/faults`** | `@paradox/core` | *(none)* | Fault definitions, directional targeting (`BOTH`/`FORWARD`/`REVERSE`), `classifyFaultTargetScope`, command log recording |
+| **`@paradox/resilience`** *(v0.4.0 P4.1)* | `@paradox/core`, `@paradox/faults`, `@paradox/trace` | *(none)* | `TokenBucketRateLimiter`, generation-aware `CircuitBreaker`, `RetryPolicyEngine` + `RetryBudgetTracker`, `BoundedIdempotencyCache`, `LocalClockModel`, `DiskIoFaultModel`, `ResilienceMonitor`, `assessAggregateResilienceBudget`, `RESILIENCE_MODEL_DOCS` |
+| **`@paradox/components`** | `@paradox/core`, `@paradox/faults`, `@paradox/trace` | *(none)* | Client (with session watermarks), LoadBalancer, ApplicationServer (read-write split routing), Database, BidirectionalNetworkLink, ModelDocs (`MessageQueueComponent` & resilience integration arrive in `P4.2`) |
+| **`@paradox/protocols`** *(v0.3.0)* | `@paradox/core`, `@paradox/faults`, `@paradox/trace`, `@paradox/metrics`, `@paradox/components` | *(none)* | Primary-replica replication (`ASYNC`/`SEMI_SYNC`/`SYNC_ALL`), epoch recovery, consistency models, invariant monitor, `PROTOCOL_MODEL_DOCS` (`P4.2` adds resilience fault integration) |
+| **`@paradox/schema`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols` | `zod` | Versioned JSON schema (`"1.0.0"` / `"1.1.0"`, `"1.2.0"` arriving in `P4.3`), security sanitization, semantic topology/fault/command validation, shared hydrator |
 | **`@paradox/branching`** *(v0.2.0)* | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema` | `zod` | `CheckpointManager`, `BranchManager`, immutable trace segments, allowlisted mutations (`14` kinds), cooperative sliced comparative analytics |
-| **`@paradox/labs`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching` | *(none)* | `11` deterministic reference experiments (`01`–`04` core, `05`–`11` replication & Divergence) and assertion suites |
-| **`@paradox/studio`** | All `9` workspace library packages | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB `v3` scoped adapter, React Flow canvas, inspectors, replication & branching workbench |
+| **`@paradox/labs`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching` | *(none)* | `11` deterministic reference experiments (`01`–`04` core, `05`–`11` replication & Divergence; `12`–`19` resilience in `P4.5`) |
+| **`@paradox/studio`** | `@paradox/core`..`@paradox/labs` | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB `v3` scoped adapter, React Flow canvas, inspectors, replication & branching workbench |
 
-### Capabilities Deferred to `v0.4.0+`
-- `@paradox/protocols` expansions: message queues, retries, circuit breakers, rate limiters, clock skew & disk faults (`v0.4.0`); Raft leader election & verifiable consensus (`v0.5.0`).
+### Capabilities Deferred to `P4.2`–`P4.5` & `v0.5.0`
+- `v0.4.0` `P4.2`–`P4.5`: extended `CLOCK_SKEW`/`DISK_*` fault integration, `MessageQueueComponent`, schema `"1.2.0"`, counterfactual resilience branching mutations, Studio queue/resilience UI, and reference labs `12`–`19`.
+- `v0.5.0`: Raft leader election & verifiable consensus.
 
 *Note on DAG cleanliness:* Keeping `@paradox/core` at Layer 0 with zero workspace or npm dependencies ensures the core simulation kernel can run in any ECMAScript runtime and prepares cleanly for potential future open-core extraction without touching UI dependencies.
 

@@ -12,6 +12,24 @@ export type LinkFaultType =
 
 export type FaultType = NodeFaultType | LinkFaultType;
 
+export type FaultTargetScope = "node" | "link";
+
+export const FAULT_TARGET_SCOPE_BY_TYPE: Readonly<Record<string, FaultTargetScope>> = {
+  NODE_CRASH: "node",
+  NODE_RECOVER: "node",
+  LINK_DISCONNECT: "link",
+  LINK_RECONNECT: "link",
+  LINK_LATENCY_SPIKE: "link",
+  LINK_PACKET_LOSS: "link"
+};
+
+/**
+ * Resolves whether a scheduled fault or live command kind targets a node component or network link.
+ */
+export function classifyFaultTargetScope(kind: string): FaultTargetScope | null {
+  return FAULT_TARGET_SCOPE_BY_TYPE[kind] ?? null;
+}
+
 export const FAULT_EVENT_KIND = "paradox.fault" as const;
 
 export interface NodeCrashFault {
