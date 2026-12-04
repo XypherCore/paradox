@@ -1,14 +1,14 @@
-# PARADOX `v0.3.1` / `v0.4.0` (Phase `P4.1`) — Known Limitations & Scope Boundaries
+# PARADOX `v0.3.1` / `v0.4.0` (Phase `P4.2`) — Known Limitations & Scope Boundaries
 
-**Applies To:** `main` (`v0.3.1` @ `8174797`, Apache-2.0) and `release/v0.4.0` (`P4.1` baseline remediation & `@paradox/resilience` primitives)  
+**Applies To:** `main` (`v0.3.1` @ `8174797`, Apache-2.0) and `release/v0.4.0` (`P4.2` extended faults, `MessageQueueComponent`, component & protocol resilience integration)  
 **Last Updated:** 2026-12-04
 
 ---
 
-## 1. Intentional Simulation Model Abstractions (`v0.1.0`–`v0.3.0`)
+## 1. Intentional Simulation Model Abstractions (`v0.1.0`–`v0.4.0`)
 
-1. **Single-Attempt Client Semantics:** Clients emit independent `READ` and `WRITE` operations with exact timeout tracking (`requestTimeoutMs`) and deterministic session watermarks (`v0.3.0`). Client retries, backoff/jitter, and retry budgets are intentionally excluded until `v0.4.0`.
-2. **No Circuit Breakers, Rate Limiters, or Message Queues:** Resilient backoff/circuit-breaking policies and asynchronous broker queues (`MessageQueue`) arrive in `v0.4.0`. Bounded internal wait/apply queues exist inside `ApplicationServer`, `Database`, `ReplicatedPrimary`, and `ReplicatedReplica`.
+1. **Client Semantics (Legacy vs. `v0.4.0` Resilient Mode):** Without a `retryPolicy`, `circuitBreaker`, or `attachIdempotencyKey` configuration, clients operate in exact single-attempt mode (`v0.1.0`–`v0.3.0`). With resilience configured, client retries track logical requests separately from transport attempts, block uncertain-timeout retries on non-idempotent writes unless `allowNonIdempotentWriteRetries` and `retryOnUncertainTimeout` are both enabled, and enforce generation-aware circuit-breaker state transitions. Declarative schema `"1.2.0"`, counterfactual resilience branching (`P4.3`), and Studio UI panels (`P4.4`) remain in progress.
+2. **Bounded Message Queue Semantics (`v0.4.0`):** `MessageQueueComponent` supports `AT_MOST_ONCE` and `AT_LEAST_ONCE` (explicitly rejecting unsupported `EXACTLY_ONCE`), where `AT_LEAST_ONCE` guarantees are explicitly bounded by `messageTtlMs`, `maxDeliveries`, `overflowPolicy`, `maxDlqDepth`, and `durabilityMode` (`IN_MEMORY` loses queued/in-flight state on crash). Consumer ACK retirement under `DURABLE_LOG` checks `DiskIoFaultModel` before deleting items cleanly.
 3. **Abstract Database & Fixed-Leader Replication Models:** `DatabaseComponent`, `ReplicatedPrimaryComponent`, and `ReplicatedReplicaComponent` model connection slots, bounded queues, versioned KV maps, and `(epoch, lsn)` logs. They do **not** simulate PostgreSQL/MySQL/MongoDB/DynamoDB storage internals, B-trees, MVCC, or multi-leader CRDTs. Primary crash recovery assumes `FIXED_LEADER_LOG_RECONCILE` (leader promotion / failover consensus requires `v0.5.0` Raft/consensus and is rejected with `CONSENSUS_REQUIRED_FOR_RECOVERY`; `VOLATILE_TAIL_LOSS` cannot pair with `SEMI_SYNC`/`SYNC_ALL` without consensus failover).
 4. **No Linearizability Guarantee:** Synchronous modes (`SEMI_SYNC`, `SYNC_ALL`) improve quorum durability and reduce stale reads, **but explicitly do not guarantee external linearizability** under concurrent sessions, partitioned standbys, or `RETURN_TIMEOUT_KEEP_LOCAL` uncertain write timeouts.
 5. **Transport Abstractions:** `BidirectionalNetworkLinkComponent` models independent forward/reverse propagation delay, seeded jitter, packet loss, FIFO option, and directional disconnections. TCP congestion windows, SYN backlogs, DNS, TLS handshakes, and packet fragmentation are intentionally omitted.

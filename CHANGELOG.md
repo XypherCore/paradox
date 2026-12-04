@@ -8,6 +8,19 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased — `release/v0.4.0` (Resilience)]
 
+### Added / Changed (`v0.4.0` — Resilience on `release/v0.4.0`, Phase P4.2 Runtime, Queue & Durability Integration)
+- **Extended Fault Dispatch & Shared Resilience Adapters (`@paradox/resilience`, `@paradox/faults`):**
+  - Added `restoreFromAutoFault`, `restoreSlowIoByAutoFault`, and `recoverFailureByAutoFault` auto-restore precedence tracking plus `applyNodeResilienceFault()` shared node fault handler in `@paradox/resilience`.
+  - Extended `@paradox/faults` (`CLOCK_SKEW`, `CLOCK_SKEW_RESET`, `DISK_SLOW_IO`, `DISK_SLOW_IO_RESTORE`, `DISK_FAILURE`, `DISK_RECOVER`), updated `FAULT_TARGET_SCOPE_BY_TYPE`, extracted shared `buildTimedRestorePayload()`/`isRestoreFaultDispatch()`, and wired timed auto-restore scheduling across `FaultSchedulerComponent` and live external commands.
+- **`@paradox/metrics` Read-Only Resilience Telemetry Hook:**
+  - Added resilience failure reason strings and non-mutating `setResilienceProvider()` (`ResilienceSummaryView`) on `MetricsCollector`, leaving legacy `MetricsCollector.snapshot()` untouched when unset.
+- **`MessageQueueComponent` & Resilience Component Integration (`@paradox/components`):**
+  - Exported bounded deterministic FIFO `MessageQueueComponent` (`AT_MOST_ONCE` / `AT_LEAST_ONCE`, explicit rejection of unverified `EXACTLY_ONCE`, `ON_ENQUEUE` / `ON_CONSUMER_ACK` modes, unique `deliveryAttemptId` lease correlation rejecting stale duplicate ACKs, bounded overflow & DLQ caps, local-clock lease rescheduling, `DURABLE_LOG` crash recovery & ACK-settlement `DISK_FAILURE` redelivery preservation, rate limiting, and enqueue idempotency) plus `MQ_ENQUEUE` / `MQ_ENQUEUE_ACK` / `MQ_DELIVER` / `MQ_ACK` / `MQ_NACK` envelopes.
+  - Integrated retry policies, backoff/jitter streams, retry budgets, uncertain-write-timeout safety guards, idempotency keys, generation-aware `CircuitBreaker`, `slotKey`/`opKey` overlapping-retry isolation, `TokenBucketRateLimiter` token-gated draining, `BoundedIdempotencyCache` (coalescing, conflicts, atomic disk-failure aborts, crash durability), and `DiskIoFaultModel` across `ClientWorkloadComponent`, `ApplicationServerComponent`, and `DatabaseComponent` with zero legacy canonical-hash drift.
+- **Replication Durability Matrix, Clock Skew & Queue Execution (`@paradox/protocols`):**
+  - Integrated `TokenBucketRateLimiter`, `BoundedIdempotencyCache`, `opKey` retry isolation, `MQ_DELIVER` consumption, `CLOCK_SKEW_ANOMALY` detection, `DURABLE_WAL` atomic `DISK_FAILURE` aborts, `VOLATILE_TAIL_LOSS` flush failures (`REPL_PRIMARY_WAL_FLUSH_FAILED` -> `ackedWritesLost` on crash), replica `PERSISTENT_KV` negative acks (`REPL_DISK_WRITE_FAILED`), `VOLATILE_RESET` non-durable standbys, and `DISK_SLOW_IO` delays into `ReplicatedPrimaryComponent` and `ReplicatedReplicaComponent`.
+  - Added integration, durability, fault, metrics, and 3x snapshot/restore tests (`39/39` Vitest files, `126/126` tests).
+
 ### Added / Changed (`v0.4.0` — Resilience on `release/v0.4.0`, Phase P4.1 Baseline Remediation & Primitives)
 - **Synchronized Baseline (`main` @ `8174797`):** Branched `release/v0.4.0` cleanly off synchronized `main` incorporating `v0.3.1` IndexedDB `v3` scoped persistence (PR #5) and Apache-2.0 open-source adoption (PR #4).
 - **`@paradox/resilience` (`v0.4.0`, 11th Workspace Package — Layer 1.5):**
