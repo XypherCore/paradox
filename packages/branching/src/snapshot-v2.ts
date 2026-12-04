@@ -4,11 +4,13 @@ import {
   ParadoxError,
   assertSafeJsonStructure,
   canonicalStringify,
+  computeCanonicalStateHashFromSnapshot,
   deepCloneJson,
   sha256Hex
 } from "@paradox/core";
+import { ReplicatedPrimaryComponent, type ReplicationConsistencySummary } from "@paradox/protocols";
 import {
-  EXPERIMENT_SCHEMA_VERSION,
+  EXPERIMENT_SCHEMA_VERSIONS,
   hydrateExperiment,
   utf8ByteLength,
   validateExperiment,
@@ -80,12 +82,12 @@ export function captureSnapshotV2(input: CaptureSnapshotV2Input): CapturedSnapsh
   }
 
   const kernelSnapshot = sim.engine.snapshot();
-  const canonicalStateHash = sim.engine.getCanonicalStateHash();
+  const canonicalStateHash = computeCanonicalStateHashFromSnapshot(kernelSnapshot);
 
   const body: Omit<SimulationSnapshotV2, "integrity"> = {
     snapshotFormatVersion: PARADOX_SNAPSHOT_FORMAT_VERSION,
     engineVersion: sim.engine.engineVersion,
-    experimentSchemaVersion: EXPERIMENT_SCHEMA_VERSION,
+    experimentSchemaVersion: input.effectiveConfig.schemaVersion,
     identity: {
       experimentId: input.experimentId,
       masterSeed: kernelSnapshot.masterSeed,
@@ -138,10 +140,14 @@ export function verifyAndRestoreSnapshotV2(
   assertSafeJsonStructure(snapshot);
 
   const expectedEngineVersion = options.engineVersion ?? PARADOX_CORE_VERSION;
+  const validSchemaVersion = (EXPERIMENT_SCHEMA_VERSIONS as readonly string[]).includes(
+    snapshot.experimentSchemaVersion
+  );
   if (
     snapshot.snapshotFormatVersion !== PARADOX_SNAPSHOT_FORMAT_VERSION ||
     snapshot.engineVersion !== expectedEngineVersion ||
-    snapshot.experimentSchemaVersion !== EXPERIMENT_SCHEMA_VERSION
+    !validSchemaVersion ||
+    snapshot.effectiveConfig.schemaVersion !== snapshot.experimentSchemaVersion
   ) {
     throw new ParadoxError(
       "INCOMPATIBLE_SNAPSHOT_VERSION",
@@ -187,4 +193,30 @@ export function verifyAndRestoreSnapshotV2(
   const hydrated = hydrateExperiment(validation.experiment, options);
   hydrated.engine.restore(deepCloneJson(snapshot.kernelSnapshot));
   return hydrated;
+}
+
+export interface ExtractedReplicationStats {
+  readonly summary: ReplicationConsistencySummary;
+  readonly maxReplicaLagEntries: number;
+}
+
+/**
+ * Extracts deterministic replication consistency stats and max replica lag from a hydrated simulation.
+ */
+export function extractReplicationStats(sim: HydratedSimulation): ExtractedReplicationStats | undefined {
+  if (!sim.replicationMonitor) {
+    return undefined;
+  }
+  let maxReplicaLagEntries = 0;
+  for (const comp of sim.nodes.values()) {
+    if (comp instanceof ReplicatedPrimaryComponent) {
+      for (const prog of comp.getReplicaProgress()) {
+        maxReplicaLagEntries = Math.max(maxReplicaLagEntries, prog.lagEntries);
+      }
+    }
+  }
+  return {
+    summary: deepCloneJson(sim.replicationMonitor.getSummary()),
+    maxReplicaLagEntries
+  };
 }

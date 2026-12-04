@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { COMPONENT_MODEL_DOCS, type ComponentModelDoc } from "@paradox/components";
+import { PROTOCOL_MODEL_DOCS, type ProtocolModelDoc } from "@paradox/protocols";
 import { useStudioStore } from "../../state/studio-store.js";
+
+type AnyModelDoc = ComponentModelDoc | ProtocolModelDoc;
+
+const ALL_MODEL_DOCS: readonly AnyModelDoc[] = [...COMPONENT_MODEL_DOCS, ...PROTOCOL_MODEL_DOCS];
+
+function isProtocolDoc(doc: AnyModelDoc): doc is ProtocolModelDoc {
+  return "safetyProperties" in doc;
+}
 
 function useModalDialogSync(open: boolean, onDismiss: () => void) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -62,7 +71,7 @@ export function ModelDocsModal() {
   const modelDocsInitialKind = useStudioStore((s) => s.modelDocsInitialKind);
   const closeModelDocs = useStudioStore((s) => s.closeModelDocs);
 
-  const [overrideKind, setOverrideKind] = useState<ComponentModelDoc["kind"] | "all" | null>(null);
+  const [overrideKind, setOverrideKind] = useState<AnyModelDoc["kind"] | "all" | null>(null);
   const { dialogRef, handleClose } = useModalDialogSync(modelDocsOpen, () => {
     setOverrideKind(null);
     closeModelDocs();
@@ -72,14 +81,14 @@ export function ModelDocsModal() {
 
   const docsToRender =
     selectedKind === "all"
-      ? COMPONENT_MODEL_DOCS
-      : COMPONENT_MODEL_DOCS.filter((doc) => doc.kind === selectedKind);
+      ? ALL_MODEL_DOCS
+      : ALL_MODEL_DOCS.filter((doc) => doc.kind === selectedKind);
 
   return (
     <dialog ref={dialogRef} className="paradox-dialog" aria-labelledby="model-docs-title" onClose={handleClose}>
       <div className="dialog-header">
         <h1 id="model-docs-title" className="dialog-title">
-          PARADOX Simulation Model Boundaries (v0.2.0)
+          PARADOX Simulation Model Boundaries (v0.3.0 — Replication)
         </h1>
         <button type="button" className="btn btn-sm" autoFocus onClick={closeModelDocs}>
           Close
@@ -89,9 +98,10 @@ export function ModelDocsModal() {
       <div className="dialog-body">
         <p className="item-card-meta">
           PARADOX models discrete-event request concurrency, bounded FIFO queues, directional network
-          channels, single-attempt client timeouts, deterministic checkpoints, and isolated branch
-          mutations. Commercial DBMS internals, replication (v0.3.0), and retry loops (v0.4.0) are
-          intentionally excluded in v0.2.0.
+          channels, single-attempt client timeouts, deterministic checkpoints, isolated branch mutations,
+          and fixed-primary single-leader replication &amp; session consistency models. Retry/backoff queues
+          (v0.4.0), consensus failover / Raft (v0.5.0), and commercial DBMS storage internals remain
+          intentionally excluded.
         </p>
 
         <div className="item-actions" role="group" aria-label="Filter component model docs">
@@ -102,9 +112,9 @@ export function ModelDocsModal() {
               setOverrideKind("all");
             }}
           >
-            All Components
+            All Models
           </button>
-          {COMPONENT_MODEL_DOCS.map((doc) => (
+          {ALL_MODEL_DOCS.map((doc) => (
             <button
               key={doc.kind}
               type="button"
@@ -143,12 +153,52 @@ export function ModelDocsModal() {
 
             <div>
               <h3 className="form-label">Failure Semantics</h3>
-              <ul className="doc-list m-0">
+              <ul className="doc-list">
                 {doc.failureSemantics.map((line) => (
                   <li key={line}>{line}</li>
                 ))}
               </ul>
             </div>
+
+            {isProtocolDoc(doc) && (
+              <>
+                <div>
+                  <h3 className="form-label">Safety Properties</h3>
+                  <ul className="doc-list">
+                    {doc.safetyProperties.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="form-label">Liveness Conditions</h3>
+                  <ul className="doc-list">
+                    {doc.livenessConditions.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="form-label">Verified Non-Linearizability &amp; Failure Counterexamples</h3>
+                  <ul className="doc-list">
+                    {doc.counterexamples.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div>
+                  <h3 className="form-label">Authoritative References</h3>
+                  <ul className="doc-list m-0">
+                    {doc.authoritativeCitations.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                </div>
+              </>
+            )}
           </article>
         ))}
       </div>

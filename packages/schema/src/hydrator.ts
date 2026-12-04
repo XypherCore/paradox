@@ -20,9 +20,20 @@ import {
 } from "@paradox/core";
 import { FaultSchedulerComponent } from "@paradox/faults";
 import { MetricsCollector } from "@paradox/metrics";
+import {
+  ReplicatedPrimaryComponent,
+  ReplicatedReplicaComponent,
+  ReplicationConsistencyMonitor,
+  type PrimaryRecoveryPolicy,
+  type WriteTimeoutBehavior
+} from "@paradox/protocols";
 import { TraceStore, type TraceOverflowPolicy } from "@paradox/trace";
-import type { ExperimentDefinitionV1 } from "./experiment-schema.js";
-import { validateExperiment } from "./validator.js";
+import {
+  EXPERIMENT_SCHEMA_VERSION_1_1,
+  type ExperimentDefinitionV1,
+  type ExperimentNode
+} from "./experiment-schema.js";
+import { hasReplicationFeatures, validateExperiment } from "./validator.js";
 
 export interface HydrateOptions {
   readonly engineVersion?: string;
@@ -34,13 +45,22 @@ export type HydratedNodeComponent =
   | ClientWorkloadComponent
   | LoadBalancerComponent
   | ApplicationServerComponent
-  | DatabaseComponent;
+  | DatabaseComponent
+  | ReplicatedPrimaryComponent
+  | ReplicatedReplicaComponent;
+
+export interface CreateNodeComponentContext {
+  readonly linkDirectory: LinkDirectory;
+  readonly metrics: MetricsCollector;
+  readonly replicationMonitor?: ReplicationConsistencyMonitor | undefined;
+}
 
 export interface HydratedSimulation {
   readonly experiment: ExperimentDefinitionV1;
   readonly engine: SimulationEngine;
   readonly trace: TraceStore;
   readonly metrics: MetricsCollector;
+  readonly replicationMonitor?: ReplicationConsistencyMonitor | undefined;
   readonly links: Map<string, BidirectionalNetworkLinkComponent>;
   readonly nodes: Map<string, HydratedNodeComponent>;
   readonly linkDirectory: LinkDirectory;
@@ -90,6 +110,114 @@ function buildTermination(def: ExperimentDefinitionV1): TerminationCondition {
 }
 
 /**
+ * Constructs a validated runtime SimulationComponent for any declarative ExperimentNode kind.
+ */
+export function createNodeComponent(
+  nodeDef: ExperimentNode,
+  context: CreateNodeComponentContext
+): HydratedNodeComponent {
+  switch (nodeDef.kind) {
+    case "client":
+      return new ClientWorkloadComponent({
+        id: nodeDef.id,
+        targetId: nodeDef.config.targetId,
+        arrivalPattern: nodeDef.config.arrivalPattern,
+        rateRps: nodeDef.config.rateRps,
+        burstConfig: nodeDef.config.burstConfig,
+        maxRequests: nodeDef.config.maxRequests,
+        requestTimeoutMs: nodeDef.config.requestTimeoutMs,
+        readRatio: nodeDef.config.readRatio,
+        keySpaceSize: nodeDef.config.keySpaceSize,
+        sessionCount: nodeDef.config.sessionCount,
+        operationConsistency: nodeDef.config.operationConsistency,
+        links: context.linkDirectory,
+        metricsSink: context.metrics,
+        ...(context.replicationMonitor ? { replicationSink: context.replicationMonitor } : {})
+      });
+    case "load_balancer":
+      return new LoadBalancerComponent({
+        id: nodeDef.id,
+        targets: nodeDef.config.targets,
+        routingPolicy: nodeDef.config.routingPolicy,
+        healthCheck: nodeDef.config.healthCheck,
+        noHealthyBackendPolicy: nodeDef.config.noHealthyBackendPolicy,
+        links: context.linkDirectory,
+        metricsSink: context.metrics
+      });
+    case "app_server":
+      return new ApplicationServerComponent({
+        id: nodeDef.id,
+        serviceTimeMs: nodeDef.config.serviceTimeMs,
+        serviceJitterMs: nodeDef.config.serviceJitterMs,
+        maxConcurrency: nodeDef.config.maxConcurrency,
+        maxQueueDepth: nodeDef.config.maxQueueDepth,
+        downstreamTargetId: nodeDef.config.downstreamTargetId,
+        downstreamTimeoutMs: nodeDef.config.downstreamTimeoutMs,
+        downstreamWriteTargetId: nodeDef.config.downstreamWriteTargetId,
+        downstreamReadTargets: nodeDef.config.downstreamReadTargets,
+        readRoutingPolicy: nodeDef.config.readRoutingPolicy,
+        links: context.linkDirectory,
+        metricsSink: context.metrics
+      });
+    case "database":
+      return new DatabaseComponent({
+        id: nodeDef.id,
+        readLatencyMs: nodeDef.config.readLatencyMs,
+        writeLatencyMs: nodeDef.config.writeLatencyMs,
+        latencyJitterMs: nodeDef.config.latencyJitterMs,
+        maxConnections: nodeDef.config.maxConnections,
+        maxQueueDepth: nodeDef.config.maxQueueDepth,
+        links: context.linkDirectory,
+        metricsSink: context.metrics
+      });
+    case "replicated_primary":
+      return new ReplicatedPrimaryComponent({
+        id: nodeDef.id,
+        replicaIds: nodeDef.config.replicaIds,
+        replicationMode: nodeDef.config.replicationMode,
+        writeAckPolicy: nodeDef.config.writeAckPolicy,
+        requiredSyncReplicas: nodeDef.config.requiredSyncReplicas,
+        standbyAckStage: nodeDef.config.standbyAckStage,
+        writeAckTimeoutMs: nodeDef.config.writeAckTimeoutMs,
+        writeTimeoutBehavior: nodeDef.config.writeTimeoutBehavior as WriteTimeoutBehavior,
+        crashDurabilityMode: nodeDef.config.crashDurabilityMode,
+        recoveryPolicy: nodeDef.config.recoveryPolicy as PrimaryRecoveryPolicy,
+        readLatencyMs: nodeDef.config.readLatencyMs,
+        writeLatencyMs: nodeDef.config.writeLatencyMs,
+        latencyJitterMs: nodeDef.config.latencyJitterMs,
+        maxConnections: nodeDef.config.maxConnections,
+        maxQueueDepth: nodeDef.config.maxQueueDepth,
+        replicationDelayMs: nodeDef.config.replicationDelayMs,
+        replicationBatchSize: nodeDef.config.replicationBatchSize,
+        catchupIntervalMs: nodeDef.config.catchupIntervalMs,
+        maxLogEntries: nodeDef.config.maxLogEntries,
+        walFlushIntervalMs: nodeDef.config.walFlushIntervalMs,
+        links: context.linkDirectory,
+        metricsSink: context.metrics,
+        monitor: context.replicationMonitor
+      });
+    case "replicated_replica":
+      return new ReplicatedReplicaComponent({
+        id: nodeDef.id,
+        primaryId: nodeDef.config.primaryId,
+        applyLatencyMs: nodeDef.config.applyLatencyMs,
+        applyJitterMs: nodeDef.config.applyJitterMs,
+        readLatencyMs: nodeDef.config.readLatencyMs,
+        maxConnections: nodeDef.config.maxConnections,
+        maxQueueDepth: nodeDef.config.maxQueueDepth,
+        maxOutOfOrderBuffer: nodeDef.config.maxOutOfOrderBuffer,
+        crashPersistence: nodeDef.config.crashPersistence,
+        defaultReadConsistency: nodeDef.config.defaultReadConsistency,
+        consistencyViolationBehavior: nodeDef.config.consistencyViolationBehavior,
+        waitForLsnTimeoutMs: nodeDef.config.waitForLsnTimeoutMs,
+        links: context.linkDirectory,
+        metricsSink: context.metrics,
+        monitor: context.replicationMonitor
+      });
+  }
+}
+
+/**
  * Validates and deterministically compiles an ExperimentDefinitionV1 into a runnable SimulationEngine bundle.
  */
 export function hydrateExperiment(
@@ -136,6 +264,14 @@ export function hydrateExperiment(
     metricsHook: metrics
   });
 
+  const replicationMonitor =
+    def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_1 || hasReplicationFeatures(def)
+      ? new ReplicationConsistencyMonitor()
+      : undefined;
+  if (replicationMonitor) {
+    engine.registerComponent(replicationMonitor);
+  }
+
   const linkDirectory = new LinkDirectory();
   const links = new Map<string, BidirectionalNetworkLinkComponent>();
   const nodes = new Map<string, HydratedNodeComponent>();
@@ -154,59 +290,11 @@ export function hydrateExperiment(
   }
 
   for (const nodeDef of def.nodes) {
-    let comp: HydratedNodeComponent;
-    switch (nodeDef.kind) {
-      case "client":
-        comp = new ClientWorkloadComponent({
-          id: nodeDef.id,
-          targetId: nodeDef.config.targetId,
-          arrivalPattern: nodeDef.config.arrivalPattern,
-          rateRps: nodeDef.config.rateRps,
-          burstConfig: nodeDef.config.burstConfig,
-          maxRequests: nodeDef.config.maxRequests,
-          requestTimeoutMs: nodeDef.config.requestTimeoutMs,
-          readRatio: nodeDef.config.readRatio,
-          links: linkDirectory,
-          metricsSink: metrics
-        });
-        break;
-      case "load_balancer":
-        comp = new LoadBalancerComponent({
-          id: nodeDef.id,
-          targets: nodeDef.config.targets,
-          routingPolicy: nodeDef.config.routingPolicy,
-          healthCheck: nodeDef.config.healthCheck,
-          noHealthyBackendPolicy: nodeDef.config.noHealthyBackendPolicy,
-          links: linkDirectory,
-          metricsSink: metrics
-        });
-        break;
-      case "app_server":
-        comp = new ApplicationServerComponent({
-          id: nodeDef.id,
-          serviceTimeMs: nodeDef.config.serviceTimeMs,
-          serviceJitterMs: nodeDef.config.serviceJitterMs,
-          maxConcurrency: nodeDef.config.maxConcurrency,
-          maxQueueDepth: nodeDef.config.maxQueueDepth,
-          downstreamTargetId: nodeDef.config.downstreamTargetId,
-          downstreamTimeoutMs: nodeDef.config.downstreamTimeoutMs,
-          links: linkDirectory,
-          metricsSink: metrics
-        });
-        break;
-      case "database":
-        comp = new DatabaseComponent({
-          id: nodeDef.id,
-          readLatencyMs: nodeDef.config.readLatencyMs,
-          writeLatencyMs: nodeDef.config.writeLatencyMs,
-          latencyJitterMs: nodeDef.config.latencyJitterMs,
-          maxConnections: nodeDef.config.maxConnections,
-          maxQueueDepth: nodeDef.config.maxQueueDepth,
-          links: linkDirectory,
-          metricsSink: metrics
-        });
-        break;
-    }
+    const comp = createNodeComponent(nodeDef, {
+      linkDirectory,
+      metrics,
+      replicationMonitor
+    });
     nodes.set(comp.id, comp);
     engine.registerComponent(comp);
   }
@@ -219,6 +307,7 @@ export function hydrateExperiment(
     engine,
     trace,
     metrics,
+    ...(replicationMonitor ? { replicationMonitor } : {}),
     links,
     nodes,
     linkDirectory,

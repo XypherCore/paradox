@@ -1,11 +1,20 @@
+import type { AppReadRoutingPolicy, ReplicationConsistencyMode } from "@paradox/components";
 import type { RunStatus, SimTimeUs, SimulationSnapshot, SnapshotIntegrity } from "@paradox/core";
 import type { FaultDirection } from "@paradox/faults";
 import type { MetricsSnapshot } from "@paradox/metrics";
 import type {
+  ConsistencyViolationBehavior,
+  ReplicationConsistencySummary,
+  ReplicationMode,
+  StandbyAckStage,
+  WriteAckPolicy
+} from "@paradox/protocols";
+import type {
   ExperimentDefinitionV1,
   ExperimentLink,
   ExperimentNode,
-  ExperimentScheduledFault
+  ExperimentScheduledFault,
+  ExperimentSchemaVersion
 } from "@paradox/schema";
 import type { TraceEvent, TraceOverflowPolicy } from "@paradox/trace";
 
@@ -46,6 +55,7 @@ export type BranchMutation =
       readonly serviceTimeMs?: number;
       readonly serviceJitterMs?: number;
       readonly downstreamTargetId?: string;
+      readonly clearDownstreamTarget?: boolean;
       readonly downstreamTimeoutMs?: number;
       readonly readLatencyMs?: number;
       readonly writeLatencyMs?: number;
@@ -115,6 +125,26 @@ export type BranchMutation =
   | {
       readonly kind: "REMOVE_LINK";
       readonly targetId: string;
+    }
+  | {
+      readonly kind: "UPDATE_REPLICATION_POLICY";
+      readonly targetId: string;
+      readonly replicationMode?: ReplicationMode;
+      readonly writeAckPolicy?: WriteAckPolicy;
+      readonly requiredSyncReplicas?: number;
+      readonly standbyAckStage?: StandbyAckStage;
+      readonly writeAckTimeoutMs?: number;
+      readonly replicationDelayMs?: number;
+    }
+  | {
+      readonly kind: "UPDATE_READ_CONSISTENCY";
+      readonly targetId: string;
+      readonly defaultReadConsistency?: ReplicationConsistencyMode;
+      readonly consistencyViolationBehavior?: ConsistencyViolationBehavior;
+      readonly operationConsistency?: ReplicationConsistencyMode;
+      readonly readRoutingPolicy?: AppReadRoutingPolicy;
+      readonly downstreamWriteTargetId?: string;
+      readonly downstreamReadTargets?: readonly string[];
     };
 
 export interface BranchMutationRecord {
@@ -128,7 +158,7 @@ export interface BranchMutationRecord {
 export interface SimulationSnapshotV2 {
   readonly snapshotFormatVersion: 2;
   readonly engineVersion: string;
-  readonly experimentSchemaVersion: "1.0.0";
+  readonly experimentSchemaVersion: ExperimentSchemaVersion;
   readonly integrity: SnapshotIntegrity;
   readonly identity: {
     readonly experimentId: string;
@@ -197,6 +227,8 @@ export interface BranchOutcomeSummary {
   readonly eventsProcessed: number;
   readonly canonicalStateHash: string;
   readonly metrics: MetricsSnapshot;
+  readonly replicationSummary?: ReplicationConsistencySummary;
+  readonly maxReplicaLagEntries?: number;
 }
 
 export interface ExperimentBranch {

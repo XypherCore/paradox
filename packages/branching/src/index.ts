@@ -27,6 +27,8 @@ export {
   type BranchComparisonReport,
   type BranchComparisonSession,
   type BranchComparisonWarning,
+  type BranchReplicationComparison,
+  type BranchReplicationEntry,
   type CompareBranchesInput,
   type ComparisonMetricSummary,
   type ComparisonObservationWindow,
@@ -68,5 +70,5 @@ export {
 
 export const BRANCHING_PACKAGE_INFO = {
   packageName: "@paradox/branching",
-  version: "0.2.0"
+  version: "0.3.0"
 } as const;

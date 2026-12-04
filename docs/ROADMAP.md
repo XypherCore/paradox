@@ -20,7 +20,7 @@ All implementation phases are organized strictly under their parent **product ve
 ## Version `v0.1.0` — Public Technical Preview (`release/v0.1.0`)
 
 ### Phase P1.1 — Workspace Scaffold & Runtime Toolchain Verification
-1. **Objective:** Initialize the `pnpm` monorepo and empirically verify actual clean install, compilation, linting, bundling, and test runner execution for `typescript@6.0.2`, `pnpm@12.24.0`, and `eslint@10.11.0` (or documented `9.x` fallback).
+1. **Objective:** Initialize the `pnpm` monorepo and empirically verify actual clean install, compilation, linting, bundling, and test runner execution for `typescript@6.0.2`, `pnpm@12.23.0`, and `eslint@10.16.0` (verified cleanly over `9.x` fallback).
 2. **Required Deliverables:** Root `package.json` (`"private": true`, `packageManager`), `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `tsconfig.base.json` (no `baseUrl`, explicit `types`), `eslint.config.mjs`, `vitest.workspace.ts`, and empty package manifests for `core`, `trace`, `metrics`, `faults`, `schema`, `components`, `labs`, `studio`.
 3. **Dependencies:** Merged `v0.0.1` documentation; Corepack `0.34.5` + Node `>=22.12.0` (`24.12.0`).
 4. **Technical Risks:** Third-party ESLint plugins (e.g., `eslint-plugin-react-hooks`) rejecting `eslint@10.11.0` or `typescript@6.0.2` peer ranges; Vite 8 / Vitest 5 / `@vitest/web-worker` worker bundling quirks under strict TS.
@@ -133,28 +133,52 @@ All implementation phases are organized strictly under their parent **product ve
 
 ---
 
-## Version `v0.3.0` — Replication and Consistency (`release/v0.3.0`)
+## Version `v0.3.0` — Replication and Consistency (`release/v0.3.0` — Complete)
 
-### Scheduled Pre-Phase Optimization Task (Carried from `v0.2.0` Audit)
-- **Incremental / Sliced Comparison Trace Digest:** Refactor `createBranchComparisonSession`'s final report assembly so `computeTraceEventsDigest` hashes stitched traces cooperatively across `<= 8 ms` worker slices instead of executing a single synchronous pure-JS SHA-256 pass at completion (`~1.46s` observed on dual ~1,000-request traces).
+### Phase P3.1 — Baseline Hardening, Bug Fixes & Digest Remediation
+1. **Objective:** Remediate the synchronous comparison digest bottleneck and audited `v0.2.0` defects, align version/schema compatibility boundaries (`>=0.1.0 <0.4.0`), and establish an audit-clean `release/v0.3.0` baseline before introducing `@paradox/protocols`.
+2. **Required Deliverables:** Streaming `IncrementalSha256` (`@paradox/core`) verified against NIST FIPS 180-4 vectors and chunk splits, cooperative sliced `createIncrementalTraceDigestRunner` (`@paradox/trace`) + sliced comparison hashing/divergence scanning (`@paradox/branching`), snapshot canonical hash reuse (`snapshot-v2.ts`), fixes for `ImportExportModal`, `BranchCompareTab` (`* 100`), `EventStreamTab`, `FaultInjectionPanel`, `REMOVE_NODE` future command purge, `UPDATE_NODE_PROCESSING` downstream clearing, IndexedDB incompatible-workspace preservation, and updated ADRs/docs.
+3. **Dependencies:** `v0.2.0` merged & tagged on `main` (`497bac3`).
+4. **Technical Risks:** Incremental UTF-8/SHA-256 state divergence on multi-byte Unicode or empty inputs; double-hashing regressions in comparison workers; breaking load/visibility of legacy `v0.1.0`/`v0.2.0` definitions or silently purging incompatible saved `v0.2.0` workspaces.
+5. **Acceptance Criteria:** `IncrementalSha256` matches NIST FIPS 180-4 and `sha256Hex` identically across chunk boundaries; synchronous `compareBranches` and sliced `createBranchComparisonSession` remain bit-identical while yielding across cooperative ~8 ms target slices; all audited `v0.2.0` defects have passing regression tests.
+6. **Automated Verification Requirements:** `pnpm install --frozen-lockfile --offline`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`.
+7. **Explicit Non-Goals:** Adding `@paradox/protocols` replication components, modifying schema `"1.1.0"`, or touching CI workflows in P3.1.
 
-### Phase P3.1 — `@paradox/protocols` Package Foundation & Primary-Replica Model
-1. **Objective:** Introduce `@paradox/protocols` with formal protocol documentation/invariant contracts and implement Primary-Replica replication (`ASYNC` and `SEMI_SYNC`) over real bidirectional network links.
-2. **Required Deliverables:** `@paradox/protocols` workspace package, `ProtocolDoc` + `InvariantCheck` framework, `ReplicatedDatabaseGroup` (`Primary` + `Replica` nodes with monotonic LSN/version log, replication stream over bidirectional links, configurable `replicationMode: 'ASYNC' | 'SEMI_SYNC'`).
-3. **Dependencies:** `v0.2.0` merged on `main`.
-4. **Technical Risks:** Mixing abstract replication logic with commercial DB claims (must explicitly document abstractions); failing to route replication traffic through real `BidirectionalNetworkLink`s so partitions bypass lag.
-5. **Acceptance Criteria:** Replication traffic traverses configured links with real latency/loss/directional partitions; Primary crash before async replication visibly loses unshipped writes while semi-sync ack protects confirmed writes up to configured ack quorum.
-6. **Automated Verification Requirements:** Vitest replication unit & directional-partition tests verifying LSN tracking and ack semantics.
-7. **Explicit Non-Goals:** Multi-primary conflict resolution, Raft/Paxos leader election (`v0.5.0`).
+### Phase P3.2 — `@paradox/protocols` Package Foundation & Primary-Replica Engine
+1. **Objective:** Introduce `@paradox/protocols` as Layer 3 tenth workspace package (`components -> protocols -> schema -> branching -> labs -> studio`) with primary-replica replication state machines (`ASYNC`, `SEMI_SYNC`), epoch identity `(epoch, lsn)`, log reconciliation, `DURABLE_WAL`/`VOLATILE_TAIL_LOSS` recovery, Option A `RETURN_TIMEOUT_KEEP_LOCAL`, and invariant detectors.
+2. **Required Deliverables:** `@paradox/protocols`, `ProtocolDoc`, primary/replica state machines routing over real `BidirectionalNetworkLink`s, stale-message & contradictory mode/ack rejection, and adversarial Vitest protocol suite.
+3. **Dependencies:** Phase P3.1 review approval.
+4. **Technical Risks:** Mixing epoch log identities on divergent tails; conflating `LOG_RECEIVED` with durable persistence; bypassing network links or claiming linearizability.
+5. **Acceptance Criteria:** Replication traverses real links, preserves `(epoch, lsn)` uniqueness, enforces ack policies honestly, and passes adversarial partition/crash/rejoin matrix.
+6. **Automated Verification Requirements:** Protocol unit & adversarial fault-matrix Vitest suites.
+7. **Explicit Non-Goals:** Schema `"1.1.0"` UI wiring, multi-primary CRDTs, Raft/Paxos consensus (`v0.5.0`).
 
-### Phase P3.2 — Consistency Models, Invariant Suite & Replication Labs
-1. **Objective:** Implement explicit read-routing consistency modes (eventual replica reads vs primary-routed strong reads / read-your-writes session tokens), automated consistency invariant assertions, and reference labs + Studio replication telemetry.
-2. **Required Deliverables:** Consistency policy models, automated invariant checks (`StaleReadDetector`, `ReadYourWritesChecker`, `UnreplicatedWriteLossChecker`), Studio replica lag/LSN badges, and 2 reference replication labs.
-3. **Dependencies:** Phase P3.1.
-4. **Technical Risks:** Misrepresenting eventual consistency timing guarantees; UI clutter displaying LSN/lag metrics.
-5. **Acceptance Criteria:** Reference labs deterministically reproduce stale reads under async lag/partitions and prove strong/read-your-writes modes avoid stale values (with explicit latency/availability trade-off).
-6. **Automated Verification Requirements:** Protocol invariant property tests + Playwright E2E replication lab verification.
-7. **Explicit Non-Goals:** Linearizable consensus across arbitrary failovers (`v0.5.0`).
+### Phase P3.3 — Schema `"1.1.0"`, Hydrator, Snapshot Integration & Branching Support
+1. **Objective:** Add Schema `"1.1.0"` validation & replication hydration while keeping `"1.0.0"` intact, preserve complete replication state across `SimulationSnapshotV2` checkpoints, and enforce branch mutation rules without retroactive durability fabrication.
+2. **Required Deliverables:** `"1.0.0"` + `"1.1.0"` validator/hydrator, replication state snapshot/restore parity, and replication branch mutation guards/tests.
+3. **Dependencies:** Phase P3.2.
+4. **Technical Risks:** Schema `"1.0.0"` regressions or missing timers/watermarks/epochs inside snapshots.
+5. **Acceptance Criteria:** Checkpointing mid-replication matches uninterrupted runs bit-for-bit; `"1.0.0"` Genesis/Divergence tests remain green.
+6. **Automated Verification Requirements:** Schema negative/migration tests, checkpoint replay parity tests, mutation invariant tests.
+7. **Explicit Non-Goals:** Consistency routing UX & labs (Phase P3.4) or Studio UI/CI (Phase P3.5).
+
+### Phase P3.4 — Consistency Models, Verification Invariants & Reference Labs
+1. **Objective:** Implement explicit read-routing & session consistency models (`EVENTUAL`, `READ_YOUR_WRITES`, `MONOTONIC_READS`, `PRIMARY_ROUTED`), distinguish expected stale reads vs session anomalies vs enforced violations, specify concurrent same-session ordering, and publish deterministic replication reference labs.
+2. **Required Deliverables:** Session consistency tracker & invariant detectors, 2–3 reference replication labs with counterexamples and honest limitations, and worker/Node parity proof.
+3. **Dependencies:** Phase P3.3.
+4. **Technical Risks:** Overclaiming linearizability or misclassifying expected async staleness as a bug.
+5. **Acceptance Criteria:** Reference labs deterministically expose async stale reads, primary crash tail loss vs semi-sync/durable guarantees, and session watermark enforcement across Node & Web Worker.
+6. **Automated Verification Requirements:** Consistency property/invariant tests, concurrent session ordering tests, and worker parity suite.
+7. **Explicit Non-Goals:** Multi-leader consensus (`v0.5.0`).
+
+### Phase P3.5 — Reference Labs, Expanded Studio E2E, GitHub Actions CI, Open-Source Readiness & Release Gate (`Complete`)
+1. **Objective:** Add 7 deterministic replication reference labs (`05`–`11`), expand Playwright Chromium E2E checks across replication UI & counterfactual comparison, configure pinned `$0` GitHub Actions CI + root `SECURITY.md`, verify frozen-lockfile builds/licenses/secrets/`sourcemap: false`, and publish `VERIFICATION_REPORT_v0.3.0.md` and `OPEN_SOURCE_READINESS_v0.3.0.md`.
+2. **Required Deliverables:** `@paradox/labs` scenarios `05`–`11` + adversarial/scale tests, expanded Playwright E2E journeys (`14` specs), `.github/workflows/ci.yml`, `SECURITY.md`, `docs/REPLICATION_CONSISTENCY_SPEC.md`, `docs/OPEN_SOURCE_READINESS_v0.3.0.md`, and `docs/VERIFICATION_REPORT_v0.3.0.md`.
+3. **Dependencies:** Phase P3.4.
+4. **Technical Risks:** Unbounded bundle bloat, CI action pinning drift, CSP/worker violations, or fabricated replication UI indicators.
+5. **Acceptance Criteria:** Clean full build/typecheck/lint/unit/Chromium E2E (`0` CSP/network errors), zero unpinned CI actions, `$0` CI/hosting verified.
+6. **Automated Verification Requirements:** Full Vitest, Playwright E2E, CSP security checks, clean frozen-lockfile install, license & secret scan.
+7. **Explicit Non-Goals:** Consensus (`v0.5.0`), OSS `LICENSE`, or merging without maintainer approval.
 
 ---
 

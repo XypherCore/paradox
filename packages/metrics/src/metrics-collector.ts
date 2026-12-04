@@ -253,6 +253,7 @@ export class MetricsCollector implements MetricsHook {
 
   public sample(atTimeUs: SimTimeUs): void {
     this.advanceClock(atTimeUs);
+    this.trimWindowQueues(atTimeUs);
     const snap = this.getSummary(atTimeUs);
     const compList = Object.values(snap.components);
     let totalQueueDepth = 0;
@@ -294,15 +295,25 @@ export class MetricsCollector implements MetricsHook {
   }
 
   public getSummary(atTimeUs: SimTimeUs = this.currentTimeUs): MetricsSnapshot {
-    this.advanceClock(atTimeUs);
-    this.trimWindowQueues(atTimeUs);
-
     const effectiveWindowUs = Math.min(atTimeUs, this.windowUs);
     const windowSeconds = effectiveWindowUs / 1_000_000;
     const totalSeconds = atTimeUs / 1_000_000;
+    const cutoffUs = atTimeUs - this.windowUs;
 
-    const completedInWindow = this.recentCompletedUs.length - this.recentCompletedHead;
-    const failedInWindow = this.recentFailedUs.length - this.recentFailedHead;
+    let completedHead = this.recentCompletedHead;
+    while (
+      completedHead < this.recentCompletedUs.length &&
+      this.recentCompletedUs[completedHead]! <= cutoffUs
+    ) {
+      completedHead += 1;
+    }
+    let failedHead = this.recentFailedHead;
+    while (failedHead < this.recentFailedUs.length && this.recentFailedUs[failedHead]! <= cutoffUs) {
+      failedHead += 1;
+    }
+
+    const completedInWindow = this.recentCompletedUs.length - completedHead;
+    const failedInWindow = this.recentFailedUs.length - failedHead;
 
     const sortedLatencies = [...this.completedLatenciesUs].sort((a, b) => a - b);
     const completedLatency: LatencySummary = {

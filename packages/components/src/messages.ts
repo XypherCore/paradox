@@ -1,6 +1,50 @@
-import { ParadoxError, deepCloneJson, type SimTimeUs, type SimulationContext } from "@paradox/core";
+import { ParadoxError, assertSafeJsonStructure, deepCloneJson, type SimTimeUs, type SimulationContext } from "@paradox/core";
 
 export type OperationKind = "READ" | "WRITE";
+
+export type ReplicationConsistencyMode =
+  | "EVENTUAL"
+  | "MONOTONIC_READS"
+  | "READ_YOUR_WRITES"
+  | "PRIMARY_LOCAL_READ";
+
+export interface ReplicationLogEntryMeta {
+  readonly epoch: number;
+  readonly lsn: number;
+  readonly key: string;
+  readonly value: string;
+  readonly writtenAtUs: SimTimeUs;
+}
+
+export interface ReplicationEnvelopeMeta {
+  readonly key?: string | undefined;
+  readonly value?: string | undefined;
+  readonly epoch?: number | undefined;
+  readonly lsn?: number | undefined;
+  readonly prevEpoch?: number | undefined;
+  readonly prevLsn?: number | undefined;
+  readonly version?: number | undefined;
+  readonly sessionId?: string | undefined;
+  readonly clientRequestSeq?: number | undefined;
+  readonly minWriteEpoch?: number | undefined;
+  readonly minWriteLsn?: number | undefined;
+  readonly minReadEpoch?: number | undefined;
+  readonly minReadLsn?: number | undefined;
+  readonly consistency?: ReplicationConsistencyMode | undefined;
+  readonly replicaId?: string | undefined;
+  readonly receivedEpoch?: number | undefined;
+  readonly receivedLsn?: number | undefined;
+  readonly appliedEpoch?: number | undefined;
+  readonly appliedLsn?: number | undefined;
+  readonly durable?: boolean | undefined;
+  readonly acked?: boolean | undefined;
+  readonly ackStage?: "LOG_RECEIVED" | "APPLIED" | undefined;
+  readonly entries?: readonly ReplicationLogEntryMeta[] | undefined;
+  readonly expectedLsn?: number | undefined;
+  readonly mismatch?: boolean | undefined;
+  readonly staleRejected?: boolean | undefined;
+  readonly uncertainTimeout?: boolean | undefined;
+}
 
 export type MessageKind =
   | "CLIENT_REQUEST"
@@ -8,7 +52,12 @@ export type MessageKind =
   | "DB_REQUEST"
   | "DB_RESPONSE"
   | "HEALTH_PROBE"
-  | "HEALTH_PROBE_ACK";
+  | "HEALTH_PROBE_ACK"
+  | "REPL_APPEND_REQ"
+  | "REPL_APPEND_ACK"
+  | "REPL_NACK_GAP"
+  | "REPL_FORWARD_READ"
+  | "REPL_FORWARD_RESP";
 
 export interface NetworkEnvelope {
   readonly messageId: string;
@@ -21,7 +70,35 @@ export interface NetworkEnvelope {
   readonly correlationTag?: string | undefined;
   readonly ok?: boolean | undefined;
   readonly failureReason?: string | undefined;
+  readonly meta?: ReplicationEnvelopeMeta | undefined;
   readonly causalParentEventId: string | null;
+}
+
+export interface ClientReplicationObservation {
+  readonly clientId: string;
+  readonly requestId: string;
+  readonly operation: OperationKind;
+  readonly sessionId: string;
+  readonly key: string;
+  readonly clientRequestSeq: number;
+  readonly consistency: ReplicationConsistencyMode;
+  readonly sentAtUs: SimTimeUs;
+  readonly respondedAtUs: SimTimeUs;
+  readonly ok: boolean;
+  readonly failureReason?: string | undefined;
+  readonly requiredMinWriteEpoch: number;
+  readonly requiredMinWriteLsn: number;
+  readonly requiredMinReadEpoch: number;
+  readonly requiredMinReadLsn: number;
+  readonly observedEpoch?: number | undefined;
+  readonly observedLsn?: number | undefined;
+  readonly observedValue?: string | undefined;
+  readonly servedByNodeId?: string | undefined;
+  readonly uncertainTimeout?: boolean | undefined;
+}
+
+export interface ClientReplicationSink {
+  recordClientResponse?(observation: ClientReplicationObservation, ctx: SimulationContext): void;
 }
 
 export interface SimulationMetricsSink {
@@ -45,7 +122,13 @@ export interface SimulationMetricsSink {
 
 export interface NodeTelemetrySnapshot {
   readonly id: string;
-  readonly kind: "client" | "load_balancer" | "app_server" | "database";
+  readonly kind:
+    | "client"
+    | "load_balancer"
+    | "app_server"
+    | "database"
+    | "replicated_primary"
+    | "replicated_replica";
   readonly availability: "HEALTHY" | "CRASHED";
   readonly activeSlots: number;
   readonly maxSlots: number;
@@ -126,7 +209,12 @@ const VALID_MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "DB_REQUEST",
   "DB_RESPONSE",
   "HEALTH_PROBE",
-  "HEALTH_PROBE_ACK"
+  "HEALTH_PROBE_ACK",
+  "REPL_APPEND_REQ",
+  "REPL_APPEND_ACK",
+  "REPL_NACK_GAP",
+  "REPL_FORWARD_READ",
+  "REPL_FORWARD_RESP"
 ]);
 
 /**
@@ -137,6 +225,9 @@ export function cloneAndValidateEnvelope(raw: unknown, componentLabel: string): 
     throw new ParadoxError("INVALID_STATE", `Malformed NetworkEnvelope in snapshot for ${componentLabel}`);
   }
   const env = deepCloneJson(raw) as Partial<NetworkEnvelope>;
+  if (env.meta !== undefined) {
+    assertSafeJsonStructure(env.meta);
+  }
   if (
     typeof env.messageId !== "string" ||
     env.messageId.length === 0 ||
@@ -169,7 +260,10 @@ export function sendOverLink(
     const isReplyPacket =
       envelope.kind === "CLIENT_RESPONSE" ||
       envelope.kind === "DB_RESPONSE" ||
-      envelope.kind === "HEALTH_PROBE_ACK";
+      envelope.kind === "HEALTH_PROBE_ACK" ||
+      envelope.kind === "REPL_APPEND_ACK" ||
+      envelope.kind === "REPL_NACK_GAP" ||
+      envelope.kind === "REPL_FORWARD_RESP";
     if (
       links.wasRemoved(envelope.sourceNodeId, envelope.targetNodeId) ||
       isReplyPacket ||

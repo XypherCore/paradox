@@ -34,6 +34,7 @@ export function TopologyCanvas() {
   const selectedNodeId = useStudioStore((s) => s.selectedNodeId);
   const selectedLinkId = useStudioStore((s) => s.selectedLinkId);
   const canonicalStateHash = useStudioStore((s) => s.canonicalStateHash);
+  const replicationSummary = useStudioStore((s) => s.replicationSummary);
   const workerError = useStudioStore((s) => s.workerError);
   const lockNotice = useStudioStore((s) => s.lockNotice);
   const networkLockdownActive = useStudioStore((s) => s.networkLockdownActive);
@@ -76,10 +77,65 @@ export function TopologyCanvas() {
     return ids;
   }, [validation.issues]);
 
+  const expNodes = effectiveExperiment.nodes;
+  const expLinks = effectiveExperiment.links;
+
+  const replicaLagMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const nt of Object.values(nodeTelemetryById)) {
+      if (nt.kind !== "replicated_primary" || !nt.extra) continue;
+      const replicas: unknown = nt.extra.replicas;
+      if (!Array.isArray(replicas)) continue;
+      for (const item of replicas) {
+        if (item && typeof item === "object") {
+          const rec = item as Readonly<Record<string, unknown>>;
+          const rId = rec.replicaId;
+          const lag = rec.lagEntries;
+          if (typeof rId === "string" && typeof lag === "number") {
+            map.set(rId, lag);
+          }
+        }
+      }
+    }
+    return map;
+  }, [nodeTelemetryById]);
+
+  const hasConsistencyViolation = Boolean(
+    replicationSummary &&
+      (replicationSummary.ackedWritesLost > 0 ||
+        replicationSummary.enforcedViolations.readYourWrites > 0 ||
+        replicationSummary.enforcedViolations.monotonicReads > 0 ||
+        replicationSummary.enforcedViolations.primaryLocalRead > 0 ||
+        replicationSummary.enforcedViolations.consistentPrefix > 0)
+  );
+
+  const nodeKindById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const n of expNodes) {
+      map.set(n.id, n.kind);
+    }
+    return map;
+  }, [expNodes]);
+
+  const primaryModeById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const n of expNodes) {
+      if (n.kind === "replicated_primary") {
+        map.set(n.id, n.config.replicationMode);
+      }
+    }
+    return map;
+  }, [expNodes]);
+
   const baseNodes: InfraFlowNode[] = useMemo(
     () =>
-      effectiveExperiment.nodes.map((nodeDef) => {
+      expNodes.map((nodeDef) => {
         const measured = measuredMap[nodeDef.id];
+        const replicaLagEntries =
+          nodeDef.kind === "replicated_replica" ? replicaLagMap.get(nodeDef.id) : undefined;
+        const showConsistencyAlert =
+          (nodeDef.kind === "replicated_primary" || nodeDef.kind === "replicated_replica") &&
+          hasConsistencyViolation;
         return {
           id: nodeDef.id,
           type: "infraNode",
@@ -91,11 +147,23 @@ export function TopologyCanvas() {
             nodeDef,
             telemetry: nodeTelemetryById[nodeDef.id],
             hasErrorIssue: errorEntityIds.has(nodeDef.id),
-            isMutated: mutatedIds.has(nodeDef.id)
+            isMutated: mutatedIds.has(nodeDef.id),
+            ...(replicaLagEntries !== undefined ? { replicaLagEntries } : {}),
+            ...(showConsistencyAlert ? { hasConsistencyViolation: true } : {})
           }
         };
       }),
-    [effectiveExperiment.nodes, measuredMap, selectedNodeId, isEditable, nodeTelemetryById, errorEntityIds, mutatedIds]
+    [
+      expNodes,
+      measuredMap,
+      selectedNodeId,
+      isEditable,
+      nodeTelemetryById,
+      errorEntityIds,
+      mutatedIds,
+      replicaLagMap,
+      hasConsistencyViolation
+    ]
   );
 
   const nodes: InfraFlowNode[] = useMemo(() => {
@@ -111,21 +179,52 @@ export function TopologyCanvas() {
 
   const edges: NetworkFlowEdge[] = useMemo(
     () =>
-      effectiveExperiment.links.map((linkDef) => ({
-        id: linkDef.id,
-        type: "networkLink",
-        source: linkDef.sourceId,
-        target: linkDef.targetId,
-        selected: selectedLinkId === linkDef.id,
-        data: {
-          linkDef,
-          telemetry: linkTelemetryById[linkDef.id],
-          virtualTimeUs,
-          isMutated: mutatedIds.has(linkDef.id),
-          onSelectLink: selectLink
+      expLinks.map((linkDef) => {
+        const srcKind = nodeKindById.get(linkDef.sourceId);
+        const tgtKind = nodeKindById.get(linkDef.targetId);
+        let replicationStreamLabel: string | undefined;
+        const primaryMode =
+          srcKind === "replicated_primary" && tgtKind === "replicated_replica"
+            ? primaryModeById.get(linkDef.sourceId)
+            : tgtKind === "replicated_primary" && srcKind === "replicated_replica"
+              ? primaryModeById.get(linkDef.targetId)
+              : undefined;
+        if (primaryMode) {
+          const replicaId =
+            srcKind === "replicated_replica" ? linkDef.sourceId : linkDef.targetId;
+          const lag = replicaLagMap.get(replicaId);
+          replicationStreamLabel =
+            lag !== undefined && lag > 0
+              ? `${primaryMode} · LAG ${String(lag)}`
+              : primaryMode;
         }
-      })),
-    [effectiveExperiment.links, selectedLinkId, linkTelemetryById, virtualTimeUs, mutatedIds, selectLink]
+        return {
+          id: linkDef.id,
+          type: "networkLink",
+          source: linkDef.sourceId,
+          target: linkDef.targetId,
+          selected: selectedLinkId === linkDef.id,
+          data: {
+            linkDef,
+            telemetry: linkTelemetryById[linkDef.id],
+            virtualTimeUs,
+            isMutated: mutatedIds.has(linkDef.id),
+            ...(replicationStreamLabel !== undefined ? { replicationStreamLabel } : {}),
+            onSelectLink: selectLink
+          }
+        };
+      }),
+    [
+      expLinks,
+      nodeKindById,
+      primaryModeById,
+      replicaLagMap,
+      selectedLinkId,
+      linkTelemetryById,
+      virtualTimeUs,
+      mutatedIds,
+      selectLink
+    ]
   );
 
   const handleNodesChange: OnNodesChange<InfraFlowNode> = useCallback(

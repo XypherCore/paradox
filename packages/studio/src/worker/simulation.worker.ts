@@ -13,6 +13,7 @@ import {
 } from "@paradox/branching";
 import { EventPriority, ParadoxError, asSimTimeUs, msToUs, type RunStatus, type SimTimeUs } from "@paradox/core";
 import { faultInputToExternalCommand } from "@paradox/faults";
+import { ReplicatedPrimaryComponent, ReplicatedReplicaComponent } from "@paradox/protocols";
 import { hydrateExperiment, type ExperimentDefinitionV1, type HydratedSimulation } from "@paradox/schema";
 import { TraceStore, type TraceEvent } from "@paradox/trace";
 import {
@@ -20,6 +21,8 @@ import {
   toCheckpointSummary,
   type FaultTimelineMarker,
   type PlaybackSpeed,
+  type ReplicationNodeDetailSnapshot,
+  type ReplicationTelemetryPoint,
   type SimulationTelemetrySnapshot,
   type WorkerCommand,
   type WorkerErrorInfo,
@@ -32,6 +35,10 @@ const NETWORK_LOCKDOWN_ACTIVE = applyWorkerNetworkLockdown();
 const SLICE_BUDGET_MS = 8;
 const TELEMETRY_INTERVAL_MS = 34; // <= 30 Hz UI update cadence
 const MAX_PACE_WAIT_MS = 33;
+const REPL_SAMPLE_INTERVAL_US = 50_000;
+const MAX_REPL_SERIES_POINTS = 240;
+const MAX_KV_PREVIEW_ENTRIES = 24;
+const MAX_OOO_PREVIEW_ENTRIES = 16;
 
 let baseExperiment: ExperimentDefinitionV1 | null = null;
 let activeEffectiveConfig: ExperimentDefinitionV1 | null = null;
@@ -47,6 +54,9 @@ let speedAnchorSimUs = 0;
 let autoCheckpointPolicy: AutoCheckpointPolicy = { mode: "OFF" };
 let lastAutoTimeUs: SimTimeUs = asSimTimeUs(0);
 let lastAutoEvents = 0;
+
+let replicationSeries: ReplicationTelemetryPoint[] = [];
+let lastReplicationSampleBucket = -1;
 
 let traceLineage = new TraceLineageStore();
 let checkpointManager = new CheckpointManager(traceLineage);
@@ -237,6 +247,99 @@ function collectFaultMarkers(): readonly FaultTimelineMarker[] {
   return markers;
 }
 
+function resetReplicationTelemetrySeries(): void {
+  replicationSeries = [];
+  lastReplicationSampleBucket = -1;
+}
+
+function sampleReplicationTelemetrySeries(nodeTelemetry?: ReturnType<HydratedSimulation["getNodeTelemetry"]>): void {
+  if (!hydrated?.replicationMonitor) {
+    resetReplicationTelemetrySeries();
+    return;
+  }
+
+  const virtualTimeUs = hydrated.engine.getVirtualTimeUs();
+  const status = hydrated.engine.getRunStatus();
+  const bucket = Math.floor(virtualTimeUs / REPL_SAMPLE_INTERVAL_US);
+  if (
+    replicationSeries.length > 0 &&
+    bucket <= lastReplicationSampleBucket &&
+    !isTerminalStatus(status)
+  ) {
+    return;
+  }
+
+  const nodesTel = nodeTelemetry ?? hydrated.getNodeTelemetry();
+  let maxLagEntries = 0;
+  for (const nt of nodesTel) {
+    if (nt.kind === "replicated_primary" && nt.extra && typeof nt.extra.maxLagEntries === "number") {
+      maxLagEntries = Math.max(maxLagEntries, nt.extra.maxLagEntries);
+    }
+  }
+
+  const summary = hydrated.replicationMonitor.getSummary();
+  const totalViolations =
+    summary.enforcedViolations.readYourWrites +
+    summary.enforcedViolations.monotonicReads +
+    summary.enforcedViolations.primaryLocalRead +
+    summary.enforcedViolations.consistentPrefix;
+
+  const point: ReplicationTelemetryPoint = {
+    timestampUs: virtualTimeUs,
+    maxLagEntries,
+    totalViolations,
+    expectedStaleReads: summary.expectedStaleReads,
+    ackedWritesLost: summary.ackedWritesLost
+  };
+
+  lastReplicationSampleBucket = bucket;
+  const lastPoint = replicationSeries[replicationSeries.length - 1];
+  if (lastPoint && lastPoint.timestampUs === virtualTimeUs) {
+    replicationSeries[replicationSeries.length - 1] = point;
+  } else {
+    replicationSeries.push(point);
+    if (replicationSeries.length > MAX_REPL_SERIES_POINTS) {
+      replicationSeries.splice(0, replicationSeries.length - MAX_REPL_SERIES_POINTS);
+    }
+  }
+}
+
+function collectReplicationNodeDetails(): Readonly<Record<string, ReplicationNodeDetailSnapshot>> {
+  if (!hydrated?.replicationMonitor) {
+    return {};
+  }
+  const details: Record<string, ReplicationNodeDetailSnapshot> = {};
+  for (const comp of hydrated.nodes.values()) {
+    if (comp instanceof ReplicatedPrimaryComponent) {
+      const snap = comp.snapshot();
+      const sortedKeys = Object.keys(snap.kv).sort();
+      details[comp.id] = {
+        kind: "replicated_primary",
+        kvEntries: sortedKeys.slice(0, MAX_KV_PREVIEW_ENTRIES).map((k) => snap.kv[k]!),
+        totalKvKeys: sortedKeys.length,
+        outOfOrderEntries: [],
+        outOfOrderCount: 0
+      };
+    } else if (comp instanceof ReplicatedReplicaComponent) {
+      const snap = comp.snapshot();
+      const sortedKeys = Object.keys(snap.kv).sort();
+      details[comp.id] = {
+        kind: "replicated_replica",
+        kvEntries: sortedKeys.slice(0, MAX_KV_PREVIEW_ENTRIES).map((k) => snap.kv[k]!),
+        totalKvKeys: sortedKeys.length,
+        outOfOrderEntries: snap.outOfOrderBuffer.slice(0, MAX_OOO_PREVIEW_ENTRIES).map(([_lsn, entry]) => ({
+          epoch: entry.epoch,
+          lsn: entry.lsn,
+          key: entry.key,
+          value: entry.value
+        })),
+        outOfOrderCount: snap.outOfOrderBuffer.length
+      };
+    }
+  }
+  return details;
+}
+
 function emitTelemetry(options: {
   readonly immediate: boolean;
   readonly traceReset?: boolean;
@@ -251,6 +354,8 @@ function emitTelemetry(options: {
   const lastErr = options.error ?? (engine.getLastError() ? toWorkerErrorInfo(engine.getLastError()) : undefined);
   const expId = baseExperiment?.metadata.id;
   const { delta, totalSize } = collectTraceDelta(Boolean(options.traceReset));
+  const nodeTelemetry = hydrated.getNodeTelemetry();
+  sampleReplicationTelemetrySeries(nodeTelemetry);
 
   const snapshot: SimulationTelemetrySnapshot = {
     runStatus,
@@ -258,9 +363,12 @@ function emitTelemetry(options: {
     eventsProcessed: engine.getEventsProcessed(),
     pendingEventsCount: engine.getPendingEventsCount(),
     recordedCommands: engine.getRecordedCommands(),
-    nodeTelemetry: hydrated.getNodeTelemetry(),
+    nodeTelemetry,
     linkTelemetry: hydrated.getLinkTelemetry(),
     metrics: metrics.getSummary(virtualTimeUs),
+    replicationSummary: hydrated.replicationMonitor?.getSummary() ?? null,
+    replicationTimeSeries: hydrated.replicationMonitor ? [...replicationSeries] : [],
+    replicationNodeDetails: collectReplicationNodeDetails(),
     faultMarkers: collectFaultMarkers(),
     traceDelta: delta,
     traceReset: Boolean(options.traceReset),
@@ -380,6 +488,7 @@ function executeRunTick(): void {
         maybeTriggerAutoCheckpoint();
         const res = engine.step();
         stepsInSlice += 1;
+        sampleReplicationTelemetrySeries();
         if (!res.executed) {
           break;
         }
@@ -433,6 +542,7 @@ function handleInit(requestId: string, experiment: ExperimentDefinitionV1): void
   activeEffectiveConfig = sim.experiment;
   activeBranchId = trunk.branchId;
   hydrated = sim;
+  resetReplicationTelemetrySeries();
 
   syncAutoCountersToHydrated();
   resetPaceAnchor();
@@ -598,6 +708,7 @@ function handleReset(requestId: string): void {
   activeBranchId = trunk.branchId;
   activeEffectiveConfig = sim.experiment;
   hydrated = sim;
+  resetReplicationTelemetrySeries();
 
   syncAutoCountersToHydrated();
   resetPaceAnchor();
@@ -743,6 +854,7 @@ function restoreBranchIntoWorker(targetBranchId: string): void {
   }
   activeBranchId = targetBranchId;
   lastSentTraceSeq = 0;
+  resetReplicationTelemetrySeries();
   syncAutoCountersToHydrated();
   resetPaceAnchor();
 }
@@ -831,6 +943,7 @@ function handleRestoreCheckpoint(requestId: string, checkpointId: string): void 
   activeBranchId = checkpoint.branchId;
   branchLatestSnapshots.delete(checkpoint.branchId);
   lastSentTraceSeq = 0;
+  resetReplicationTelemetrySeries();
 
   syncAutoCountersToHydrated();
   resetPaceAnchor();
@@ -860,6 +973,7 @@ function handleForkAndMutate(
   activeBranchId = forked.branch.branchId;
   branchLatestSnapshots.delete(activeBranchId);
   lastSentTraceSeq = 0;
+  resetReplicationTelemetrySeries();
 
   syncAutoCountersToHydrated();
   resetPaceAnchor();

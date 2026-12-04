@@ -1,11 +1,12 @@
-import { METRIC_DEFINITIONS, type TimeSeriesPoint } from "@paradox/metrics";
+import type { SimTimeUs } from "@paradox/core";
+import { METRIC_DEFINITIONS } from "@paradox/metrics";
 import { useStudioStore } from "../../state/studio-store.js";
 import type { CheckpointSummary, FaultTimelineMarker } from "../../types/worker-protocol.js";
 
-interface SeriesConfig {
+interface SeriesConfig<TPoint> {
   readonly label: string;
   readonly color: string;
-  readonly accessor: (pt: TimeSeriesPoint) => number | null;
+  readonly accessor: (pt: TPoint) => number | null;
 }
 
 const CHART_WIDTH = 340;
@@ -13,9 +14,9 @@ const CHART_HEIGHT = 110;
 const PAD_X = 8;
 const PAD_Y = 10;
 
-function toSvgPolyline(
-  points: readonly TimeSeriesPoint[],
-  accessor: (pt: TimeSeriesPoint) => number | null,
+function toSvgPolyline<TPoint extends { readonly timestampUs: SimTimeUs }>(
+  points: readonly TPoint[],
+  accessor: (pt: TPoint) => number | null,
   minTimeUs: number,
   timeSpanUs: number,
   maxVal: number
@@ -37,13 +38,13 @@ function toSvgPolyline(
   return coords.join(" ");
 }
 
-function SvgMetricChart(props: {
+function SvgMetricChart<TPoint extends { readonly timestampUs: SimTimeUs }>(props: {
   readonly title: string;
   readonly unit: string;
-  readonly points: readonly TimeSeriesPoint[];
+  readonly points: readonly TPoint[];
   readonly faultMarkers: readonly FaultTimelineMarker[];
   readonly checkpointMarkers: readonly CheckpointSummary[];
-  readonly series: readonly SeriesConfig[];
+  readonly series: readonly SeriesConfig<TPoint>[];
   readonly fixedMax?: number;
 }) {
   const { title, unit, points, faultMarkers, checkpointMarkers, series, fixedMax } = props;
@@ -157,12 +158,15 @@ function SvgMetricChart(props: {
 
 export function MetricsTimelineTab() {
   const metrics = useStudioStore((s) => s.metrics);
+  const replicationSummary = useStudioStore((s) => s.replicationSummary);
+  const replicationTimeSeries = useStudioStore((s) => s.replicationTimeSeries);
   const faultMarkers = useStudioStore((s) => s.faultMarkers);
   const checkpoints = useStudioStore((s) => s.checkpoints);
   const activeBranchId = useStudioStore((s) => s.activeBranchId);
 
   const branchCheckpoints = checkpoints.filter((c) => c.branchId === activeBranchId);
   const points = metrics?.timeSeries ?? [];
+  const showReplicationCharts = replicationSummary !== null || replicationTimeSeries.length > 0;
 
   return (
     <div className="charts-scroll">
@@ -221,6 +225,32 @@ export function MetricsTimelineTab() {
           fixedMax={100}
           series={[{ label: "Utilization %", color: "#22c55e", accessor: (p) => p.avgUtilization * 100 }]}
         />
+
+        {showReplicationCharts && (
+          <>
+            <SvgMetricChart
+              title="Replication Lag (Max)"
+              unit="ops"
+              points={replicationTimeSeries}
+              faultMarkers={faultMarkers}
+              checkpointMarkers={branchCheckpoints}
+              series={[{ label: "Max Lag Ops", color: "#c084fc", accessor: (p) => p.maxLagEntries }]}
+            />
+
+            <SvgMetricChart
+              title="Consistency & Ack Loss"
+              unit="count"
+              points={replicationTimeSeries}
+              faultMarkers={faultMarkers}
+              checkpointMarkers={branchCheckpoints}
+              series={[
+                { label: "Enforced Violations", color: "#ef4444", accessor: (p) => p.totalViolations },
+                { label: "Expected Stale", color: "#f59e0b", accessor: (p) => p.expectedStaleReads },
+                { label: "Acked Lost", color: "#f43f5e", accessor: (p) => p.ackedWritesLost }
+              ]}
+            />
+          </>
+        )}
       </div>
 
       <details className="mt-10">

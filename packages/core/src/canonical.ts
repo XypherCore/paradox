@@ -113,121 +113,229 @@ const SHA256_K = new Uint32Array([
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
 ]);
 
-const SHA256_INIT: readonly [number, number, number, number, number, number, number, number] = [
+const SHA256_INIT = new Uint32Array([
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
-];
+]);
 
 function rotr(value: number, bits: number): number {
   return (value >>> bits) | (value << (32 - bits));
 }
 
-function encodeUtf8(str: string): Uint8Array {
-  const bytes: number[] = [];
-  for (let i = 0; i < str.length; i++) {
-    let cp = str.charCodeAt(i);
-    if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < str.length) {
-      const low = str.charCodeAt(i + 1);
-      if (low >= 0xdc00 && low <= 0xdfff) {
-        cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
-        i++;
-      }
-    }
-    if (cp < 0x80) {
-      bytes.push(cp);
-    } else if (cp < 0x800) {
-      bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
-    } else if (cp < 0x10000) {
-      bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
-    } else {
-      bytes.push(
-        0xf0 | (cp >> 18),
-        0x80 | ((cp >> 12) & 0x3f),
-        0x80 | ((cp >> 6) & 0x3f),
-        0x80 | (cp & 0x3f)
-      );
+function compressSha256Block(
+  state: Uint32Array,
+  w: Uint32Array,
+  view: DataView,
+  offsetBytes: number
+): void {
+  for (let i = 0; i < 16; i++) {
+    w[i] = view.getUint32(offsetBytes + i * 4, false);
+  }
+  for (let i = 16; i < 64; i++) {
+    const w15 = w[i - 15]!;
+    const w2 = w[i - 2]!;
+    const s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3);
+    const s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10);
+    w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
+  }
+
+  let a = state[0]!;
+  let b = state[1]!;
+  let c = state[2]!;
+  let d = state[3]!;
+  let e = state[4]!;
+  let f = state[5]!;
+  let g = state[6]!;
+  let h = state[7]!;
+
+  for (let i = 0; i < 64; i++) {
+    const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+    const ch = (e & f) ^ (~e & g);
+    const temp1 = (h + S1 + ch + SHA256_K[i]! + w[i]!) >>> 0;
+    const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+    const maj = (a & b) ^ (a & c) ^ (b & c);
+    const temp2 = (S0 + maj) >>> 0;
+
+    h = g;
+    g = f;
+    f = e;
+    e = (d + temp1) >>> 0;
+    d = c;
+    c = b;
+    b = a;
+    a = (temp1 + temp2) >>> 0;
+  }
+
+  state[0] = (state[0]! + a) >>> 0;
+  state[1] = (state[1]! + b) >>> 0;
+  state[2] = (state[2]! + c) >>> 0;
+  state[3] = (state[3]! + d) >>> 0;
+  state[4] = (state[4]! + e) >>> 0;
+  state[5] = (state[5]! + f) >>> 0;
+  state[6] = (state[6]! + g) >>> 0;
+  state[7] = (state[7]! + h) >>> 0;
+}
+
+/**
+ * Streaming, zero-dependency FIPS 180-4 SHA-256 incremental hasher for cooperative sliced execution.
+ */
+export class IncrementalSha256 {
+  private readonly state = new Uint32Array(SHA256_INIT);
+  private readonly block = new Uint8Array(64);
+  private readonly blockView = new DataView(this.block.buffer);
+  private readonly w = new Uint32Array(64);
+  private blockOffset = 0;
+  private totalBytes = 0;
+  private pendingHighSurrogate: number | null = null;
+
+  public clone(): IncrementalSha256 {
+    const copy = new IncrementalSha256();
+    copy.state.set(this.state);
+    copy.block.set(this.block);
+    copy.blockOffset = this.blockOffset;
+    copy.totalBytes = this.totalBytes;
+    copy.pendingHighSurrogate = this.pendingHighSurrogate;
+    return copy;
+  }
+
+  private pushByte(byte: number): void {
+    this.block[this.blockOffset++] = byte & 0xff;
+    this.totalBytes += 1;
+    if (this.blockOffset === 64) {
+      compressSha256Block(this.state, this.w, this.blockView, 0);
+      this.blockOffset = 0;
     }
   }
-  return new Uint8Array(bytes);
+
+  private emitCodePointUtf8(cp: number): void {
+    if (cp < 0x80) {
+      this.pushByte(cp);
+    } else if (cp < 0x800) {
+      this.pushByte(0xc0 | (cp >> 6));
+      this.pushByte(0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+      this.pushByte(0xe0 | (cp >> 12));
+      this.pushByte(0x80 | ((cp >> 6) & 0x3f));
+      this.pushByte(0x80 | (cp & 0x3f));
+    } else {
+      this.pushByte(0xf0 | (cp >> 18));
+      this.pushByte(0x80 | ((cp >> 12) & 0x3f));
+      this.pushByte(0x80 | ((cp >> 6) & 0x3f));
+      this.pushByte(0x80 | (cp & 0x3f));
+    }
+  }
+
+  private flushPendingSurrogate(): void {
+    if (this.pendingHighSurrogate !== null) {
+      const high = this.pendingHighSurrogate;
+      this.pendingHighSurrogate = null;
+      this.emitCodePointUtf8(high);
+    }
+  }
+
+  public updateBytes(bytes: Uint8Array): this {
+    this.flushPendingSurrogate();
+    if (bytes.length === 0) {
+      return this;
+    }
+    let pos = 0;
+    this.totalBytes += bytes.length;
+    if (this.blockOffset > 0 && this.blockOffset + bytes.length >= 64) {
+      const fill = 64 - this.blockOffset;
+      this.block.set(bytes.subarray(0, fill), this.blockOffset);
+      compressSha256Block(this.state, this.w, this.blockView, 0);
+      this.blockOffset = 0;
+      pos = fill;
+    }
+    if (bytes.length - pos >= 64) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      while (pos + 64 <= bytes.length) {
+        compressSha256Block(this.state, this.w, view, pos);
+        pos += 64;
+      }
+    }
+    if (pos < bytes.length) {
+      this.block.set(bytes.subarray(pos), this.blockOffset);
+      this.blockOffset += bytes.length - pos;
+    }
+    return this;
+  }
+
+  public updateUtf8(input: string): this {
+    let i = 0;
+    if (this.pendingHighSurrogate !== null && input.length > 0) {
+      const first = input.charCodeAt(0);
+      const high = this.pendingHighSurrogate;
+      this.pendingHighSurrogate = null;
+      if (first >= 0xdc00 && first <= 0xdfff) {
+        const cp = 0x10000 + ((high - 0xd800) << 10) + (first - 0xdc00);
+        this.emitCodePointUtf8(cp);
+        i = 1;
+      } else {
+        this.emitCodePointUtf8(high);
+      }
+    }
+
+    for (; i < input.length; i++) {
+      const code = input.charCodeAt(i);
+      if (code < 0x80) {
+        this.pushByte(code);
+        continue;
+      }
+      if (code >= 0xd800 && code <= 0xdbff) {
+        if (i + 1 < input.length) {
+          const low = input.charCodeAt(i + 1);
+          if (low >= 0xdc00 && low <= 0xdfff) {
+            const cp = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+            this.emitCodePointUtf8(cp);
+            i += 1;
+            continue;
+          }
+          this.emitCodePointUtf8(code);
+          continue;
+        }
+        // Hold trailing high surrogate so chunked surrogate pairs match unchunked UTF-8 bytes identically.
+        this.pendingHighSurrogate = code;
+        continue;
+      }
+      this.emitCodePointUtf8(code);
+    }
+    return this;
+  }
+
+  /**
+   * Computes the FIPS 180-4 SHA-256 hex digest non-destructively without mutating running state.
+   */
+  public digestHex(): string {
+    const fin = this.clone();
+    fin.flushPendingSurrogate();
+
+    const finalBytesLen = fin.totalBytes;
+    fin.block[fin.blockOffset++] = 0x80;
+    if (fin.blockOffset > 56) {
+      fin.block.fill(0, fin.blockOffset, 64);
+      compressSha256Block(fin.state, fin.w, fin.blockView, 0);
+      fin.blockOffset = 0;
+    }
+    fin.block.fill(0, fin.blockOffset, 56);
+
+    const highBits = Math.floor(finalBytesLen / 0x20000000);
+    const lowBits = ((finalBytesLen & 0x1fffffff) << 3) >>> 0;
+    fin.blockView.setUint32(56, highBits, false);
+    fin.blockView.setUint32(60, lowBits, false);
+    compressSha256Block(fin.state, fin.w, fin.blockView, 0);
+
+    let out = "";
+    for (let i = 0; i < 8; i++) {
+      out += fin.state[i]!.toString(16).padStart(8, "0");
+    }
+    return out;
+  }
 }
 
 /**
  * Synchronous, dependency-free FIPS 180-4 SHA-256 hex digest over UTF-8 strings.
  */
 export function sha256Hex(input: string): string {
-  const data = encodeUtf8(input);
-  const bitLen = data.length * 8;
-  const paddedLen = Math.ceil((data.length + 9) / 64) * 64;
-  const padded = new Uint8Array(paddedLen);
-  padded.set(data);
-  padded[data.length] = 0x80;
-
-  const view = new DataView(padded.buffer);
-  const highBits = Math.floor(bitLen / 0x100000000);
-  const lowBits = bitLen >>> 0;
-  view.setUint32(paddedLen - 8, highBits, false);
-  view.setUint32(paddedLen - 4, lowBits, false);
-
-  let h0: number = SHA256_INIT[0];
-  let h1: number = SHA256_INIT[1];
-  let h2: number = SHA256_INIT[2];
-  let h3: number = SHA256_INIT[3];
-  let h4: number = SHA256_INIT[4];
-  let h5: number = SHA256_INIT[5];
-  let h6: number = SHA256_INIT[6];
-  let h7: number = SHA256_INIT[7];
-  const w = new Uint32Array(64);
-
-  for (let offset = 0; offset < paddedLen; offset += 64) {
-    for (let i = 0; i < 16; i++) {
-      w[i] = view.getUint32(offset + i * 4, false);
-    }
-    for (let i = 16; i < 64; i++) {
-      const w15 = w[i - 15]!;
-      const w2 = w[i - 2]!;
-      const s0 = rotr(w15, 7) ^ rotr(w15, 18) ^ (w15 >>> 3);
-      const s1 = rotr(w2, 17) ^ rotr(w2, 19) ^ (w2 >>> 10);
-      w[i] = (w[i - 16]! + s0 + w[i - 7]! + s1) >>> 0;
-    }
-
-    let a = h0;
-    let b = h1;
-    let c = h2;
-    let d = h3;
-    let e = h4;
-    let f = h5;
-    let g = h6;
-    let h = h7;
-
-    for (let i = 0; i < 64; i++) {
-      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-      const ch = (e & f) ^ (~e & g);
-      const temp1 = (h + S1 + ch + SHA256_K[i]! + w[i]!) >>> 0;
-      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-      const maj = (a & b) ^ (a & c) ^ (b & c);
-      const temp2 = (S0 + maj) >>> 0;
-
-      h = g;
-      g = f;
-      f = e;
-      e = (d + temp1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (temp1 + temp2) >>> 0;
-    }
-
-    h0 = (h0 + a) >>> 0;
-    h1 = (h1 + b) >>> 0;
-    h2 = (h2 + c) >>> 0;
-    h3 = (h3 + d) >>> 0;
-    h4 = (h4 + e) >>> 0;
-    h5 = (h5 + f) >>> 0;
-    h6 = (h6 + g) >>> 0;
-    h7 = (h7 + h) >>> 0;
-  }
-
-  return [h0, h1, h2, h3, h4, h5, h6, h7]
-    .map((word) => word.toString(16).padStart(8, "0"))
-    .join("");
+  return new IncrementalSha256().updateUtf8(input).digestHex();
 }

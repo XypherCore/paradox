@@ -1,7 +1,7 @@
 # PARADOX — Deterministic Fault Model Specification
 
-**Last Updated:** 2026-12-01  
-**Target Packages:** `@paradox/faults`, `@paradox/branching`
+**Last Updated:** 2026-12-03  
+**Target Packages:** `@paradox/faults`, `@paradox/protocols`, `@paradox/branching`
 
 ---
 
@@ -18,8 +18,8 @@
 ### 2.1 Node Faults
 | Fault Type | Target | Immediate Effect on Active / Queued State | Recovery Behavior |
 | :--- | :--- | :--- | :--- |
-| **`NODE_CRASH`** | `LoadBalancer`, `ApplicationServer`, `Database` | Transitions availability to `CRASHED`. Volatile queues (`queue[]`) purge with `REQUEST_LOST_IN_CRASH`. Active service timers cancel. Active worker/connection slots reset to `0`. Incoming packets drop silently (`NODE_UNAVAILABLE_DROPPED`) so callers rely on real timeouts. | Remains `CRASHED` until explicit `NODE_RECOVER`. |
-| **`NODE_RECOVER`** | Crashed node | Transitions availability to `HEALTHY`. Increments `generation` counter (`ApplicationServer`) so orphaned pre-crash downstream responses are ignored cleanly. Queues and worker slots start empty (zero fabricated pre-crash state). | LB active probes must pass `healthyThreshold` consecutive checks before routing resumes. |
+| **`NODE_CRASH`** | `LoadBalancer`, `ApplicationServer`, `Database`, `ReplicatedPrimary`, `ReplicatedReplica` | Transitions availability to `CRASHED`. Volatile queues purge with `REQUEST_LOST_IN_CRASH`; active service/ack/waiter timers cancel. On `ReplicatedPrimary`, `DURABLE_WAL` retains flushed WAL+KV while `VOLATILE_TAIL_LOSS` discards unflushed entries ahead of `durableFlushedLsn`. On `ReplicatedReplica`, `PERSISTENT_KV` preserves applied KV while `VOLATILE_RESET` clears volatile state. Incoming packets drop silently (`NODE_UNAVAILABLE_DROPPED`). | Remains `CRASHED` until explicit `NODE_RECOVER`. |
+| **`NODE_RECOVER`** | Crashed node | Transitions availability to `HEALTHY`. Increments `generation` (`ApplicationServer`) or monotonically increments Primary `epoch` (`epoch += 1`) under `FIXED_LEADER_LOG_RECONCILE` so stale pre-crash frames fail fencing (`REPL_STALE_MESSAGE_REJECTED`) and replicas truncate any divergent tails (`REPL_DIVERGENT_TAIL_TRUNCATED`). Surfaces any orphaned `LEADER_ONLY` acknowledged writes lost during crash via `ACKED_WRITE_LOST`. | LB probes re-validate `healthyThreshold`; replicas catch up via periodic `catchupIntervalMs` reconciliation even without new writes. |
 
 ### 2.2 Bidirectional Network Link Faults (`direction: 'BOTH' | 'FORWARD' | 'REVERSE'`)
 Every link fault accepts `direction?: 'BOTH' | 'FORWARD' | 'REVERSE'` (schema & engine default `'BOTH'`; Studio quick-fault UI defaults to `'BOTH'` with an explicit directional selector for `'FORWARD'` and `'REVERSE'`).
@@ -49,7 +49,7 @@ Every link fault accepts `direction?: 'BOTH' | 'FORWARD' | 'REVERSE'` (schema & 
 
 1. **Strict Pre-Fault Auto-Checkpointing (`ON_FAULT_INJECTION`):** When enabled (`OFF` by default per `DEC-015`), the worker runtime evaluates `peekNextEventSummary()` / `shouldTriggerAutoCheckpoint()` **strictly before** applying an impending `SYSTEM_FAULT` or live injected command so engineers can fork cleanly immediately prior to impact. Repeatedly resuming from that boundary never duplicates the auto-checkpoint for the same fault event.
 2. **Counterfactual Fault Schedule Mutations (`@paradox/branching`):**
-   - `ADD_SCHEDULED_FAULT` and `REMOVE_SCHEDULED_FAULT` allow forked branches to modify scheduled faults **strictly at or after** the fork checkpoint timestamp (`atTimeUs >= forkTimeUs`); past fault edits are rejected with `PAST_MUTATION_REJECTED`.
+   - `ADD_FUTURE_FAULT`, `REMOVE_FUTURE_FAULT`, and `MODIFY_FUTURE_FAULT` allow forked branches to modify scheduled faults **strictly at or after** the fork checkpoint timestamp (`atTimeUs >= forkTimeUs`); past fault edits are rejected with `PAST_MUTATION_REJECTED`.
 
 ---
 

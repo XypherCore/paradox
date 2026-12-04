@@ -233,6 +233,9 @@ importers:
       '@paradox/metrics':
         specifier: workspace:*
         version: link:../metrics
+      '@paradox/protocols':
+        specifier: workspace:*
+        version: link:../protocols
       '@paradox/schema':
         specifier: workspace:*
         version: link:../schema
@@ -280,6 +283,9 @@ importers:
       '@paradox/metrics':
         specifier: workspace:*
         version: link:../metrics
+      '@paradox/protocols':
+        specifier: workspace:*
+        version: link:../protocols
       '@paradox/schema':
         specifier: workspace:*
         version: link:../schema
@@ -292,6 +298,24 @@ importers:
       '@paradox/core':
         specifier: workspace:*
         version: link:../core
+      '@paradox/trace':
+        specifier: workspace:*
+        version: link:../trace
+
+  packages/protocols:
+    dependencies:
+      '@paradox/components':
+        specifier: workspace:*
+        version: link:../components
+      '@paradox/core':
+        specifier: workspace:*
+        version: link:../core
+      '@paradox/faults':
+        specifier: workspace:*
+        version: link:../faults
+      '@paradox/metrics':
+        specifier: workspace:*
+        version: link:../metrics
       '@paradox/trace':
         specifier: workspace:*
         version: link:../trace
@@ -310,6 +334,9 @@ importers:
       '@paradox/metrics':
         specifier: workspace:*
         version: link:../metrics
+      '@paradox/protocols':
+        specifier: workspace:*
+        version: link:../protocols
       '@paradox/trace':
         specifier: workspace:*
         version: link:../trace
@@ -337,6 +364,9 @@ importers:
       '@paradox/metrics':
         specifier: workspace:*
         version: link:../metrics
+      '@paradox/protocols':
+        specifier: workspace:*
+        version: link:../protocols
       '@paradox/schema':
         specifier: workspace:*
         version: link:../schema

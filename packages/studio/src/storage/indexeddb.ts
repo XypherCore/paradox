@@ -581,9 +581,17 @@ export class IndexedDbExperimentRepository {
         branchManager.loadWorkspaceBundle(bundle);
         return { record, bundle };
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
+        if (code === "INCOMPATIBLE_SNAPSHOT_VERSION") {
+          throw new StudioStorageError(
+            "INVALID_EXPERIMENT",
+            `Stored workspace "${id}" has an incompatible snapshot version (${msg}). Existing IndexedDB workspace records were preserved untouched.`
+          );
+        }
         throw new StudioStorageError(
           "INVALID_EXPERIMENT",
-          `Stored workspace "${id}" failed snapshot/trace integrity check: ${err instanceof Error ? err.message : String(err)}`
+          `Stored workspace "${id}" failed snapshot/trace integrity check: ${msg}`
         );
       }
     } finally {

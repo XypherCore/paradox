@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  IncrementalSha256,
   MAX_VIRTUAL_TIME_US,
   ParadoxError,
   PrngRegistry,
@@ -73,5 +74,104 @@ describe("@paradox/core clock, PRNG & canonical hashing", () => {
       expect(Number.isSafeInteger(dt)).toBe(true);
       expect(dt).toBeGreaterThanOrEqual(1);
     }
+  });
+
+  it("matches NIST FIPS 180-4 vectors, sha256Hex, canonical JSON, Unicode, and chunk splits in IncrementalSha256", () => {
+    // NIST FIPS 180-4 SHA-256 Known-Answer Vectors
+    const nistVectors: readonly [string, string][] = [
+      ["", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
+      ["abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"],
+      [
+        "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+      ],
+      [
+        "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu",
+        "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+      ]
+    ];
+
+    for (const [msg, expected] of nistVectors) {
+      expect(sha256Hex(msg)).toBe(expected);
+      expect(new IncrementalSha256().updateUtf8(msg).digestHex()).toBe(expected);
+      const byteHasher = new IncrementalSha256();
+      for (let i = 0; i < msg.length; i += 3) {
+        byteHasher.updateUtf8(msg.slice(i, i + 3));
+      }
+      expect(byteHasher.digestHex()).toBe(expected);
+    }
+
+    // NIST FIPS 180-4 long-message vector: 1,000,000 repetitions of 'a'
+    const longHasher = new IncrementalSha256();
+    const blockA = "a".repeat(1000);
+    for (let i = 0; i < 1000; i++) {
+      longHasher.updateUtf8(blockA);
+    }
+    expect(longHasher.digestHex()).toBe("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+
+    // 55/56/63/64/65-byte block padding boundary parity
+    for (const len of [1, 54, 55, 56, 57, 63, 64, 65, 127, 128, 129]) {
+      const s = "x".repeat(len);
+      const h = new IncrementalSha256().updateUtf8(s);
+      expect(h.digestHex()).toBe(sha256Hex(s));
+    }
+
+    // Unicode BMP + astral surrogate pairs split across UTF-16 code unit boundaries + updateBytes parity
+    const unicodeSample = "PARADOX-😀-αβγ-漢字-𐐷-🚀";
+    const fullExpected = sha256Hex(unicodeSample);
+    for (const splitAt of [1, 8, 9, 10, 15, 20, 21]) {
+      // Split right inside surrogate pairs too (e.g. indices 8->9 and 20->21)
+      const h = new IncrementalSha256();
+      h.updateUtf8(unicodeSample.slice(0, splitAt));
+      // Verify non-destructive prefix digest does not corrupt subsequent chunks
+      const prefixSnapshot = h.digestHex();
+      expect(prefixSnapshot).toMatch(/^[0-9a-f]{64}$/);
+      h.updateUtf8(unicodeSample.slice(splitAt));
+      expect(h.digestHex()).toBe(fullExpected);
+    }
+
+    // Arbitrary Uint8Array chunking & clone() parity (pure ES2022 UTF-8 encoding under "types": [])
+    const rawByteList: number[] = [];
+    for (let idx = 0; idx < unicodeSample.length; idx++) {
+      let cp = unicodeSample.charCodeAt(idx);
+      if (cp >= 0xd800 && cp <= 0xdbff && idx + 1 < unicodeSample.length) {
+        const low = unicodeSample.charCodeAt(idx + 1);
+        if (low >= 0xdc00 && low <= 0xdfff) {
+          cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
+          idx += 1;
+        }
+      }
+      if (cp < 0x80) {
+        rawByteList.push(cp);
+      } else if (cp < 0x800) {
+        rawByteList.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+      } else if (cp < 0x10000) {
+        rawByteList.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+      } else {
+        rawByteList.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+      }
+    }
+    const rawBytes = new Uint8Array(rawByteList);
+    const bytesHasher = new IncrementalSha256();
+    let clonedPrefix: IncrementalSha256 | null = null;
+    for (let offset = 0; offset < rawBytes.length; offset += 5) {
+      bytesHasher.updateBytes(rawBytes.subarray(offset, offset + 5));
+      if (offset === 10) {
+        clonedPrefix = bytesHasher.clone();
+      }
+    }
+    expect(bytesHasher.digestHex()).toBe(fullExpected);
+    expect(clonedPrefix).not.toBeNull();
+    clonedPrefix!.updateBytes(rawBytes.subarray(15));
+    expect(clonedPrefix!.digestHex()).toBe(fullExpected);
+
+    // Canonical JSON streaming parity
+    const sampleObj = { z: [1, true, "é😀"], a: { nested: 42, flag: null } };
+    const serialized = canonicalStringify(sampleObj);
+    const jsonChunks = new IncrementalSha256();
+    for (let i = 0; i < serialized.length; i += 7) {
+      jsonChunks.updateUtf8(serialized.slice(i, i + 7));
+    }
+    expect(jsonChunks.digestHex()).toBe(sha256Hex(serialized));
   });
 });

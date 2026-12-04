@@ -1,6 +1,6 @@
 # PARADOX — Security & Resource Safety Specification
 
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-03
 
 ---
 
@@ -41,7 +41,8 @@ Before initializing `@paradox/core` inside `simulation.worker.ts`, bootstrap cod
 - **Bounded Payload Ceilings:** Reject Experiment v1 JSON exceeding **`2 MiB` (`2_097_152` bytes)** and Workspace Bundle v2 JSON exceeding **`16 MiB` (`16_777_216` bytes)** prior to `JSON.parse`.
 - **Prototype Pollution Guard:** Recursively reject keys `__proto__`, `constructor`, and `prototype` up to `maxJsonDepth = 32` via `assertSafeJsonStructure`.
 - **Snapshot & Segment Integrity Verification:** Verify SHA-256 `snapshotDigest` and `segmentDigest` on bundle import and IndexedDB workspace load (`SNAPSHOT_INTEGRITY_FAILED` / `INVALID_STATE` on tampering).
-- **No External Fetches:** Import supports local `.json` file upload or clipboard paste only—never URL imports.
+- **Version Gate (`v0.3.0`):** Accept schema `"1.0.0"` and `"1.1.0"` only (explicitly enforcing `"1.1.0"` and `>=0.3.0` engine range for replication models; incompatible persisted workspaces stay intact in IndexedDB without silent erasure).
+- **Primary Vulnerability Disclosure:** See root [`SECURITY.md`](../SECURITY.md) for pre-public-release vulnerability reporting and bundle hygiene rules.
 
 ---
 
@@ -51,7 +52,7 @@ Before initializing `@paradox/core` inside `simulation.worker.ts`, bootstrap cod
 | :--- | :--- | :--- |
 | Import JSON Size | `2 MiB` (Experiment v1) / `16 MiB` (Workspace Bundle v2) | Checked prior to parsing (`safeParseExperimentJson`). |
 | Topology Size | `32` nodes, `64` links default (`64` nodes, `128` links max configurable) | `DEFAULT_RESOURCE_LIMITS` / `HARD_RESOURCE_CEILINGS` validator rejection. |
-| Checkpoints & Branches | `100` checkpoints (`maxAuto = 20`/branch), `24` branches/experiment, `4 MiB` warning/ceiling per snapshot | `CheckpointManager` FIFO unpinned eviction + `BranchManager` hard caps. |
+| Checkpoints & Branches | `100` checkpoints (`maxAuto = 20`/branch), `16` default / `32` hard branches/experiment, `4 MiB` warning / `8 MiB` hard max per snapshot | `CheckpointManager` FIFO unpinned eviction + `BranchManager` hard caps. |
 | Event Heap | `50_000` default / `100_000` hard max pending events | Indexed min-heap check (`RESOURCE_LIMIT_EXCEEDED`). |
 | Same-Timestamp Chain | `10_000` consecutive events at identical `virtualTimeUs` | Deterministic `ZERO_TIME_CYCLE_LIMIT_EXCEEDED` halt. |
 | Total Simulation Events | `250_000` default / `1_000_000` hard max | Deterministic `RESOURCE_LIMIT_EXCEEDED` halt. |

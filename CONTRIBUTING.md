@@ -1,6 +1,6 @@
 # Contributing & Engineering Standards
 
-**Last Updated:** 2026-12-01  
+**Last Updated:** 2026-12-03  
 These standards apply to all engineering work on **PARADOX** across all version branches.
 
 ---
@@ -9,14 +9,14 @@ These standards apply to all engineering work on **PARADOX** across all version 
 
 1. **Protected `main` branch:** Never commit directly to `main`.
 2. **Version branches (`release/vX.Y.Z`):** All implementation for a product version occurs on its dedicated version branch:
-   - `release/v0.0.1` — Foundation and documentation (internal milestone)
-   - `release/v0.1.0` — Public technical preview
-   - `release/v0.2.0` — Checkpoints and timeline branching
-   - `release/v0.3.0` — Replication and consistency
+   - `release/v0.0.1` — Foundation and documentation (merged & tagged)
+   - `release/v0.1.0` — Public technical preview (merged & tagged)
+   - `release/v0.2.0` — Checkpoints and timeline branching (merged & tagged)
+   - `release/v0.3.0` — Replication and consistency (complete on branch; pending review)
    - `release/v0.4.0` — Advanced resilience
    - `release/v0.5.0` — Distributed coordination and consensus
-3. **Subordinate branches:** Temporary feature/phase branches (e.g., `v0.1.0/p1-core-engine`) may branch off the active `release/vX.Y.Z` branch where justified, merging back into `release/vX.Y.Z` after phase verification.
-4. **Commits:** Use focused, reviewable commits structured per implementation phase (e.g., `docs(p0): ...`, `feat(core): ...`, `test(core): ...`).
+3. **Subordinate branches:** Temporary feature/phase branches (e.g., `v0.3.0/p3-protocols`) may branch off the active `release/vX.Y.Z` branch where justified, merging back into `release/vX.Y.Z` after phase verification.
+4. **Commits & CI:** Use focused, reviewable commits structured per implementation phase; all pushes/PRs to `main` or `release/**` run [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) (`pnpm install --frozen-lockfile`, `build`, `typecheck`, `lint`, `test`, `test:e2e`, and privacy/source-map guards).
 5. **Merge & Tag Gate:** Merging `release/vX.Y.Z` into `main` and applying release tags requires explicit maintainer review and approval.
 
 ---
@@ -51,6 +51,7 @@ These standards apply to all engineering work on **PARADOX** across all version 
 Every phase pull/merge step within a version branch must satisfy:
 1. All unit, integration, and determinism parity tests pass (`pnpm test`).
 2. Browser E2E checks pass once Studio exists (`pnpm test:e2e`).
-3. New components or protocol behaviors update [docs/COMPONENT_MODELS.md](./docs/COMPONENT_MODELS.md) and Studio's in-app Model Documentation registry simultaneously.
+3. New components or protocol behaviors update [docs/COMPONENT_MODELS.md](./docs/COMPONENT_MODELS.md), [docs/REPLICATION_CONSISTENCY_SPEC.md](./docs/REPLICATION_CONSISTENCY_SPEC.md) (for protocol changes), and Studio's in-app Model Documentation registry simultaneously.
 4. Changes to state snapshots, schemas, or resource bounds update [docs/ENGINE_SPEC.md](./docs/ENGINE_SPEC.md), [docs/EXPERIMENT_SCHEMA.md](./docs/EXPERIMENT_SCHEMA.md), and [docs/SECURITY.md](./docs/SECURITY.md).
 5. [docs/PROGRESS.md](./docs/PROGRESS.md) and [CHANGELOG.md](./CHANGELOG.md) record phase completion, known limitations, and any approved specification deviations.
+6. Keep [SECURITY.md](./SECURITY.md) guidelines unbroken (`sourcemap: false`, `"private": true`, zero committed credentials or confidential hostnames).

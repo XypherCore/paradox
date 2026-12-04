@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { TraceEvent } from "@paradox/trace";
-import { useStudioStore } from "../../state/studio-store.js";
+import { selectEffectiveExperiment, useStudioStore } from "../../state/studio-store.js";
 import { formatSimTimeMs } from "../../state/topology-templates.js";
 
 export function EventStreamTab() {
@@ -10,7 +10,7 @@ export function EventStreamTab() {
   const traceEvictedCount = useStudioStore((s) => s.traceEvictedCount);
   const traceFilter = useStudioStore((s) => s.traceFilter);
   const selectedTraceId = useStudioStore((s) => s.selectedTraceId);
-  const draftExperiment = useStudioStore((s) => s.draftExperiment);
+  const draftExperiment = useStudioStore(selectEffectiveExperiment);
 
   const setTraceFilter = useStudioStore((s) => s.setTraceFilter);
   const clearTraceFilter = useStudioStore((s) => s.clearTraceFilter);

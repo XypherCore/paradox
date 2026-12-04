@@ -1,6 +1,6 @@
 {
   "name": "paradox-monorepo",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.23.0",
@@ -13,7 +13,7 @@
     "build": "pnpm -r build",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "verify:p1": "pnpm typecheck && pnpm lint && pnpm build && pnpm test"
+    "verify:p1": "pnpm build && pnpm typecheck && pnpm lint && pnpm test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

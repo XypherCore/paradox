@@ -114,14 +114,21 @@ export class TraceLineageStore {
   }
 
   /**
-   * Reassembles immutable ancestor segments + branch-local segments (+ optional unsaved live tail events).
+   * Collects stitched immutable ancestor + branch-local + live tail trace events without cloning or hashing.
    */
-  public materializeBranchTrace(input: {
+  public collectRawBranchTrace(input: {
     readonly branch: ExperimentBranch;
     readonly ancestryForkMarkers: readonly ForkBoundaryMarker[];
     readonly liveTailTraceStore?: TraceStore;
     readonly maxTotalEvents?: number;
-  }): MaterializedBranchTrace {
+  }): {
+    readonly branchId: string;
+    readonly events: readonly TraceEvent[];
+    readonly forkBoundaries: readonly ForkBoundaryMarker[];
+    readonly overflowPolicy: TraceOverflowPolicy;
+    readonly traceTruncated: boolean;
+    readonly truncatedCount: number;
+  } {
     const { branch } = input;
     const seenSeq = new Set<number>();
     const merged: TraceEvent[] = [];
@@ -135,7 +142,7 @@ export class TraceLineageStore {
         : [];
     for (const ev of ancestorEvents) {
       seenSeq.add(ev.traceSeq);
-      merged.push(deepCloneJson(ev));
+      merged.push(ev);
     }
 
     for (const segId of branch.branchTraceSegmentIds) {
@@ -151,7 +158,7 @@ export class TraceLineageStore {
       for (const ev of seg.events) {
         if (ev.traceSeq > branch.forkTraceSeq && !seenSeq.has(ev.traceSeq)) {
           seenSeq.add(ev.traceSeq);
-          merged.push(deepCloneJson(ev));
+          merged.push(ev);
         }
       }
     }
@@ -178,19 +185,40 @@ export class TraceLineageStore {
       truncatedCount += merged.length - maxCap;
     }
 
-    const traceDigest = computeTraceEventsDigest(
-      finalEvents,
-      overflowPolicy,
-      traceTruncated,
-      truncatedCount
-    );
-
     return {
       branchId: branch.branchId,
       events: finalEvents,
       forkBoundaries: [...input.ancestryForkMarkers].sort((a, b) => a.forkTraceSeq - b.forkTraceSeq),
+      overflowPolicy,
       traceTruncated,
-      truncatedCount,
+      truncatedCount
+    };
+  }
+
+  /**
+   * Reassembles immutable ancestor segments + branch-local segments (+ optional unsaved live tail events).
+   */
+  public materializeBranchTrace(input: {
+    readonly branch: ExperimentBranch;
+    readonly ancestryForkMarkers: readonly ForkBoundaryMarker[];
+    readonly liveTailTraceStore?: TraceStore;
+    readonly maxTotalEvents?: number;
+  }): MaterializedBranchTrace {
+    const raw = this.collectRawBranchTrace(input);
+    const clonedEvents = raw.events.map((ev) => deepCloneJson(ev));
+    const traceDigest = computeTraceEventsDigest(
+      clonedEvents,
+      raw.overflowPolicy,
+      raw.traceTruncated,
+      raw.truncatedCount
+    );
+
+    return {
+      branchId: raw.branchId,
+      events: clonedEvents,
+      forkBoundaries: raw.forkBoundaries,
+      traceTruncated: raw.traceTruncated,
+      truncatedCount: raw.truncatedCount,
       traceDigest
     };
   }

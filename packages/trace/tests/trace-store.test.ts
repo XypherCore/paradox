@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { ParadoxError, asSimTimeUs } from "@paradox/core";
-import { TraceStore, computeStitchedTraceDigest, computeTraceDigest } from "../src/index.js";
+import {
+  TraceStore,
+  computeStitchedTraceDigest,
+  computeTraceDigest,
+  computeTraceEventsDigest,
+  createIncrementalTraceDigestRunner
+} from "../src/index.js";
 
 describe("@paradox/trace causal ledger & ring buffer", () => {
   it("indexes multi-record simulation events and reconstructs causal chains", () => {
@@ -159,5 +165,38 @@ describe("@paradox/trace causal ledger & ring buffer", () => {
     }
     expect(delta.getAll().map((e) => e.traceSeq)).toEqual([4, 5]);
     expect(computeStitchedTraceDigest(prefix, delta)).toBe(computeTraceDigest(full));
+
+    // Sliced IncrementalSha256 trace digest matches synchronous computeTraceEventsDigest identically
+    const allEvents = full.getAll();
+    const emptyDigest = computeTraceEventsDigest([], "RING_BUFFER", false, 0);
+    const emptyRunner = createIncrementalTraceDigestRunner({
+      events: [],
+      overflowPolicy: "RING_BUFFER",
+      traceTruncated: false,
+      truncatedCount: 0
+    });
+    expect(emptyRunner.stepSlice().digest).toBe(emptyDigest);
+
+    const slicedRunner = createIncrementalTraceDigestRunner({
+      events: allEvents,
+      overflowPolicy: "HALT_ON_LIMIT",
+      traceTruncated: true,
+      truncatedCount: 2,
+      batchCheckSize: 2
+    });
+    let fakeMs = 0;
+    const fakeNow = (): number => {
+      fakeMs += 1;
+      return fakeMs;
+    };
+    let sliceCount = 0;
+    let sliceRes = slicedRunner.stepSlice(0, fakeNow);
+    sliceCount += 1;
+    while (!sliceRes.done) {
+      sliceRes = slicedRunner.stepSlice(0, fakeNow);
+      sliceCount += 1;
+    }
+    expect(sliceCount).toBe(3);
+    expect(sliceRes.digest).toBe(computeTraceEventsDigest(allEvents, "HALT_ON_LIMIT", true, 2));
   });
 });

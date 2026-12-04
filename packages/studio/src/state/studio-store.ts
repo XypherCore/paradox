@@ -12,7 +12,11 @@ import { asSimTimeUs, type RecordedCommand, type RunStatus, type SimTimeUs } fro
 import type { LiveFaultInput } from "@paradox/faults";
 import { LAB_HEALTHY_THREE_TIER, getReferenceLabById } from "@paradox/labs";
 import type { MetricsSnapshot } from "@paradox/metrics";
+import type { ProtocolModelDoc, ReplicationConsistencySummary } from "@paradox/protocols";
 import {
+  EXPERIMENT_SCHEMA_VERSION_1_1,
+  REPLICATION_ENGINE_COMPATIBILITY,
+  hasReplicationFeatures,
   validateExperiment,
   type ExperimentDefinitionV1,
   type ExperimentLink,
@@ -33,6 +37,8 @@ import type {
   CheckpointSummary,
   FaultTimelineMarker,
   PlaybackSpeed,
+  ReplicationNodeDetailSnapshot,
+  ReplicationTelemetryPoint,
   SimulationTelemetrySnapshot,
   WorkerErrorInfo
 } from "../types/worker-protocol.js";
@@ -69,6 +75,9 @@ export interface StudioStoreState {
   readonly nodeTelemetryById: Readonly<Record<string, NodeTelemetrySnapshot>>;
   readonly linkTelemetryById: Readonly<Record<string, LinkTelemetrySnapshot>>;
   readonly metrics: MetricsSnapshot | null;
+  readonly replicationSummary: ReplicationConsistencySummary | null;
+  readonly replicationTimeSeries: readonly ReplicationTelemetryPoint[];
+  readonly replicationNodeDetails: Readonly<Record<string, ReplicationNodeDetailSnapshot>>;
   readonly faultMarkers: readonly FaultTimelineMarker[];
   readonly canonicalStateHash: string | undefined;
   readonly workerError: WorkerErrorInfo | null;
@@ -111,7 +120,7 @@ export interface StudioStoreState {
   readonly workerBusy: boolean;
 
   readonly modelDocsOpen: boolean;
-  readonly modelDocsInitialKind: ComponentModelDoc["kind"] | null;
+  readonly modelDocsInitialKind: ComponentModelDoc["kind"] | ProtocolModelDoc["kind"] | null;
   readonly importExportOpen: boolean;
 
   // Actions
@@ -189,7 +198,7 @@ export interface StudioStoreState {
   readonly setTraceFilter: (patch: Partial<TraceFilter>) => void;
   readonly clearTraceFilter: () => void;
   readonly selectTraceEvent: (traceId: string | null, switchToCausal?: boolean) => Promise<void>;
-  readonly openModelDocs: (kind?: ComponentModelDoc["kind"] | null) => void;
+  readonly openModelDocs: (kind?: ComponentModelDoc["kind"] | ProtocolModelDoc["kind"] | null) => void;
   readonly closeModelDocs: () => void;
   readonly openImportExport: () => void;
   readonly closeImportExport: () => void;
@@ -281,7 +290,19 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
       api.setState({ lockNotice: reason });
       return { ok: false, reason };
     }
-    const nextDraft = mutator(cloneExperimentDefinition(state.draftExperiment));
+    const mutatedDraft = mutator(cloneExperimentDefinition(state.draftExperiment));
+    const nextDraft =
+      hasReplicationFeatures(mutatedDraft) &&
+      (mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1 ||
+        mutatedDraft.engineCompatibility === ">=0.1.0 <0.2.0" ||
+        mutatedDraft.engineCompatibility === ">=0.1.0 <0.3.0" ||
+        mutatedDraft.engineCompatibility === ">=0.1.0 <0.4.0")
+        ? {
+            ...mutatedDraft,
+            schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_1,
+            engineCompatibility: REPLICATION_ENGINE_COMPATIBILITY
+          }
+        : mutatedDraft;
     const nextValidation = validateExperiment(nextDraft);
     clientInitializedForCurrentDraft = false;
     api.setState({
@@ -308,6 +329,9 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
     nodeTelemetryById: {},
     linkTelemetryById: {},
     metrics: null,
+    replicationSummary: null,
+    replicationTimeSeries: [],
+    replicationNodeDetails: {},
     faultMarkers: [],
     canonicalStateHash: undefined,
     workerError: null,
@@ -382,9 +406,26 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
       const res = applyDraft((draft) => {
         const node = createDefaultNode(kind, draft.nodes, position);
         createdId = node.id;
+        const nodes = [...draft.nodes, node].map((n) => {
+          if (
+            node.kind === "replicated_replica" &&
+            n.kind === "replicated_primary" &&
+            n.id === node.config.primaryId &&
+            !n.config.replicaIds.includes(node.id)
+          ) {
+            return {
+              ...n,
+              config: {
+                ...n.config,
+                replicaIds: [...n.config.replicaIds, node.id]
+              }
+            };
+          }
+          return n;
+        });
         return {
           ...draft,
-          nodes: [...draft.nodes, node]
+          nodes
         };
       });
       if (res.ok && createdId) {
@@ -408,7 +449,51 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
     deleteNode: (nodeId) => {
       const res = applyDraft((draft) => ({
         ...draft,
-        nodes: draft.nodes.filter((n) => n.id !== nodeId),
+        nodes: draft.nodes
+          .filter((n) => n.id !== nodeId)
+          .map((n) => {
+            if (n.kind === "replicated_primary" && n.config.replicaIds.includes(nodeId)) {
+              const remaining = n.config.replicaIds.filter((id) => id !== nodeId);
+              return {
+                ...n,
+                config: {
+                  ...n.config,
+                  replicaIds: remaining,
+                  ...(n.config.requiredSyncReplicas !== undefined
+                    ? { requiredSyncReplicas: Math.min(n.config.requiredSyncReplicas, remaining.length) }
+                    : {})
+                }
+              };
+            }
+            if (n.kind === "app_server") {
+              const filteredReads = n.config.downstreamReadTargets?.filter((id) => id !== nodeId);
+              const {
+                downstreamTargetId: oldTarget,
+                downstreamWriteTargetId: oldWrite,
+                downstreamReadTargets: _oldReads,
+                ...restCfg
+              } = n.config;
+              return {
+                ...n,
+                config: {
+                  ...restCfg,
+                  ...(oldTarget && oldTarget !== nodeId ? { downstreamTargetId: oldTarget } : {}),
+                  ...(oldWrite && oldWrite !== nodeId ? { downstreamWriteTargetId: oldWrite } : {}),
+                  ...(filteredReads && filteredReads.length > 0 ? { downstreamReadTargets: filteredReads } : {})
+                }
+              };
+            }
+            if (n.kind === "load_balancer" && n.config.targets.includes(nodeId)) {
+              return {
+                ...n,
+                config: {
+                  ...n.config,
+                  targets: n.config.targets.filter((id) => id !== nodeId)
+                }
+              };
+            }
+            return n;
+          }),
         links: draft.links.filter((l) => l.sourceId !== nodeId && l.targetId !== nodeId),
         faults: draft.faults.filter((f) => f.targetId !== nodeId)
       }));
@@ -491,6 +576,9 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
         nodeTelemetryById: {},
         linkTelemetryById: {},
         metrics: null,
+        replicationSummary: null,
+        replicationTimeSeries: [],
+        replicationNodeDetails: {},
         faultMarkers: [],
         canonicalStateHash: undefined,
         workerError: null,
@@ -647,6 +735,9 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
             nodeTelemetryById: {},
             linkTelemetryById: {},
             metrics: null,
+            replicationSummary: null,
+            replicationTimeSeries: [],
+            replicationNodeDetails: {},
             faultMarkers: [],
             canonicalStateHash: undefined,
             traceEvents: [],
@@ -1272,6 +1363,9 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
           nodeTelemetryById: mapNodesTelemetry(snapshot.nodeTelemetry),
           linkTelemetryById: mapLinksTelemetry(snapshot.linkTelemetry),
           metrics: snapshot.metrics,
+          replicationSummary: snapshot.replicationSummary ?? null,
+          replicationTimeSeries: snapshot.replicationTimeSeries ?? [],
+          replicationNodeDetails: snapshot.replicationNodeDetails ?? {},
           faultMarkers: snapshot.faultMarkers,
           canonicalStateHash: snapshot.canonicalStateHash,
           workerError: snapshot.error ?? null,

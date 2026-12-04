@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RecordedCommand } from "@paradox/core";
 import { LAB_DB_SATURATION_CASCADE, LAB_HEALTHY_THREE_TIER } from "@paradox/labs";
-import type { ExperimentDefinitionV1 } from "@paradox/schema";
+import {
+  EXPERIMENT_SCHEMA_VERSION_1_1,
+  REPLICATION_ENGINE_COMPATIBILITY,
+  hydrateExperiment,
+  type ExperimentDefinitionV1
+} from "@paradox/schema";
 import SimulationWorker from "../src/worker/simulation.worker?worker";
 import type { SimulationTelemetrySnapshot } from "../src/types/worker-protocol.js";
 import { SimulationWorkerClient } from "../src/worker/worker-client.js";
@@ -375,6 +380,234 @@ describe("Studio simulation worker & RPC client", () => {
           snapshots.lastIndexOf(s) >= countBeforeLoad
       );
       expect(resumedTrunkDone.canonicalStateHash).toBe(trunkDone.canonicalStateHash);
+    } finally {
+      client.dispose();
+    }
+  }, 15_000);
+
+  it("executes 1.1.0 replication in worker, streams replication summary/series/KV details, forks policy counterfactuals, and preserves Node canonical hash parity", async () => {
+    const replExp: ExperimentDefinitionV1 = {
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_1,
+      engineCompatibility: REPLICATION_ENGINE_COMPATIBILITY,
+      metadata: {
+        id: "worker-repl-1-1",
+        name: "Worker Replication Parity Test"
+      },
+      seed: "worker-repl-seed",
+      termination: {
+        maxVirtualTimeMs: 900,
+        stopWhenIdle: true
+      },
+      nodes: [
+        {
+          id: "client-1",
+          kind: "client",
+          label: "Client",
+          position: { x: 0, y: 120 },
+          config: {
+            targetId: "app-1",
+            arrivalPattern: "finite_batch",
+            rateRps: 50,
+            maxRequests: 24,
+            requestTimeoutMs: 500,
+            readRatio: 0.55,
+            keySpaceSize: 2,
+            sessionCount: 1,
+            operationConsistency: "EVENTUAL"
+          }
+        },
+        {
+          id: "app-1",
+          kind: "app_server",
+          label: "App",
+          position: { x: 200, y: 120 },
+          config: {
+            serviceTimeMs: 2,
+            maxConcurrency: 16,
+            maxQueueDepth: 32,
+            downstreamTimeoutMs: 450,
+            downstreamWriteTargetId: "primary-1",
+            downstreamReadTargets: ["replica-1", "replica-2"],
+            readRoutingPolicy: "REPLICAS_ROUND_ROBIN"
+          }
+        },
+        {
+          id: "primary-1",
+          kind: "replicated_primary",
+          label: "Primary",
+          position: { x: 420, y: 120 },
+          config: {
+            replicaIds: ["replica-1", "replica-2"],
+            replicationMode: "ASYNC",
+            writeAckPolicy: "LEADER_ONLY",
+            standbyAckStage: "APPLIED",
+            writeAckTimeoutMs: 300,
+            writeTimeoutBehavior: "RETURN_TIMEOUT_KEEP_LOCAL",
+            crashDurabilityMode: "DURABLE_WAL",
+            recoveryPolicy: "FIXED_LEADER_LOG_RECONCILE",
+            readLatencyMs: 2,
+            writeLatencyMs: 3,
+            maxConnections: 16,
+            maxQueueDepth: 32,
+            replicationDelayMs: 20,
+            replicationBatchSize: 8,
+            catchupIntervalMs: 25
+          }
+        },
+        {
+          id: "replica-1",
+          kind: "replicated_replica",
+          label: "Replica 1",
+          position: { x: 640, y: 40 },
+          config: {
+            primaryId: "primary-1",
+            applyLatencyMs: 4,
+            readLatencyMs: 2,
+            maxConnections: 16,
+            maxQueueDepth: 32,
+            maxOutOfOrderBuffer: 64,
+            crashPersistence: "PERSISTENT_KV",
+            defaultReadConsistency: "EVENTUAL",
+            consistencyViolationBehavior: "SERVE_ANYWAY",
+            waitForLsnTimeoutMs: 200
+          }
+        },
+        {
+          id: "replica-2",
+          kind: "replicated_replica",
+          label: "Replica 2",
+          position: { x: 640, y: 200 },
+          config: {
+            primaryId: "primary-1",
+            applyLatencyMs: 18,
+            readLatencyMs: 2,
+            maxConnections: 16,
+            maxQueueDepth: 32,
+            maxOutOfOrderBuffer: 64,
+            crashPersistence: "PERSISTENT_KV",
+            defaultReadConsistency: "EVENTUAL",
+            consistencyViolationBehavior: "SERVE_ANYWAY",
+            waitForLsnTimeoutMs: 200
+          }
+        }
+      ],
+      links: [
+        {
+          id: "l-c-app",
+          sourceId: "client-1",
+          targetId: "app-1",
+          forward: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        {
+          id: "l-app-p",
+          sourceId: "app-1",
+          targetId: "primary-1",
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        {
+          id: "l-app-r1",
+          sourceId: "app-1",
+          targetId: "replica-1",
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        {
+          id: "l-app-r2",
+          sourceId: "app-1",
+          targetId: "replica-2",
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        {
+          id: "l-p-r1",
+          sourceId: "primary-1",
+          targetId: "replica-1",
+          forward: { baseLatencyMs: 3, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 3, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        {
+          id: "l-p-r2",
+          sourceId: "primary-1",
+          targetId: "replica-2",
+          forward: { baseLatencyMs: 60, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 60, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        }
+      ],
+      faults: [],
+      recordedCommands: []
+    };
+
+    const nodeSim = hydrateExperiment(replExp);
+    const nodeOut = nodeSim.engine.runToCompletion();
+    const nodeSummary = nodeSim.replicationMonitor!.getSummary();
+
+    const snapshots: SimulationTelemetrySnapshot[] = [];
+    const client = new SimulationWorkerClient({
+      workerFactory: () => new SimulationWorker(),
+      heartbeatIntervalMs: 0,
+      onTelemetry: (s) => snapshots.push(s)
+    });
+
+    try {
+      await client.initExperiment(replExp);
+      await client.setAutoCheckpointPolicy({ mode: "INTERVAL_TIME", everyVirtualMs: 80 });
+      await client.run("MAX");
+      const trunkDone = await waitForTelemetry(
+        snapshots,
+        (s) => s.activeBranchId === "trunk" && s.runStatus === "COMPLETED_BY_CONDITION"
+      );
+
+      expect(trunkDone.canonicalStateHash).toBe(nodeOut.canonicalStateHash);
+      expect(trunkDone.replicationSummary).toEqual(nodeSummary);
+      expect(trunkDone.replicationSummary?.expectedStaleReads).toBeGreaterThanOrEqual(1);
+      expect((trunkDone.replicationTimeSeries ?? []).length).toBeGreaterThanOrEqual(2);
+      expect((trunkDone.replicationNodeDetails?.["primary-1"]?.totalKvKeys ?? 0)).toBeGreaterThanOrEqual(1);
+      expect((trunkDone.replicationNodeDetails?.["replica-1"]?.totalKvKeys ?? 0)).toBeGreaterThanOrEqual(1);
+
+      const earlyCkpt = trunkDone.checkpoints.find((c) => c.branchId === "trunk" && c.virtualTimeUs > 0);
+      expect(earlyCkpt).toBeDefined();
+
+      const forked = await client.forkAndMutateBranch({
+        parentCheckpointId: earlyCkpt!.checkpointId,
+        name: "primary-local-fix",
+        mutations: [
+          {
+            kind: "UPDATE_REPLICATION_POLICY",
+            targetId: "primary-1",
+            replicationMode: "SEMI_SYNC",
+            writeAckPolicy: "SYNC_QUORUM",
+            requiredSyncReplicas: 1
+          },
+          {
+            kind: "UPDATE_READ_CONSISTENCY",
+            targetId: "app-1",
+            readRoutingPolicy: "PRIMARY_ONLY"
+          }
+        ]
+      });
+
+      await client.run("MAX");
+      await waitForTelemetry(
+        snapshots,
+        (s) => s.activeBranchId === forked.branch.branchId && s.runStatus === "COMPLETED_BY_CONDITION"
+      );
+
+      const cmp = await client.compareBranches({
+        branchIdA: "trunk",
+        branchIdB: forked.branch.branchId,
+        windowMode: "SHARED_HORIZON"
+      });
+      expect(cmp.replication).toBeDefined();
+      expect(cmp.replication!.deltas.expectedStaleReadsDelta).toBeLessThan(0);
+
+      const bundle = await client.exportWorkspaceBundle("2026-12-03T12:00:00.000Z");
+      const countBeforeLoad = snapshots.length;
+      await client.loadWorkspaceBundle(bundle, forked.branch.branchId);
+      const reloaded = snapshots[countBeforeLoad] ?? snapshots[snapshots.length - 1]!;
+      expect(reloaded.activeBranchId).toBe(forked.branch.branchId);
+      expect(reloaded.replicationSummary).toBeDefined();
     } finally {
       client.dispose();
     }

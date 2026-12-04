@@ -1,0 +1,75 @@
+name: PARADOX Verification CI
+
+on:
+  push:
+    branches:
+      - main
+      - "release/**"
+  pull_request:
+    branches:
+      - main
+      - "release/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paradox-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, Typecheck, Lint, Test & E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js 24.12.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.12.0"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all packages & Studio bundle
+        run: pnpm build
+
+      - name: Typecheck monorepo
+        run: pnpm typecheck
+
+      - name: Lint monorepo (zero warnings)
+        run: pnpm lint
+
+      - name: Run Vitest unit, protocol & worker parity suites
+        run: pnpm test
+
+      - name: Install Playwright Chromium browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run Playwright Chromium E2E & CSP security suite
+        run: pnpm test:e2e
+
+      - name: Audit bundle privacy, license boundaries & source maps
+        run: |
+          set -euo pipefail
+          test -z "$(find packages/studio/dist -name '*.js.map')"
+          test -z "$(find . -maxdepth 2 -iname 'LICENSE*')"
+          node -e '
+            const fs = require("node:fs");
+            const files = ["package.json", ...fs.readdirSync("packages").map((d) => `packages/${d}/package.json`)];
+            for (const f of files) {
+              const pkg = JSON.parse(fs.readFileSync(f, "utf8"));
+              if (pkg.private !== true) {
+                throw new Error(`${f} must keep "private": true`);
+              }
+            }
+          '
+          ! grep -rnE --exclude-dir=node_modules --exclude-dir=dist 'AKIA[0-9A-Z]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|sk_live_[A-Za-z0-9]{16,}' packages/

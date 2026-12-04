@@ -191,7 +191,7 @@ describe("@paradox/schema validation & security guards", () => {
     expect(codes).toContain("FAULT_AFTER_TERMINATION");
   });
 
-  it("supports Genesis v0.1.0 compatibility assessment & migration while rejecting incompatible engine ranges", () => {
+  it("supports Genesis v0.1.0 & Divergence v0.2.0 compatibility assessment & migration while rejecting incompatible engine ranges", () => {
     const legacy = createValidExperiment(); // declares ">=0.1.0 <0.2.0"
     expect(validateExperiment(legacy).valid).toBe(true);
     const assessment = assessExperimentEngineCompatibility(legacy);
@@ -200,11 +200,19 @@ describe("@paradox/schema validation & security guards", () => {
     expect(assessment.exactRuntimeMatch).toBe(false);
     expect(assessment.advisoryNotice).toContain("without guaranteeing identical cross-version digests");
 
-    const migrated = migrateLegacyExperimentToCurrentEngine(legacy);
+    const divergenceExp = { ...legacy, engineCompatibility: ">=0.1.0 <0.3.0" };
+    expect(validateExperiment(divergenceExp).valid).toBe(true);
+    const divAssessment = assessExperimentEngineCompatibility(divergenceExp);
+    expect(divAssessment.compatible).toBe(true);
+    expect(divAssessment.legacyGenesisRange).toBe(true);
+    expect(divAssessment.exactRuntimeMatch).toBe(false);
+    expect(divAssessment.advisoryNotice).toContain("v0.2.0");
+
+    const migrated = migrateLegacyExperimentToCurrentEngine(divergenceExp);
     expect(migrated.engineCompatibility).toBe(SUPPORTED_ENGINE_COMPATIBILITY);
     expect(assessExperimentEngineCompatibility(migrated).exactRuntimeMatch).toBe(true);
 
-    const futureExp = { ...legacy, engineCompatibility: ">=0.3.0 <0.4.0" };
+    const futureExp = { ...legacy, engineCompatibility: ">=0.4.0 <0.5.0" };
     const futureRes = validateExperiment(futureExp);
     expect(futureRes.valid).toBe(false);
     expect(futureRes.issues.map((i) => i.code)).toContain("UNSUPPORTED_ENGINE_COMPATIBILITY");

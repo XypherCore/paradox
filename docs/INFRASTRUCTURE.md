@@ -1,7 +1,7 @@
 # PARADOX — Infrastructure, Toolchain, Dependencies & Hosting Analysis
 
-**Last Updated:** 2026-12-01  
-**Verification Basis:** Verified in `v0.2.0` Phases P2.1–P2.5 (`2026-12-01`) via `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (`28/28` files, `71/71` tests), `pnpm test:e2e` (`10/10` Chromium E2E tests), and local `pnpm licenses list` scan.
+**Last Updated:** 2026-12-03  
+**Verification Basis:** Verified across `release/v0.3.0` (`2026-12-03`) via clean `pnpm install --frozen-lockfile --offline`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test` (including Node vs `@vitest/web-worker` parity across all `11` reference labs), `pnpm test:e2e` (`14/14` Playwright Chromium E2E tests), and local `pnpm licenses list` scan.
 
 ---
 
@@ -13,7 +13,7 @@ All installed packages below are pinned to exact semver versions (zero `^` or `~
 | :--- | :--- | :--- | :--- | :--- |
 | **Node.js** | `>=22.12.0` (`24.12.0` local) | Runtime / tooling | MIT | Satisfies Vitest 5 (`>=22.12.0`) and ESLint 10 (`>=24`). Includes Corepack `0.34.5`. |
 | **`pnpm`** | `12.23.0` | Monorepo package manager | MIT | Pinned via `"packageManager": "pnpm@12.23.0"` (updated from provisional `12.24.0` to actual published latest). Uses local `.pnpm-store` and `verifyDepsBeforeRun: false` for offline sandbox script reliability. |
-| **`typescript`** | `6.0.2` | Language & compiler | Apache-2.0 | Verified clean compilation across all 8 packages + `src/worker/tsconfig.json`. Avoids `baseUrl` (deprecated in TS 6.0, removed in TS 7.0); explicit `"types"` arrays enforced. |
+| **`typescript`** | `6.0.2` | Language & compiler | Apache-2.0 | Verified clean compilation across all `10` `v0.3.0` workspace packages + `src/worker/tsconfig.json`. Avoids `baseUrl` (deprecated in TS 6.0, removed in TS 7.0); explicit `"types"` arrays enforced. |
 | **`eslint`** | `10.16.0` | Static linting | MIT | Verified compatible with `typescript-eslint@8.74.0`, `eslint-plugin-react-hooks@7.1.1`, `eslint-plugin-react-refresh@0.5.8`, and `typescript@6.0.2`. Fallback to `9.x` not needed. |
 | **`@eslint/js`** | `10.0.1` | ESLint core rules | MIT | Flat config (`eslint.config.mjs`). |
 | **`typescript-eslint`** | `8.74.0` | TS ESLint integration | MIT | Peer-verified (`eslint ^8.57 \|\| ^9 \|\| ^10`, `typescript >=4.8.4 <6.1.0`). |
@@ -24,7 +24,7 @@ All installed packages below are pinned to exact semver versions (zero `^` or `~
 | **`@xyflow/react`** | `13.0.3` | Topology canvas | MIT | MIT core only; never include xyflow Pro add-ons (separate Pro License). |
 | **`zustand`** | `5.1.0` | Studio UI state | MIT | UI state only; simulation state isolated in Web Worker. |
 | **`@tanstack/react-virtual`** | `3.14.29` | Event log virtualization | MIT | `minimumReleaseAgeExclude` entry logged in `pnpm-workspace.yaml`. |
-| **`vite`** | `8.4.0` | Studio bundler / preview | MIT | Verified `v0.2.0` production build (`sourcemap: false`, `5` dist files; `index-*.js` `938.17 kB` / `268.13 kB` gzip, `simulation.worker-*.js` `296.53 kB`, well within Cloudflare `25 MiB` ceiling). |
+| **`vite`** | `8.4.0` | Studio bundler / preview | MIT | Verified `v0.3.0` production build (`sourcemap: false`, `5` dist files; `index-*.js` `1,116.37 kB` / `302.05 kB` gzip, `simulation.worker-*.js` `399.72 kB`, well within Cloudflare `25 MiB` ceiling). |
 | **`@vitejs/plugin-react`** | `6.3.0` | Vite React integration | MIT | Peer-verified with Vite `8.4.0`. |
 | **`vitest`** | `5.1.2` | Unit & integration tests | MIT | Verified `9/9` smoke tests passing. |
 | **`@vitest/web-worker`** | `5.1.2` | Worker testing in Node | MIT | Verified Vite `?worker` module worker execution in `packages/studio/tests/worker-smoke.test.ts`. |
@@ -37,7 +37,10 @@ All installed packages below are pinned to exact semver versions (zero `^` or `~
 
 ---
 
-## 2. Hosting & Cost Analysis (Zero Paid Infrastructure)
+## 2. Hosting & CI Cost Analysis (Zero Paid Infrastructure)
+
+### CI Verification (`$0` Cost Guardrails)
+- **Workflow:** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, Chromium `pnpm test:e2e`, source-map absence, `"private": true`, `LICENSE*` absence, and secret scans using commit-SHA pinned GitHub Actions (`actions/checkout`, `actions/setup-node`, `pnpm/action-setup`), `permissions: { contents: read }`, concurrency cancellation, single-runner execution, and zero paid external services.
 
 ### Local Execution (`v0.1.0`)
 - **Cost:** **$0**. Runs locally via Vite preview or static files with IndexedDB storage.

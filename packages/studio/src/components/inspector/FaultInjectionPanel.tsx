@@ -27,11 +27,12 @@ export function FaultInjectionPanel() {
   const [durationMs, setDurationMs] = useState<string>("");
   const [scheduledAtTimeMs, setScheduledAtTimeMs] = useState<number>(2000);
 
+  const faultableNodes = draftExperiment.nodes.filter((n) => n.kind !== "client");
   const effectiveTargetMode = selectedLinkId ? "link" : selectedNodeId ? "node" : fallbackMode;
   const effectiveNodeId =
-    selectedNodeId && draftExperiment.nodes.some((n) => n.id === selectedNodeId)
+    selectedNodeId && faultableNodes.some((n) => n.id === selectedNodeId)
       ? selectedNodeId
-      : (draftExperiment.nodes[0]?.id ?? "");
+      : (faultableNodes[0]?.id ?? "");
   const effectiveLinkId =
     selectedLinkId && draftExperiment.links.some((l) => l.id === selectedLinkId)
       ? selectedLinkId
@@ -151,11 +152,15 @@ export function FaultInjectionPanel() {
                   selectNode(e.target.value);
                 }}
               >
-                {draftExperiment.nodes.map((n) => (
-                  <option key={n.id} value={n.id}>
-                    {n.id} ({n.kind})
-                  </option>
-                ))}
+                {faultableNodes.length === 0 ? (
+                  <option value="">No crashable nodes</option>
+                ) : (
+                  faultableNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.id} ({n.kind})
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
@@ -338,7 +343,7 @@ export function FaultInjectionPanel() {
         <button
           type="button"
           className="btn btn-danger"
-          disabled={isTerminal}
+          disabled={isTerminal || (effectiveTargetMode === "node" ? !effectiveNodeId : !effectiveLinkId)}
           onClick={handleDispatchFault}
         >
           {isIdle ? "Schedule Fault" : isLive ? "Inject Live Fault Now" : "Reset Simulation First"}

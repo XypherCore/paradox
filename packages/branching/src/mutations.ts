@@ -12,13 +12,13 @@ import {
   type FaultDirection,
   type ScheduledFault
 } from "@paradox/faults";
+import { ReplicatedPrimaryComponent, ReplicatedReplicaComponent } from "@paradox/protocols";
 import {
+  createNodeComponent,
   validateExperiment,
   type ExperimentDefinitionV1,
   type ExperimentLink,
-  type ExperimentNode,
   type ExperimentScheduledFault,
-  type HydratedNodeComponent,
   type HydratedSimulation
 } from "@paradox/schema";
 import { BRANCHING_LIMITS, type BranchMutation, type BranchMutationRecord } from "./types.js";
@@ -99,6 +99,10 @@ function summarizeMutation(mutation: BranchMutation): string {
       return `Remove node "${mutation.targetId}"`;
     case "REMOVE_LINK":
       return `Remove link "${mutation.targetId}"`;
+    case "UPDATE_REPLICATION_POLICY":
+      return `${mutation.targetId}: updated replication policy`;
+    case "UPDATE_READ_CONSISTENCY":
+      return `${mutation.targetId}: updated read consistency / routing`;
   }
 }
 
@@ -183,13 +187,18 @@ function mutateEffectiveConfigOnly(
           const nextCfg = { ...node.config };
           if (mutation.serviceTimeMs !== undefined) nextCfg.serviceTimeMs = mutation.serviceTimeMs;
           if (mutation.serviceJitterMs !== undefined) nextCfg.serviceJitterMs = mutation.serviceJitterMs;
-          if ("downstreamTargetId" in mutation) {
-            if (mutation.downstreamTargetId === undefined) delete nextCfg.downstreamTargetId;
-            else nextCfg.downstreamTargetId = mutation.downstreamTargetId;
-          }
-          if ("downstreamTimeoutMs" in mutation) {
-            if (mutation.downstreamTimeoutMs === undefined) delete nextCfg.downstreamTimeoutMs;
-            else nextCfg.downstreamTimeoutMs = mutation.downstreamTimeoutMs;
+          if (mutation.clearDownstreamTarget === true) {
+            delete nextCfg.downstreamTargetId;
+            delete nextCfg.downstreamTimeoutMs;
+          } else {
+            if ("downstreamTargetId" in mutation) {
+              if (mutation.downstreamTargetId === undefined) delete nextCfg.downstreamTargetId;
+              else nextCfg.downstreamTargetId = mutation.downstreamTargetId;
+            }
+            if ("downstreamTimeoutMs" in mutation) {
+              if (mutation.downstreamTimeoutMs === undefined) delete nextCfg.downstreamTimeoutMs;
+              else nextCfg.downstreamTimeoutMs = mutation.downstreamTimeoutMs;
+            }
           }
           nodes[idx] = { ...node, config: nextCfg };
         } else if (node.kind === "database") {
@@ -333,6 +342,26 @@ function mutateEffectiveConfigOnly(
           throw new ParadoxError("INVALID_BRANCH_MUTATION", `Duplicate node id "${mutation.node.id}"`);
         }
         nodes.push(deepCloneJson(mutation.node));
+        if (mutation.node.kind === "replicated_replica") {
+          const targetPrimaryId = mutation.node.config.primaryId;
+          const primaryIdx = nodes.findIndex(
+            (n) => n.kind === "replicated_primary" && n.id === targetPrimaryId
+          );
+          if (primaryIdx !== -1) {
+            const pNode = nodes[primaryIdx]!;
+            if (pNode.kind === "replicated_primary" && !pNode.config.replicaIds.includes(mutation.node.id)) {
+              const nextReplicas = [...pNode.config.replicaIds, mutation.node.id];
+              const nextCfg = {
+                ...pNode.config,
+                replicaIds: nextReplicas
+              };
+              if (nextCfg.replicationMode === "SYNC_ALL" && nextCfg.requiredSyncReplicas !== undefined) {
+                nextCfg.requiredSyncReplicas = nextReplicas.length;
+              }
+              nodes[primaryIdx] = { ...pNode, config: nextCfg };
+            }
+          }
+        }
         break;
       }
 
@@ -349,7 +378,38 @@ function mutateEffectiveConfigOnly(
         if (idx === -1) {
           throw new ParadoxError("INVALID_BRANCH_MUTATION", `Node "${mutation.targetId}" not found`);
         }
+        const removedNode = nodes[idx]!;
         nodes.splice(idx, 1);
+        if (removedNode.kind === "replicated_replica") {
+          for (let nIdx = 0; nIdx < nodes.length; nIdx++) {
+            const candidate = nodes[nIdx]!;
+            if (candidate.kind === "replicated_primary" && candidate.config.replicaIds.includes(mutation.targetId)) {
+              const nextReplicas = candidate.config.replicaIds.filter((r) => r !== mutation.targetId);
+              const nextCfg = { ...candidate.config, replicaIds: nextReplicas };
+              if (nextCfg.replicationMode === "SYNC_ALL" && nextCfg.requiredSyncReplicas !== undefined) {
+                nextCfg.requiredSyncReplicas = nextReplicas.length;
+              } else if (
+                nextCfg.requiredSyncReplicas !== undefined &&
+                nextCfg.requiredSyncReplicas > nextReplicas.length
+              ) {
+                nextCfg.requiredSyncReplicas = nextReplicas.length;
+              }
+              nodes[nIdx] = { ...candidate, config: nextCfg };
+            } else if (
+              candidate.kind === "app_server" &&
+              candidate.config.downstreamReadTargets?.includes(mutation.targetId)
+            ) {
+              const nextTargets = candidate.config.downstreamReadTargets.filter((t) => t !== mutation.targetId);
+              const nextCfg = { ...candidate.config };
+              if (nextTargets.length > 0) {
+                nextCfg.downstreamReadTargets = nextTargets;
+              } else {
+                delete nextCfg.downstreamReadTargets;
+              }
+              nodes[nIdx] = { ...candidate, config: nextCfg };
+            }
+          }
+        }
         // Strip future un-fired faults referencing the removed node from effectiveConfig; past faults already fired stay historical.
         faults = faults.filter(
           (f) => f.targetId !== mutation.targetId || Boolean(scheduler?.hasFired(f.id)) || msToUs(f.atTimeMs) < nowVirtualTimeUs
@@ -368,6 +428,110 @@ function mutateEffectiveConfigOnly(
         );
         break;
       }
+
+      case "UPDATE_REPLICATION_POLICY": {
+        const idx = nodes.findIndex((n) => n.id === mutation.targetId);
+        if (idx === -1) {
+          throw new ParadoxError("INVALID_BRANCH_MUTATION", `Target node "${mutation.targetId}" not found`);
+        }
+        const node = nodes[idx]!;
+        if (node.kind !== "replicated_primary") {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `Node "${mutation.targetId}" is "${node.kind}", expected "replicated_primary"`
+          );
+        }
+        const nextCfg = { ...node.config };
+        if (mutation.replicationMode !== undefined) nextCfg.replicationMode = mutation.replicationMode;
+        if (mutation.writeAckPolicy !== undefined) nextCfg.writeAckPolicy = mutation.writeAckPolicy;
+        if (mutation.standbyAckStage !== undefined) nextCfg.standbyAckStage = mutation.standbyAckStage;
+        if (mutation.writeAckTimeoutMs !== undefined) nextCfg.writeAckTimeoutMs = mutation.writeAckTimeoutMs;
+        if (mutation.replicationDelayMs !== undefined) nextCfg.replicationDelayMs = mutation.replicationDelayMs;
+        if (mutation.requiredSyncReplicas !== undefined) {
+          nextCfg.requiredSyncReplicas = mutation.requiredSyncReplicas;
+        } else if (nextCfg.replicationMode === "ASYNC") {
+          delete nextCfg.requiredSyncReplicas;
+        } else if (nextCfg.replicationMode === "SYNC_ALL") {
+          nextCfg.requiredSyncReplicas = nextCfg.replicaIds.length;
+        } else if (nextCfg.replicationMode === "SEMI_SYNC" && nextCfg.requiredSyncReplicas === undefined) {
+          nextCfg.requiredSyncReplicas = Math.min(1, nextCfg.replicaIds.length);
+        }
+        nodes[idx] = { ...node, config: nextCfg };
+        break;
+      }
+
+      case "UPDATE_READ_CONSISTENCY": {
+        const idx = nodes.findIndex((n) => n.id === mutation.targetId);
+        if (idx === -1) {
+          throw new ParadoxError("INVALID_BRANCH_MUTATION", `Target node "${mutation.targetId}" not found`);
+        }
+        const node = nodes[idx]!;
+        if (node.kind === "replicated_replica") {
+          if (
+            mutation.operationConsistency !== undefined ||
+            mutation.readRoutingPolicy !== undefined ||
+            mutation.downstreamWriteTargetId !== undefined ||
+            mutation.downstreamReadTargets !== undefined
+          ) {
+            throw new ParadoxError(
+              "INVALID_BRANCH_MUTATION",
+              `UPDATE_READ_CONSISTENCY for replica "${mutation.targetId}" only accepts defaultReadConsistency and consistencyViolationBehavior`
+            );
+          }
+          const nextCfg = { ...node.config };
+          if (mutation.defaultReadConsistency !== undefined) {
+            nextCfg.defaultReadConsistency = mutation.defaultReadConsistency;
+          }
+          if (mutation.consistencyViolationBehavior !== undefined) {
+            nextCfg.consistencyViolationBehavior = mutation.consistencyViolationBehavior;
+          }
+          nodes[idx] = { ...node, config: nextCfg };
+        } else if (node.kind === "client") {
+          if (
+            mutation.defaultReadConsistency !== undefined ||
+            mutation.consistencyViolationBehavior !== undefined ||
+            mutation.readRoutingPolicy !== undefined ||
+            mutation.downstreamWriteTargetId !== undefined ||
+            mutation.downstreamReadTargets !== undefined
+          ) {
+            throw new ParadoxError(
+              "INVALID_BRANCH_MUTATION",
+              `UPDATE_READ_CONSISTENCY for client "${mutation.targetId}" only accepts operationConsistency`
+            );
+          }
+          const nextCfg = { ...node.config };
+          if (mutation.operationConsistency !== undefined) {
+            nextCfg.operationConsistency = mutation.operationConsistency;
+          }
+          nodes[idx] = { ...node, config: nextCfg };
+        } else if (node.kind === "app_server") {
+          if (
+            mutation.defaultReadConsistency !== undefined ||
+            mutation.consistencyViolationBehavior !== undefined ||
+            mutation.operationConsistency !== undefined
+          ) {
+            throw new ParadoxError(
+              "INVALID_BRANCH_MUTATION",
+              `UPDATE_READ_CONSISTENCY for app_server "${mutation.targetId}" only accepts readRoutingPolicy, downstreamWriteTargetId, and downstreamReadTargets`
+            );
+          }
+          const nextCfg = { ...node.config };
+          if (mutation.readRoutingPolicy !== undefined) nextCfg.readRoutingPolicy = mutation.readRoutingPolicy;
+          if (mutation.downstreamWriteTargetId !== undefined) {
+            nextCfg.downstreamWriteTargetId = mutation.downstreamWriteTargetId;
+          }
+          if (mutation.downstreamReadTargets !== undefined) {
+            nextCfg.downstreamReadTargets = [...mutation.downstreamReadTargets];
+          }
+          nodes[idx] = { ...node, config: nextCfg };
+        } else {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `Node "${mutation.targetId}" of kind "${node.kind}" does not support UPDATE_READ_CONSISTENCY`
+          );
+        }
+        break;
+      }
     }
   }
 
@@ -377,60 +541,6 @@ function mutateEffectiveConfigOnly(
     links,
     faults
   };
-}
-
-function buildDynamicNodeComponent(
-  nodeDef: ExperimentNode,
-  sim: HydratedSimulation
-): HydratedNodeComponent {
-  switch (nodeDef.kind) {
-    case "client":
-      return new ClientWorkloadComponent({
-        id: nodeDef.id,
-        targetId: nodeDef.config.targetId,
-        arrivalPattern: nodeDef.config.arrivalPattern,
-        rateRps: nodeDef.config.rateRps,
-        burstConfig: nodeDef.config.burstConfig,
-        maxRequests: nodeDef.config.maxRequests,
-        requestTimeoutMs: nodeDef.config.requestTimeoutMs,
-        readRatio: nodeDef.config.readRatio,
-        links: sim.linkDirectory,
-        metricsSink: sim.metrics
-      });
-    case "load_balancer":
-      return new LoadBalancerComponent({
-        id: nodeDef.id,
-        targets: nodeDef.config.targets,
-        routingPolicy: nodeDef.config.routingPolicy,
-        healthCheck: nodeDef.config.healthCheck,
-        noHealthyBackendPolicy: nodeDef.config.noHealthyBackendPolicy,
-        links: sim.linkDirectory,
-        metricsSink: sim.metrics
-      });
-    case "app_server":
-      return new ApplicationServerComponent({
-        id: nodeDef.id,
-        serviceTimeMs: nodeDef.config.serviceTimeMs,
-        serviceJitterMs: nodeDef.config.serviceJitterMs,
-        maxConcurrency: nodeDef.config.maxConcurrency,
-        maxQueueDepth: nodeDef.config.maxQueueDepth,
-        downstreamTargetId: nodeDef.config.downstreamTargetId,
-        downstreamTimeoutMs: nodeDef.config.downstreamTimeoutMs,
-        links: sim.linkDirectory,
-        metricsSink: sim.metrics
-      });
-    case "database":
-      return new DatabaseComponent({
-        id: nodeDef.id,
-        readLatencyMs: nodeDef.config.readLatencyMs,
-        writeLatencyMs: nodeDef.config.writeLatencyMs,
-        latencyJitterMs: nodeDef.config.latencyJitterMs,
-        maxConnections: nodeDef.config.maxConnections,
-        maxQueueDepth: nodeDef.config.maxQueueDepth,
-        links: sim.linkDirectory,
-        metricsSink: sim.metrics
-      });
-  }
 }
 
 /**
@@ -472,9 +582,7 @@ export function applyBranchMutationBatch(input: {
   const activeProjectedForValidation: ExperimentDefinitionV1 = {
     ...projectedRaw,
     faults: projectedRaw.faults.filter((f) => currentTargetIds.has(f.targetId)),
-    recordedCommands: projectedRaw.recordedCommands.filter(
-      (cmd) => currentTargetIds.has(cmd.action.targetId) || cmd.atTimeUs > virtualTimeUs
-    )
+    recordedCommands: projectedRaw.recordedCommands.filter((cmd) => currentTargetIds.has(cmd.action.targetId))
   };
 
   const validation = validateExperiment(activeProjectedForValidation);
@@ -543,12 +651,21 @@ export function applyBranchMutationBatch(input: {
             comp.reconfigureProcessing({
               ...(mutation.serviceTimeMs !== undefined ? { serviceTimeMs: mutation.serviceTimeMs } : {}),
               ...(mutation.serviceJitterMs !== undefined ? { serviceJitterMs: mutation.serviceJitterMs } : {}),
-              ...("downstreamTargetId" in mutation
-                ? { downstreamTargetId: mutation.downstreamTargetId, hasDownstreamTargetId: true }
-                : {}),
-              ...("downstreamTimeoutMs" in mutation
-                ? { downstreamTimeoutMs: mutation.downstreamTimeoutMs, hasDownstreamTimeoutMs: true }
-                : {})
+              ...(mutation.clearDownstreamTarget === true
+                ? {
+                    downstreamTargetId: undefined,
+                    hasDownstreamTargetId: true,
+                    downstreamTimeoutMs: undefined,
+                    hasDownstreamTimeoutMs: true
+                  }
+                : {
+                    ...("downstreamTargetId" in mutation
+                      ? { downstreamTargetId: mutation.downstreamTargetId, hasDownstreamTargetId: true }
+                      : {}),
+                    ...("downstreamTimeoutMs" in mutation
+                      ? { downstreamTimeoutMs: mutation.downstreamTimeoutMs, hasDownstreamTimeoutMs: true }
+                      : {})
+                  })
             });
           } else if (comp instanceof DatabaseComponent) {
             comp.reconfigureProcessing({
@@ -641,9 +758,19 @@ export function applyBranchMutationBatch(input: {
         }
 
         case "ADD_NODE": {
-          const comp = buildDynamicNodeComponent(mutation.node, input.sim);
+          const comp = createNodeComponent(mutation.node, {
+            linkDirectory: input.sim.linkDirectory,
+            metrics: input.sim.metrics,
+            replicationMonitor: input.sim.replicationMonitor
+          });
           input.sim.nodes.set(comp.id, comp);
           input.sim.engine.registerDynamicComponent(comp);
+          if (comp instanceof ReplicatedReplicaComponent && mutation.node.kind === "replicated_replica") {
+            const parentPrimary = input.sim.nodes.get(mutation.node.config.primaryId);
+            if (parentPrimary instanceof ReplicatedPrimaryComponent) {
+              parentPrimary.addReplicaTarget(comp.id, ctx);
+            }
+          }
           break;
         }
 
@@ -669,6 +796,7 @@ export function applyBranchMutationBatch(input: {
           link.onRemoved(ctx);
           faultScheduler?.removeFaultsForTarget(mutation.targetId, ctx);
           input.sim.engine.cancelPendingEvents((ev) => ev.targetComponentId === mutation.targetId);
+          input.sim.engine.purgeFutureCommandsForComponent(mutation.targetId);
           input.sim.linkDirectory.unregisterLink(link.sourceId, link.targetId);
           input.sim.links.delete(mutation.targetId);
           input.sim.engine.unregisterDynamicComponent(mutation.targetId);
@@ -683,13 +811,92 @@ export function applyBranchMutationBatch(input: {
           for (const candidate of input.sim.nodes.values()) {
             if (candidate instanceof LoadBalancerComponent && candidate.id !== mutation.targetId) {
               candidate.handleRemovedBackend(mutation.targetId, ctx);
+            } else if (
+              nodeComp instanceof ReplicatedReplicaComponent &&
+              candidate instanceof ReplicatedPrimaryComponent &&
+              candidate.id !== mutation.targetId
+            ) {
+              candidate.removeReplicaTarget(mutation.targetId, ctx);
+            } else if (
+              nodeComp instanceof ReplicatedReplicaComponent &&
+              candidate instanceof ApplicationServerComponent &&
+              candidate.id !== mutation.targetId
+            ) {
+              const priorNode = input.effectiveConfig.nodes.find((n) => n.id === candidate.id);
+              if (
+                priorNode?.kind === "app_server" &&
+                priorNode.config.downstreamReadTargets?.includes(mutation.targetId)
+              ) {
+                const projNode = normalizedConfig.nodes.find((n) => n.id === candidate.id);
+                if (projNode?.kind === "app_server") {
+                  candidate.reconfigureReadSplit({
+                    downstreamReadTargets: projNode.config.downstreamReadTargets ?? []
+                  });
+                }
+              }
             }
           }
           nodeComp.onRemoved(ctx);
           faultScheduler?.removeFaultsForTarget(mutation.targetId, ctx);
           input.sim.engine.cancelPendingEvents((ev) => ev.targetComponentId === mutation.targetId);
+          input.sim.engine.purgeFutureCommandsForComponent(mutation.targetId);
           input.sim.nodes.delete(mutation.targetId);
           input.sim.engine.unregisterDynamicComponent(mutation.targetId);
+          break;
+        }
+
+        case "UPDATE_REPLICATION_POLICY": {
+          const comp = input.sim.nodes.get(mutation.targetId);
+          if (!(comp instanceof ReplicatedPrimaryComponent)) {
+            throw new ParadoxError("UNKNOWN_COMPONENT", `ReplicatedPrimary "${mutation.targetId}" missing`);
+          }
+          comp.reconfigureReplicationPolicy(
+            {
+              ...(mutation.replicationMode !== undefined ? { replicationMode: mutation.replicationMode } : {}),
+              ...(mutation.writeAckPolicy !== undefined ? { writeAckPolicy: mutation.writeAckPolicy } : {}),
+              ...(mutation.requiredSyncReplicas !== undefined
+                ? { requiredSyncReplicas: mutation.requiredSyncReplicas }
+                : {}),
+              ...(mutation.standbyAckStage !== undefined ? { standbyAckStage: mutation.standbyAckStage } : {}),
+              ...(mutation.writeAckTimeoutMs !== undefined ? { writeAckTimeoutMs: mutation.writeAckTimeoutMs } : {}),
+              ...(mutation.replicationDelayMs !== undefined ? { replicationDelayMs: mutation.replicationDelayMs } : {})
+            },
+            ctx
+          );
+          break;
+        }
+
+        case "UPDATE_READ_CONSISTENCY": {
+          const comp = input.sim.nodes.get(mutation.targetId);
+          if (comp instanceof ReplicatedReplicaComponent) {
+            comp.reconfigureReadConsistency(
+              {
+                ...(mutation.defaultReadConsistency !== undefined
+                  ? { defaultReadConsistency: mutation.defaultReadConsistency }
+                  : {}),
+                ...(mutation.consistencyViolationBehavior !== undefined
+                  ? { consistencyViolationBehavior: mutation.consistencyViolationBehavior }
+                  : {})
+              },
+              ctx
+            );
+          } else if (comp instanceof ClientWorkloadComponent) {
+            if (mutation.operationConsistency !== undefined) {
+              comp.reconfigureConsistency(mutation.operationConsistency);
+            }
+          } else if (comp instanceof ApplicationServerComponent) {
+            comp.reconfigureReadSplit({
+              ...(mutation.readRoutingPolicy !== undefined ? { readRoutingPolicy: mutation.readRoutingPolicy } : {}),
+              ...(mutation.downstreamWriteTargetId !== undefined
+                ? { downstreamWriteTargetId: mutation.downstreamWriteTargetId }
+                : {}),
+              ...(mutation.downstreamReadTargets !== undefined
+                ? { downstreamReadTargets: mutation.downstreamReadTargets }
+                : {})
+            });
+          } else {
+            throw new ParadoxError("UNKNOWN_COMPONENT", `Target component "${mutation.targetId}" missing`);
+          }
           break;
         }
       }

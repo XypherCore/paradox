@@ -1,7 +1,7 @@
 # PARADOX — Discrete-Event Simulation Engine Specification (`@paradox/core`)
 
-**Last Updated:** 2026-12-01  
-**Target Package:** `@paradox/core` (Zero external or internal dependencies; engine `0.2.0`)
+**Last Updated:** 2026-12-03  
+**Target Package:** `@paradox/core` (Zero external or internal dependencies; active `0.3.0` on `release/v0.3.0`)
 
 ---
 
@@ -137,7 +137,7 @@ export interface SimulationSnapshot {
 }
 ```
 
-> **Note (`v0.2.0` — Divergence):** `v0.2.0` upgrades snapshots to `SimulationSnapshotV2` (`snapshotFormatVersion: 2`, `engineVersion: "0.2.0"`), adding SHA-256 `snapshotDigest` integrity verification, self-contained `effectiveConfig`, `branchMutationsApplied`, and decoupled `traceAnchor` metadata while excluding bulk trace logs; see [`docs/BRANCHING_COMPARISON_SPEC.md`](./BRANCHING_COMPARISON_SPEC.md).
+> **Note (`v0.2.0` / `v0.3.0`):** `v0.2.0` upgraded snapshots to `SimulationSnapshotV2` (`snapshotFormatVersion: 2`, strict match against active `PARADOX_CORE_VERSION`, i.e., `"0.3.0"` on `release/v0.3.0`), adding SHA-256 `snapshotDigest` integrity verification (computed cleanly via streaming `IncrementalSha256` without double engine cloning in `v0.3.0` `P3.1`), self-contained `effectiveConfig`, `branchMutationsApplied`, and decoupled `traceAnchor` metadata while excluding bulk trace logs; `v0.3.0` `P3.2` fixed `SimulationEngine.lastProcessedSeq` monotonic increment parity on step execution. See [`docs/BRANCHING_COMPARISON_SPEC.md`](./BRANCHING_COMPARISON_SPEC.md).
 
 ### Cross-Version Snapshot Compatibility Policy
 - **Explicit Non-Promise:** `SimulationSnapshot` instances are strictly bound to exact matching `engineVersion` and `snapshotFormatVersion`. **No cross-version snapshot compatibility is promised** across different engine releases (`v0.1.0` -> `v0.2.0` -> `v0.3.0`). Restoring an incompatible snapshot throws `ParadoxError('INCOMPATIBLE_SNAPSHOT_VERSION')`.

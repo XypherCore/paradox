@@ -7,9 +7,12 @@ import {
   msToUs,
   type ResourceLimits
 } from "@paradox/core";
+import { validateReplicationPolicyConfig } from "@paradox/protocols";
 import {
-  EXPERIMENT_SCHEMA_VERSION,
+  EXPERIMENT_SCHEMA_VERSION_1_1,
+  EXPERIMENT_SCHEMA_VERSIONS,
   ExperimentDefinitionV1Schema,
+  REPLICATION_ENGINE_COMPATIBILITY,
   SUPPORTED_ENGINE_COMPATIBILITY,
   type ExperimentDefinitionV1,
   type ExperimentLink,
@@ -96,14 +99,26 @@ export function assessExperimentEngineCompatibility(
   }
 
   const v010: SemverTuple = [0, 1, 0];
-  if (nativeMatch === false && satisfiesRange(v010, declared) === true && declared.includes("<0.2.0")) {
+  const v020: SemverTuple = [0, 2, 0];
+  const v030: SemverTuple = [0, 3, 0];
+  const isLegacyGenesis =
+    compareSemver(engineTuple, v020) >= 0 &&
+    satisfiesRange(v010, declared) === true &&
+    declared.includes("<0.2.0");
+  const isLegacyDivergence =
+    compareSemver(engineTuple, v030) >= 0 &&
+    satisfiesRange(v020, declared) === true &&
+    declared.includes("<0.3.0");
+
+  if (nativeMatch === false && (isLegacyGenesis || isLegacyDivergence)) {
+    const legacyLabel = isLegacyDivergence && !isLegacyGenesis ? "v0.2.0" : "v0.1.0";
     return {
       compatible: true,
       legacyGenesisRange: true,
       exactRuntimeMatch: false,
       declaredRange: declared,
       currentEngineVersion,
-      advisoryNotice: `Experiment declares v0.1.0 compatibility (${declared}). Declarative definition imports cleanly on engine ${currentEngineVersion}, without guaranteeing identical cross-version digests to v0.1.0.`
+      advisoryNotice: `Experiment declares ${legacyLabel} compatibility (${declared}). Declarative definition imports cleanly on engine ${currentEngineVersion}, without guaranteeing identical cross-version digests to ${legacyLabel}.`
     };
   }
 
@@ -205,6 +220,34 @@ function checkQuantizableMs(
 }
 
 /**
+ * Determines whether an experiment defines replication nodes, session consistency, or read/write split routes.
+ */
+export function hasReplicationFeatures(def: Pick<ExperimentDefinitionV1, "nodes">): boolean {
+  for (const node of def.nodes) {
+    if (node.kind === "replicated_primary" || node.kind === "replicated_replica") {
+      return true;
+    }
+    if (
+      node.kind === "client" &&
+      (node.config.keySpaceSize !== undefined ||
+        node.config.sessionCount !== undefined ||
+        node.config.operationConsistency !== undefined)
+    ) {
+      return true;
+    }
+    if (
+      node.kind === "app_server" &&
+      (node.config.downstreamWriteTargetId !== undefined ||
+        node.config.downstreamReadTargets !== undefined ||
+        node.config.readRoutingPolicy !== undefined)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Performs structural Zod validation plus semantic distributed-topology verification.
  */
 export function validateExperiment(input: unknown): ValidationResult {
@@ -222,14 +265,17 @@ export function validateExperiment(input: unknown): ValidationResult {
   }
 
   const maybeRecord = input as Record<string, unknown>;
-  if (maybeRecord.schemaVersion !== EXPERIMENT_SCHEMA_VERSION) {
+  if (
+    typeof maybeRecord.schemaVersion !== "string" ||
+    !(EXPERIMENT_SCHEMA_VERSIONS as readonly string[]).includes(maybeRecord.schemaVersion)
+  ) {
     return {
       valid: false,
       issues: [
         {
           code: "UNSUPPORTED_SCHEMA_VERSION",
           severity: "error",
-          message: `Unsupported schemaVersion "${String(maybeRecord.schemaVersion)}". Expected "${EXPERIMENT_SCHEMA_VERSION}".`,
+          message: `Unsupported schemaVersion "${String(maybeRecord.schemaVersion)}". Expected one of ${EXPERIMENT_SCHEMA_VERSIONS.join(", ")}.`,
           fieldPath: "schemaVersion"
         }
       ]
@@ -259,6 +305,26 @@ export function validateExperiment(input: unknown): ValidationResult {
       message: `Experiment engineCompatibility "${def.engineCompatibility}" does not support current engine (${engineCompat.currentEngineVersion})`,
       fieldPath: "engineCompatibility"
     });
+  }
+
+  const usesReplication = hasReplicationFeatures(def);
+  if (usesReplication) {
+    if (def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1) {
+      issues.push({
+        code: "REPLICATION_REQUIRES_SCHEMA_1_1",
+        severity: "error",
+        message: `Replication nodes and consistency policies require schemaVersion "${EXPERIMENT_SCHEMA_VERSION_1_1}" (got "${def.schemaVersion}")`,
+        fieldPath: "schemaVersion"
+      });
+    }
+    if (satisfiesRange([0, 2, 0], def.engineCompatibility) === true) {
+      issues.push({
+        code: "INCOMPATIBLE_REPLICATION_ENGINE_METADATA",
+        severity: "error",
+        message: `Replication schema "${EXPERIMENT_SCHEMA_VERSION_1_1}" requires engineCompatibility excluding pre-v0.3.0 engines (e.g. "${REPLICATION_ENGINE_COMPATIBILITY}")`,
+        fieldPath: "engineCompatibility"
+      });
+    }
   }
 
   if (
@@ -579,11 +645,15 @@ export function validateExperiment(input: unknown): ValidationResult {
             fieldPath: `nodes.${String(i)}.config.downstreamTargetId`
           });
         } else {
-          if (db.kind !== "database") {
+          if (
+            db.kind !== "database" &&
+            db.kind !== "replicated_primary" &&
+            db.kind !== "replicated_replica"
+          ) {
             issues.push({
               code: "INVALID_DOWNSTREAM_TARGET_KIND",
               severity: "error",
-              message: `ApplicationServer "${node.id}" downstream target "${db.id}" must be database, got "${db.kind}"`,
+              message: `ApplicationServer "${node.id}" downstream target "${db.id}" must be database, replicated_primary, or replicated_replica, got "${db.kind}"`,
               entityId: node.id,
               fieldPath: `nodes.${String(i)}.config.downstreamTargetId`
             });
@@ -592,10 +662,103 @@ export function validateExperiment(input: unknown): ValidationResult {
             issues.push({
               code: "MISSING_LINK_FOR_ROUTE",
               severity: "error",
-              message: `No bidirectional network link connects "${node.id}" to Database "${db.id}"`,
+              message: `No bidirectional network link connects "${node.id}" to downstream node "${db.id}"`,
               entityId: node.id,
               fieldPath: `nodes.${String(i)}.config.downstreamTargetId`
             });
+          }
+        }
+      }
+      if (node.config.downstreamWriteTargetId !== undefined) {
+        const writeTarget = nodeMap.get(node.config.downstreamWriteTargetId);
+        if (!writeTarget) {
+          issues.push({
+            code: "MISSING_TARGET_NODE",
+            severity: "error",
+            message: `ApplicationServer "${node.id}" downstreamWriteTargetId "${node.config.downstreamWriteTargetId}" not found`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.downstreamWriteTargetId`
+          });
+        } else {
+          if (writeTarget.kind !== "database" && writeTarget.kind !== "replicated_primary") {
+            issues.push({
+              code: "INVALID_WRITE_TARGET_KIND",
+              severity: "error",
+              message: `ApplicationServer "${node.id}" write target "${writeTarget.id}" must be database or replicated_primary, got "${writeTarget.kind}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.downstreamWriteTargetId`
+            });
+          }
+          if (!pairSet.has(undirectedPairKey(node.id, writeTarget.id))) {
+            issues.push({
+              code: "MISSING_LINK_FOR_ROUTE",
+              severity: "error",
+              message: `No bidirectional network link connects "${node.id}" to write target "${writeTarget.id}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.downstreamWriteTargetId`
+            });
+          }
+        }
+      }
+      if (node.config.downstreamReadTargets !== undefined) {
+        if (
+          node.config.downstreamWriteTargetId === undefined &&
+          node.config.downstreamTargetId === undefined
+        ) {
+          issues.push({
+            code: "MISSING_WRITE_TARGET",
+            severity: "error",
+            message: `ApplicationServer "${node.id}" defines downstreamReadTargets without downstreamWriteTargetId or downstreamTargetId`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.downstreamReadTargets`
+          });
+        }
+        const seenReadTargets = new Set<string>();
+        for (let rIdx = 0; rIdx < node.config.downstreamReadTargets.length; rIdx++) {
+          const readTargetId = node.config.downstreamReadTargets[rIdx]!;
+          if (seenReadTargets.has(readTargetId)) {
+            issues.push({
+              code: "DUPLICATE_READ_TARGET",
+              severity: "error",
+              message: `ApplicationServer "${node.id}" lists duplicate read target "${readTargetId}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.downstreamReadTargets.${String(rIdx)}`
+            });
+            continue;
+          }
+          seenReadTargets.add(readTargetId);
+          const readTarget = nodeMap.get(readTargetId);
+          if (!readTarget) {
+            issues.push({
+              code: "MISSING_TARGET_NODE",
+              severity: "error",
+              message: `ApplicationServer "${node.id}" downstreamReadTargets[${String(rIdx)}] "${readTargetId}" not found`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.downstreamReadTargets.${String(rIdx)}`
+            });
+          } else {
+            if (
+              readTarget.kind !== "database" &&
+              readTarget.kind !== "replicated_primary" &&
+              readTarget.kind !== "replicated_replica"
+            ) {
+              issues.push({
+                code: "INVALID_READ_TARGET_KIND",
+                severity: "error",
+                message: `ApplicationServer "${node.id}" read target "${readTargetId}" must be database, replicated_primary, or replicated_replica, got "${readTarget.kind}"`,
+                entityId: node.id,
+                fieldPath: `nodes.${String(i)}.config.downstreamReadTargets.${String(rIdx)}`
+              });
+            }
+            if (!pairSet.has(undirectedPairKey(node.id, readTarget.id))) {
+              issues.push({
+                code: "MISSING_LINK_FOR_ROUTE",
+                severity: "error",
+                message: `No bidirectional network link connects "${node.id}" to read target "${readTarget.id}"`,
+                entityId: node.id,
+                fieldPath: `nodes.${String(i)}.config.downstreamReadTargets.${String(rIdx)}`
+              });
+            }
           }
         }
       }
@@ -622,6 +785,146 @@ export function validateExperiment(input: unknown): ValidationResult {
           entityId: node.id,
           fieldPath: `nodes.${String(i)}.config.maxQueueDepth`
         });
+      }
+    } else if (node.kind === "replicated_primary") {
+      checkQuantizableMs(node.config.readLatencyMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.readLatencyMs`, node.id, issues);
+      checkQuantizableMs(node.config.writeLatencyMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.writeLatencyMs`, node.id, issues);
+      checkQuantizableMs(node.config.latencyJitterMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.latencyJitterMs`, node.id, issues);
+      checkQuantizableMs(node.config.replicationDelayMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.replicationDelayMs`, node.id, issues);
+      checkQuantizableMs(node.config.writeAckTimeoutMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.writeAckTimeoutMs`, node.id, issues);
+      checkQuantizableMs(node.config.catchupIntervalMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.catchupIntervalMs`, node.id, issues);
+      checkQuantizableMs(node.config.walFlushIntervalMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.walFlushIntervalMs`, node.id, issues);
+      if (node.config.maxQueueDepth > limits.maxQueueDepthPerComponent) {
+        issues.push({
+          code: "QUEUE_LIMIT_EXCEEDED",
+          severity: "error",
+          message: `ReplicatedPrimary "${node.id}" maxQueueDepth (${String(node.config.maxQueueDepth)}) exceeds limit (${String(limits.maxQueueDepthPerComponent)})`,
+          entityId: node.id,
+          fieldPath: `nodes.${String(i)}.config.maxQueueDepth`
+        });
+      }
+      try {
+        validateReplicationPolicyConfig({
+          replicaIds: node.config.replicaIds,
+          replicationMode: node.config.replicationMode,
+          writeAckPolicy: node.config.writeAckPolicy,
+          requiredSyncReplicas: node.config.requiredSyncReplicas,
+          standbyAckStage: node.config.standbyAckStage,
+          writeAckTimeoutMs: node.config.writeAckTimeoutMs,
+          writeTimeoutBehavior: node.config.writeTimeoutBehavior,
+          crashDurabilityMode: node.config.crashDurabilityMode,
+          recoveryPolicy: node.config.recoveryPolicy,
+          replicationDelayMs: node.config.replicationDelayMs,
+          replicationBatchSize: node.config.replicationBatchSize,
+          catchupIntervalMs: node.config.catchupIntervalMs,
+          maxLogEntries: node.config.maxLogEntries,
+          walFlushIntervalMs: node.config.walFlushIntervalMs
+        });
+      } catch (err) {
+        if (err instanceof ParadoxError) {
+          const reasonCode =
+            typeof err.details?.reasonCode === "string" ? err.details.reasonCode : "INVALID_REPLICATION_CONFIG";
+          issues.push({
+            code: reasonCode,
+            severity: "error",
+            message: err.message,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config`
+          });
+        } else {
+          throw err;
+        }
+      }
+      for (let rIdx = 0; rIdx < node.config.replicaIds.length; rIdx++) {
+        const replicaId = node.config.replicaIds[rIdx]!;
+        const replicaNode = nodeMap.get(replicaId);
+        if (!replicaNode) {
+          issues.push({
+            code: "MISSING_TARGET_NODE",
+            severity: "error",
+            message: `ReplicatedPrimary "${node.id}" references missing replica "${replicaId}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.replicaIds.${String(rIdx)}`
+          });
+        } else {
+          if (replicaNode.kind !== "replicated_replica") {
+            issues.push({
+              code: "INVALID_REPLICA_TARGET_KIND",
+              severity: "error",
+              message: `ReplicatedPrimary "${node.id}" replica "${replicaId}" must be replicated_replica, got "${replicaNode.kind}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.replicaIds.${String(rIdx)}`
+            });
+          } else if (replicaNode.config.primaryId !== node.id) {
+            issues.push({
+              code: "PRIMARY_REPLICA_MISMATCH",
+              severity: "error",
+              message: `Replica "${replicaId}" declares primaryId "${replicaNode.config.primaryId}" instead of "${node.id}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.replicaIds.${String(rIdx)}`
+            });
+          }
+          if (!pairSet.has(undirectedPairKey(node.id, replicaId))) {
+            issues.push({
+              code: "MISSING_LINK_FOR_ROUTE",
+              severity: "error",
+              message: `No bidirectional network link connects Primary "${node.id}" to Replica "${replicaId}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.replicaIds.${String(rIdx)}`
+            });
+          }
+        }
+      }
+    } else if (node.kind === "replicated_replica") {
+      checkQuantizableMs(node.config.applyLatencyMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.applyLatencyMs`, node.id, issues);
+      checkQuantizableMs(node.config.applyJitterMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.applyJitterMs`, node.id, issues);
+      checkQuantizableMs(node.config.readLatencyMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.readLatencyMs`, node.id, issues);
+      checkQuantizableMs(node.config.waitForLsnTimeoutMs, limits.maxVirtualTimeUs, `nodes.${String(i)}.config.waitForLsnTimeoutMs`, node.id, issues);
+      if (node.config.maxQueueDepth > limits.maxQueueDepthPerComponent) {
+        issues.push({
+          code: "QUEUE_LIMIT_EXCEEDED",
+          severity: "error",
+          message: `ReplicatedReplica "${node.id}" maxQueueDepth (${String(node.config.maxQueueDepth)}) exceeds limit (${String(limits.maxQueueDepthPerComponent)})`,
+          entityId: node.id,
+          fieldPath: `nodes.${String(i)}.config.maxQueueDepth`
+        });
+      }
+      const primaryNode = nodeMap.get(node.config.primaryId);
+      if (!primaryNode) {
+        issues.push({
+          code: "MISSING_TARGET_NODE",
+          severity: "error",
+          message: `ReplicatedReplica "${node.id}" references missing primaryId "${node.config.primaryId}"`,
+          entityId: node.id,
+          fieldPath: `nodes.${String(i)}.config.primaryId`
+        });
+      } else {
+        if (primaryNode.kind !== "replicated_primary") {
+          issues.push({
+            code: "INVALID_PRIMARY_TARGET_KIND",
+            severity: "error",
+            message: `ReplicatedReplica "${node.id}" primary "${primaryNode.id}" must be replicated_primary, got "${primaryNode.kind}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.primaryId`
+          });
+        } else if (!primaryNode.config.replicaIds.includes(node.id)) {
+          issues.push({
+            code: "PRIMARY_REPLICA_MISMATCH",
+            severity: "error",
+            message: `ReplicatedPrimary "${primaryNode.id}" replicaIds does not include "${node.id}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.primaryId`
+          });
+        }
+        if (!pairSet.has(undirectedPairKey(node.id, primaryNode.id))) {
+          issues.push({
+            code: "MISSING_LINK_FOR_ROUTE",
+            severity: "error",
+            message: `No bidirectional network link connects Replica "${node.id}" to Primary "${primaryNode.id}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.primaryId`
+          });
+        }
       }
     }
   }
