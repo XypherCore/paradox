@@ -8,6 +8,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased — `release/v0.4.0` (Resilience)]
 
+### Added / Changed (`v0.4.0` — Resilience on `release/v0.4.0`, Phase P4.3 Schema `"1.2.0"` & Branching Integration)
+- **`@paradox/resilience` & Hydrated Snapshot Wiring:**
+  - Implemented `SimulationComponent` interface on `ResilienceMonitor` (`RESILIENCE_MONITOR_ID = "__paradox_resilience_monitor__"`) so `"1.2.0"` simulations snapshot and restore resilience/duplicate-write telemetry atomically inside `SimulationSnapshotV2` without perturbing legacy `"1.0.0"`/`"1.1.0"` digests.
+- **Experiment Schema `"1.2.0"`, Validation & Hydration (`@paradox/schema`):**
+  - Linked `@paradox/resilience` offline (`pnpm-lock.yaml`) and introduced `EXPERIMENT_SCHEMA_VERSION_1_2 = "1.2.0"` (`EXPERIMENT_SCHEMA_VERSIONS = ["1.0.0", "1.1.0", "1.2.0"]`), strict Zod schemas for `RetryPolicyConfig`, `CircuitBreakerConfig`, `TokenBucketConfig`, `IdempotencyCacheConfig`, and `MessageQueueNode` (`kind: "message_queue"`), plus `CLOCK_SKEW`, `CLOCK_SKEW_RESET`, `DISK_SLOW_IO`, `DISK_SLOW_IO_RESTORE`, `DISK_FAILURE`, and `DISK_RECOVER` scheduled faults & recorded commands.
+  - Added `hasResilienceFeatures()`, semantic validation (`UNVERIFIED_EXACTLY_ONCE_REJECTED`, `RESILIENCE_REQUIRES_SCHEMA_1_2`, `INCOMPATIBLE_RESILIENCE_ENGINE_METADATA`, `RESOURCE_LIMIT_EXCEEDED` aggregate budget enforcement, clock/disk fault & command target-kind guards, consumer route checks), combined `"1.2.0"` replication support, legacy `"1.0.0"`/`"1.1.0"` preservation, and `ResilienceMonitor` + `MetricsCollector.setResilienceProvider()` hydration (`resilience-schema.test.ts`).
+- **Counterfactual Resilience Branching & Analytics (`@paradox/branching`, `@paradox/studio` Compile Sync):**
+  - Linked `@paradox/resilience` into `@paradox/branching`, extended `SimulationSnapshotV2` / `ExperimentWorkspaceBundleV2` / `BranchOutcomeSummary` (`resilienceSummary` via `extractResilienceStats()`), added `UPDATE_RETRY_POLICY`, `UPDATE_CIRCUIT_BREAKER`, `UPDATE_RATE_LIMITER`, `UPDATE_QUEUE_CONFIG`, and `UPDATE_IDEMPOTENCY_POLICY` across `types.ts`, `bundle-schema.ts`, and `mutations.ts` alongside queue consumer sync on `ADD_NODE`/`REMOVE_NODE` and non-retroactive historical guarantees (`Correction #9`), and added `BranchResilienceComparison` (`BranchComparisonReport.resilience` with KPI & attempt-amplification deltas across `compareBranches` and `createBranchComparisonSession`, `resilience-branching.test.ts`).
+  - Added temporary compile-safe P4.3 placeholders for `"message_queue"` in `InfrastructureNode.tsx`, `topology-templates.ts`, and `NodeConfigForm.tsx` ahead of full `P4.4` Studio UI.
+
 ### Added / Changed (`v0.4.0` — Resilience on `release/v0.4.0`, Phase P4.2 Runtime, Queue & Durability Integration)
 - **Extended Fault Dispatch & Shared Resilience Adapters (`@paradox/resilience`, `@paradox/faults`):**
   - Added `restoreFromAutoFault`, `restoreSlowIoByAutoFault`, and `recoverFailureByAutoFault` auto-restore precedence tracking plus `applyNodeResilienceFault()` shared node fault handler in `@paradox/resilience`.

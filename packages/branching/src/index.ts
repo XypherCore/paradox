@@ -29,6 +29,7 @@ export {
   type BranchComparisonWarning,
   type BranchReplicationComparison,
   type BranchReplicationEntry,
+  type BranchResilienceComparison,
   type CompareBranchesInput,
   type ComparisonMetricSummary,
   type ComparisonObservationWindow,
@@ -47,9 +48,12 @@ export {
   captureSnapshotV2,
   computeSnapshotV2Digest,
   deepFreeze,
+  extractReplicationStats,
+  extractResilienceStats,
   verifyAndRestoreSnapshotV2,
   type CaptureSnapshotV2Input,
-  type CapturedSnapshotResult
+  type CapturedSnapshotResult,
+  type ExtractedReplicationStats
 } from "./snapshot-v2.js";
 export { TraceLineageStore, buildForkBoundary } from "./trace-lineage.js";
 export {

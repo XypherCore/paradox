@@ -45,7 +45,7 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
           type="button"
           className="btn btn-sm"
           onClick={() => {
-            openModelDocs(node.kind);
+            openModelDocs(node.kind === "message_queue" ? null : node.kind);
           }}
         >
           Model Docs

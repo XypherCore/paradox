@@ -28,6 +28,8 @@ function kindLabel(kind: ExperimentNode["kind"]): string {
       return "PRIMARY DB";
     case "replicated_replica":
       return "READ REPLICA";
+    case "message_queue":
+      return "MESSAGE QUEUE";
   }
 }
 

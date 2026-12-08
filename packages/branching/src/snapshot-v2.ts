@@ -220,3 +220,15 @@ export function extractReplicationStats(sim: HydratedSimulation): ExtractedRepli
     maxReplicaLagEntries
   };
 }
+
+/**
+ * Extracts deterministic cross-component resilience metrics summary from a hydrated simulation when active.
+ */
+export function extractResilienceStats(
+  sim: HydratedSimulation
+): ReturnType<NonNullable<HydratedSimulation["resilienceMonitor"]>["getSummary"]> | undefined {
+  if (!sim.resilienceMonitor) {
+    return undefined;
+  }
+  return deepCloneJson(sim.resilienceMonitor.getSummary());
+}

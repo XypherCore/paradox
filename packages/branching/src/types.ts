@@ -1,7 +1,14 @@
 import type { AppReadRoutingPolicy, ReplicationConsistencyMode } from "@paradox/components";
 import type { RunStatus, SimTimeUs, SimulationSnapshot, SnapshotIntegrity } from "@paradox/core";
 import type { FaultDirection } from "@paradox/faults";
-import type { MetricsSnapshot } from "@paradox/metrics";
+import type { MetricsSnapshot, ResilienceSummaryView } from "@paradox/metrics";
+import type { QueueOverflowPolicy } from "@paradox/components";
+import type {
+  CircuitBreakerConfig,
+  IdempotencyCacheConfig,
+  RetryPolicyConfig,
+  TokenBucketConfig
+} from "@paradox/resilience";
 import type {
   ConsistencyViolationBehavior,
   ReplicationConsistencySummary,
@@ -145,6 +152,40 @@ export type BranchMutation =
       readonly readRoutingPolicy?: AppReadRoutingPolicy;
       readonly downstreamWriteTargetId?: string;
       readonly downstreamReadTargets?: readonly string[];
+    }
+  | {
+      readonly kind: "UPDATE_RETRY_POLICY";
+      readonly targetId: string;
+      readonly retryPolicy?: RetryPolicyConfig | undefined;
+      readonly downstreamRetryPolicy?: RetryPolicyConfig | undefined;
+      readonly attachIdempotencyKey?: boolean | undefined;
+    }
+  | {
+      readonly kind: "UPDATE_CIRCUIT_BREAKER";
+      readonly targetId: string;
+      readonly circuitBreaker?: CircuitBreakerConfig | undefined;
+      readonly downstreamCircuitBreaker?: CircuitBreakerConfig | undefined;
+      readonly forceResetCircuitBreaker?: boolean | undefined;
+    }
+  | {
+      readonly kind: "UPDATE_RATE_LIMITER";
+      readonly targetId: string;
+      readonly rateLimiter: TokenBucketConfig;
+    }
+  | {
+      readonly kind: "UPDATE_QUEUE_CONFIG";
+      readonly targetId: string;
+      readonly maxQueueDepth?: number | undefined;
+      readonly maxInFlightDeliveries?: number | undefined;
+      readonly maxDeliveries?: number | undefined;
+      readonly ackTimeoutMs?: number | undefined;
+      readonly overflowPolicy?: QueueOverflowPolicy | undefined;
+      readonly consumerIds?: readonly string[] | undefined;
+    }
+  | {
+      readonly kind: "UPDATE_IDEMPOTENCY_POLICY";
+      readonly targetId: string;
+      readonly idempotency: IdempotencyCacheConfig;
     };
 
 export interface BranchMutationRecord {
@@ -229,6 +270,7 @@ export interface BranchOutcomeSummary {
   readonly metrics: MetricsSnapshot;
   readonly replicationSummary?: ReplicationConsistencySummary;
   readonly maxReplicaLagEntries?: number;
+  readonly resilienceSummary?: ResilienceSummaryView;
 }
 
 export interface ExperimentBranch {

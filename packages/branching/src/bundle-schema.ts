@@ -1,14 +1,19 @@
 import { PARADOX_CORE_VERSION, PARADOX_SNAPSHOT_FORMAT_VERSION, ParadoxError } from "@paradox/core";
+import { RESILIENCE_LIMIT_CEILINGS } from "@paradox/resilience";
 import {
   AppReadRoutingPolicySchema,
+  CircuitBreakerConfigSchema,
   EXPERIMENT_SCHEMA_VERSIONS,
   ExperimentDefinitionV1Schema,
   FaultDirectionSchema,
+  IdempotencyCacheConfigSchema,
   LinkDirectionConfigSchema,
   NetworkLinkSchema,
   NodeSchema,
   ReplicationConsistencyModeSchema,
+  RetryPolicyConfigSchema,
   ScheduledFaultSchema,
+  TokenBucketConfigSchema,
   safeParseExperimentJson,
   validateExperiment,
   type ValidationIssue
@@ -136,6 +141,45 @@ export const BranchMutationSchema = z.discriminatedUnion("kind", [
     readRoutingPolicy: AppReadRoutingPolicySchema.optional(),
     downstreamWriteTargetId: NonEmptyId.optional(),
     downstreamReadTargets: z.array(NonEmptyId).min(1).max(1_000).optional()
+  }),
+  z.strictObject({
+    kind: z.literal("UPDATE_RETRY_POLICY"),
+    targetId: NonEmptyId,
+    retryPolicy: RetryPolicyConfigSchema.optional(),
+    downstreamRetryPolicy: RetryPolicyConfigSchema.optional(),
+    attachIdempotencyKey: z.boolean().optional()
+  }),
+  z.strictObject({
+    kind: z.literal("UPDATE_CIRCUIT_BREAKER"),
+    targetId: NonEmptyId,
+    circuitBreaker: CircuitBreakerConfigSchema.optional(),
+    downstreamCircuitBreaker: CircuitBreakerConfigSchema.optional(),
+    forceResetCircuitBreaker: z.boolean().optional()
+  }),
+  z.strictObject({
+    kind: z.literal("UPDATE_RATE_LIMITER"),
+    targetId: NonEmptyId,
+    rateLimiter: TokenBucketConfigSchema
+  }),
+  z.strictObject({
+    kind: z.literal("UPDATE_QUEUE_CONFIG"),
+    targetId: NonEmptyId,
+    maxQueueDepth: z.number().int().min(1).max(RESILIENCE_LIMIT_CEILINGS.maxQueueDepthPerNode).optional(),
+    maxInFlightDeliveries: z
+      .number()
+      .int()
+      .min(1)
+      .max(RESILIENCE_LIMIT_CEILINGS.maxInFlightDeliveriesPerQueue)
+      .optional(),
+    maxDeliveries: z.number().int().min(1).max(32).optional(),
+    ackTimeoutMs: z.number().finite().gt(0).optional(),
+    overflowPolicy: z.enum(["REJECT_NEW", "DROP_OLDEST", "DEAD_LETTER_NEW"]).optional(),
+    consumerIds: z.array(NonEmptyId).min(1).max(64).optional()
+  }),
+  z.strictObject({
+    kind: z.literal("UPDATE_IDEMPOTENCY_POLICY"),
+    targetId: NonEmptyId,
+    idempotency: IdempotencyCacheConfigSchema
   })
 ]);
 
