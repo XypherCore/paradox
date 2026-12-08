@@ -11,6 +11,8 @@ import {
 } from "@paradox/core";
 import {
   FAULT_EVENT_KIND,
+  buildTimedRestorePayload,
+  isRestoreFaultDispatch,
   type FaultDispatchPayload,
   type ScheduledFault
 } from "./fault-types.js";
@@ -32,6 +34,39 @@ function toFaultDispatchPayload(fault: ScheduledFault): FaultDispatchPayload {
       return { faultId: fault.id, type: "NODE_CRASH", targetId: fault.targetId };
     case "NODE_RECOVER":
       return { faultId: fault.id, type: "NODE_RECOVER", targetId: fault.targetId };
+    case "CLOCK_SKEW":
+      return {
+        faultId: fault.id,
+        type: "CLOCK_SKEW",
+        targetId: fault.targetId,
+        offsetMs: fault.offsetMs,
+        driftPpm: fault.driftPpm ?? 0,
+        durationMs: fault.durationMs
+      };
+    case "CLOCK_SKEW_RESET":
+      return { faultId: fault.id, type: "CLOCK_SKEW_RESET", targetId: fault.targetId };
+    case "DISK_SLOW_IO":
+      return {
+        faultId: fault.id,
+        type: "DISK_SLOW_IO",
+        targetId: fault.targetId,
+        addedLatencyMs: fault.addedLatencyMs,
+        jitterMs: fault.jitterMs ?? 0,
+        ioScope: fault.ioScope ?? "ALL_IO",
+        durationMs: fault.durationMs
+      };
+    case "DISK_SLOW_IO_RESTORE":
+      return { faultId: fault.id, type: "DISK_SLOW_IO_RESTORE", targetId: fault.targetId };
+    case "DISK_FAILURE":
+      return {
+        faultId: fault.id,
+        type: "DISK_FAILURE",
+        targetId: fault.targetId,
+        mode: fault.mode ?? "FAIL_WRITES",
+        durationMs: fault.durationMs
+      };
+    case "DISK_RECOVER":
+      return { faultId: fault.id, type: "DISK_RECOVER", targetId: fault.targetId };
     case "LINK_DISCONNECT":
       return {
         faultId: fault.id,
@@ -96,8 +131,7 @@ export class FaultSchedulerComponent implements SimulationComponent {
     }
 
     const payload = event.payload as FaultDispatchPayload;
-    const isRestoreDispatch =
-      payload.type === "LINK_LATENCY_RESTORE" || payload.type === "LINK_PACKET_LOSS_RESTORE";
+    const isRestoreDispatch = isRestoreFaultDispatch(payload);
     if (isRestoreDispatch) {
       this.pendingRestoreIds.delete(payload.faultId);
     } else {
@@ -122,27 +156,9 @@ export class FaultSchedulerComponent implements SimulationComponent {
       payload
     });
 
-    if (
-      (payload.type === "LINK_LATENCY_SPIKE" || payload.type === "LINK_PACKET_LOSS") &&
-      payload.durationMs !== undefined &&
-      payload.durationMs > 0
-    ) {
+    const restorePayload = buildTimedRestorePayload(payload);
+    if (restorePayload && "durationMs" in payload && payload.durationMs !== undefined && payload.durationMs > 0) {
       const restoreAtUs = addSimTimeUs(ctx.virtualTimeUs, msToUs(payload.durationMs));
-      const restorePayload: FaultDispatchPayload =
-        payload.type === "LINK_LATENCY_SPIKE"
-          ? {
-              faultId: payload.faultId,
-              type: "LINK_LATENCY_RESTORE",
-              targetId: payload.targetId,
-              direction: payload.direction
-            }
-          : {
-              faultId: payload.faultId,
-              type: "LINK_PACKET_LOSS_RESTORE",
-              targetId: payload.targetId,
-              direction: payload.direction
-            };
-
       const restoreEventId = ctx.schedule({
         timestampUs: restoreAtUs,
         priority: EventPriority.SYSTEM_FAULT,
@@ -330,26 +346,9 @@ export function scheduleCommandRestoreIfNeeded(
   payload: FaultDispatchPayload,
   ctx: SimulationContext
 ): string | null {
-  if (
-    (payload.type === "LINK_LATENCY_SPIKE" || payload.type === "LINK_PACKET_LOSS") &&
-    payload.durationMs !== undefined &&
-    payload.durationMs > 0
-  ) {
+  const restorePayload = buildTimedRestorePayload(payload);
+  if (restorePayload && "durationMs" in payload && payload.durationMs !== undefined && payload.durationMs > 0) {
     const restoreAtUs = addSimTimeUs(ctx.virtualTimeUs, msToUs(payload.durationMs));
-    const restorePayload: FaultDispatchPayload =
-      payload.type === "LINK_LATENCY_SPIKE"
-        ? {
-            faultId: payload.faultId,
-            type: "LINK_LATENCY_RESTORE",
-            targetId: payload.targetId,
-            direction: payload.direction
-          }
-        : {
-            faultId: payload.faultId,
-            type: "LINK_PACKET_LOSS_RESTORE",
-            targetId: payload.targetId,
-            direction: payload.direction
-          };
     return ctx.schedule({
       timestampUs: restoreAtUs,
       priority: EventPriority.SYSTEM_FAULT,

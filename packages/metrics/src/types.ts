@@ -2,13 +2,69 @@ import type { SimTimeUs } from "@paradox/core";
 
 export type FailureReason =
   | "FAILED_TIMEOUT"
+  | "ATTEMPT_TIMEOUT"
   | "QUEUE_FULL_503"
   | "NO_HEALTHY_BACKENDS_503"
   | "DB_SATURATED_503"
+  | "DOWNSTREAM_TIMEOUT_504"
   | "NODE_CRASHED_DROP"
   | "LINK_DOWN_DROP"
   | "PACKET_LOSS_DROP"
+  | "RATE_LIMITED_429"
+  | "CIRCUIT_OPEN_REJECTED"
+  | "CIRCUIT_HALF_OPEN_FULL"
+  | "RETRY_BUDGET_EXHAUSTED"
+  | "DISK_IO_ERROR"
+  | "IDEMPOTENCY_CONFLICT_409"
+  | "IDEMPOTENCY_IN_FLIGHT_409"
+  | "IDEMPOTENCY_CAPACITY_EXCEEDED"
+  | "CLOCK_SKEW_DEADLINE_REJECTED"
+  | "DLQ_FULL_DROP"
   | (string & {});
+
+export interface ResilienceSummaryView {
+  readonly logicalRequestsStarted: number;
+  readonly logicalRequestsSucceeded: number;
+  readonly logicalRequestsFailed: number;
+  readonly logicalRetriesSuppressedForSafety: number;
+  readonly totalTransportAttempts: number;
+  readonly retryAttemptsSent: number;
+  readonly retrySuccesses: number;
+  readonly retriesSuppressedByBudget: number;
+  readonly staleAttemptResponsesIgnored: number;
+  readonly brokerAccepted: number;
+  readonly brokerRejectedFull: number;
+  readonly brokerEvictedOverflow: number;
+  readonly consumerDeliveriesDispatched: number;
+  readonly consumerExecutionsSucceeded: number;
+  readonly consumerExecutionsNacked: number;
+  readonly brokerStaleAcksIgnored: number;
+  readonly dlqMovedTotal: number;
+  readonly dlqDroppedOrEvicted: number;
+  readonly queueMessagesLostOnCrash: number;
+  readonly idempotentReplaysServed: number;
+  readonly idempotentInFlightCoalesced: number;
+  readonly idempotentInFlightRejected: number;
+  readonly idempotencyFingerprintConflicts: number;
+  readonly idempotencyCacheEvictions: number;
+  readonly duplicateMutationsExecuted: number;
+  readonly writeAuditTruncated: boolean;
+  readonly writeAuditEvictedCount: number;
+  readonly writeAuditMaxEntries: number;
+  readonly circuitBreakerRejections: number;
+  readonly circuitBreakerTransitions: number;
+  readonly circuitBreakerStaleOutcomesIgnored: number;
+  readonly rateLimitAllowed: number;
+  readonly rateLimitRejected: number;
+  readonly rateLimitQueued: number;
+  readonly clockSkewEvents: number;
+  readonly clockSkewTimersRescheduled: number;
+  readonly clockSkewAnomalies: number;
+  readonly diskSlowIoOps: number;
+  readonly diskSlowAddedLatencyTotalUs: number;
+  readonly diskIoErrors: number;
+  readonly diskWalFlushFailures: number;
+}
 
 export interface MetricDefinition {
   readonly id: string;
@@ -70,6 +126,7 @@ export interface MetricsSnapshot {
   readonly completedLatency: LatencySummary;
   readonly components: Readonly<Record<string, ComponentMetricSummary>>;
   readonly timeSeries: readonly TimeSeriesPoint[];
+  readonly resilience?: ResilienceSummaryView | undefined;
 }
 
 export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [

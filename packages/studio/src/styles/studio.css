@@ -1221,3 +1221,16 @@ dialog.paradox-dialog::backdrop {
   height: 2px;
   display: inline-block;
 }
+
+.rf-infra-node-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.badge-pill-sm {
+  font-size: 9px;
+  padding: 1px 4px;
+  line-height: 1.25;
+}

@@ -1,7 +1,7 @@
 # PARADOX — Versioned Experiment Schema Specification (`@paradox/schema` & `@paradox/branching`)
 
-**Last Updated:** 2026-12-03  
-**Schema Baselines:** `ExperimentDefinitionV1` (`schemaVersion: "1.0.0" | "1.1.0"`) · `ExperimentWorkspaceBundleV2` (`bundleVersion: "2.0.0"`) · `SimulationSnapshotV2` (`snapshotFormatVersion: 2`)
+**Last Updated:** 2026-12-08  
+**Schema Baselines:** `ExperimentDefinitionV1` (`schemaVersion: "1.0.0" | "1.1.0" | "1.2.0"`) · `ExperimentWorkspaceBundleV2` (`bundleVersion: "2.0.0"`) · `SimulationSnapshotV2` (`snapshotFormatVersion: 2`)
 
 ---
 
@@ -98,28 +98,28 @@ Validation executes in strict deterministic order:
 2. **Safe Parse & Depth/Prototype Guard:**
    - Parse raw string via `JSON.parse`.
    - Recursively walk parsed object enforcing `maxJsonDepth = 32` and rejecting any own key named `__proto__`, `constructor`, or `prototype`.
-3. **Version Gate:** Require `schemaVersion` in `["1.0.0", "1.1.0"]` (`"1.1.0"` + `>=0.3.0` `engineCompatibility` mandatory whenever `replicated_primary`, `replicated_replica`, client replication session/consistency fields, or app read/write split routing are present; reject unsupported schema versions cleanly).
-4. **Zod Structural Schema:** Validate exact data types, numeric finiteness, non-negative timings, probabilities in `[0, 1]`, integer concurrency/capacities `>= 1`, `ReplicatedPrimaryConfigSchema` / `ReplicatedReplicaConfigSchema` strict bounds, and node/link counts within hard ceilings (`DEFAULT_RESOURCE_LIMITS`: `32` nodes / `64` links default; `HARD_RESOURCE_CEILINGS`: `64` nodes / `128` links configurable via `limits`).
+3. **Version Gate:** Require `schemaVersion` in `["1.0.0", "1.1.0", "1.2.0"]` (`"1.1.0"` + `>=0.3.0` mandatory for replication; `"1.2.0"` + `>=0.4.0 <0.5.0` mandatory whenever `message_queue`, retry policies, circuit breakers, token buckets, idempotency caches, or `CLOCK_SKEW*`/`DISK_*` faults are present; reject unsupported schema versions or `"EXACTLY_ONCE"` claims via `UNVERIFIED_EXACTLY_ONCE_REJECTED`).
+4. **Zod Structural Schema:** Validate exact data types, numeric finiteness, non-negative timings, probabilities in `[0, 1]`, integer concurrency/capacities `>= 1`, `ReplicatedPrimaryConfigSchema` / `ReplicatedReplicaConfigSchema` / `MessageQueueConfigSchema` / `RetryPolicyConfigSchema` / `CircuitBreakerConfigSchema` / `TokenBucketConfigSchema` / `IdempotencyCacheConfigSchema` strict bounds, and node/link counts within hard ceilings (`DEFAULT_RESOURCE_LIMITS`: `32` nodes / `64` links default; `HARD_RESOURCE_CEILINGS`: `64` nodes / `128` links configurable via `limits`) plus aggregate resilience memory budget enforcement (`assertAggregateResilienceBudget` `<= 4 MiB`, `RESOURCE_LIMIT_EXCEEDED`).
 5. **Semantic Topology & Policy Validator:** Produce structured `ValidationIssue[]` (`{ code, severity: 'error' | 'warning', message, entityId?, fieldPath? }`):
    - Unique IDs across all `nodes`, `links`, and `faults`.
    - No dangling `link.sourceId` or `link.targetId`; no self-loops (`sourceId === targetId`).
-   - Every `Client.targetId`, `LoadBalancer.targets[]`, `ApplicationServer.downstreamTargetId` / `downstreamWriteTargetId` / `downstreamReadTargets[]`, and primary↔replica pair must have a matching `BidirectionalNetworkLink`.
+   - Every `Client.targetId`, `LoadBalancer.targets[]`, `ApplicationServer.downstreamTargetId` / `downstreamWriteTargetId` / `downstreamReadTargets[]`, `MessageQueue.consumerIds[]`, and primary↔replica pair must have a matching `BidirectionalNetworkLink`.
    - Reciprocal `primaryId` ↔ `replicaIds[]` checks (`PRIMARY_REPLICA_MISMATCH`), read-only write-target guards (`INVALID_WRITE_TARGET_KIND`), and `validateReplicationPolicyConfig` compatibility checks (`INVALID_REPLICATION_CONFIG`, `CONSENSUS_REQUIRED_FOR_RECOVERY`).
    - At least one `Client` workload generator required to execute a runnable experiment.
-   - Fault `targetId` must match an existing node (for `NODE_*` faults) or link (for `LINK_*` faults).
+   - Fault `targetId` and `recordedCommands[]` targets must match compatible entities (`DISK_*` restricted to `database | replicated_primary | replicated_replica | message_queue`; `CLOCK_SKEW*` blocked on `client | load_balancer`; `NODE_*` blocked on `client`; `LINK_*` restricted to `links[]`).
    - `atTimeMs` and quantized `msToUs` values must fall within `[0, maxVirtualTimeUs]`.
-   - Reject unquantizable `NaN`/`Infinity` values and enforce resource limits (`maxQueueDepth <= 10_000`, `maxSimulationEvents <= 1_000_000`, etc.).
+   - Reject unquantizable `NaN`/`Infinity` values and enforce per-component and aggregate resilience limits (`maxQueueDepth <= 10_000`, `maxSimulationEvents <= 1_000_000`, etc.).
 
 ---
 
-## 4. `v0.2.0` / `v0.3.0` Workspace Bundle (`ExperimentWorkspaceBundleV2`) & Branch Mutations
+## 4. `v0.2.0`–`v0.4.0` Workspace Bundle (`ExperimentWorkspaceBundleV2`) & Branch Mutations
 
-- **Engine Compatibility Ranges (`>=0.1.0 <0.4.0` core, `>=0.3.0 <0.4.0` replication):** `v0.1.0` and `v0.2.0` `ExperimentDefinitionV1` (`schemaVersion: "1.0.0"`) exports remain cleanly importable on `v0.3.0` via `assessExperimentEngineCompatibility()` and optional `migrateLegacyExperimentToCurrentEngine()`, with an explicit advisory noting that cross-version execution is not promised bit-for-bit identical across engine minor releases (`DEC-018`). Replication-enabled experiments require `schemaVersion: "1.1.0"` and `>=0.3.0` compatible `engineCompatibility`.
+- **Engine Compatibility Ranges (`>=0.1.0 <0.5.0` core, `>=0.3.0 <0.5.0` replication, `>=0.4.0 <0.5.0` resilience):** `v0.1.0`, `v0.2.0`, and `v0.3.0` exports remain cleanly importable on `v0.4.0` via `assessExperimentEngineCompatibility()` and optional `migrateLegacyExperimentToCurrentEngine()`, preserving `"1.1.0"` replication compatibility cleanly without coercing cross-version determinism (`DEC-018`). Resilience-enabled experiments require `schemaVersion: "1.2.0"` and `>=0.4.0 <0.5.0`.
 - **Workspace Bundle v2 (`bundleVersion: "2.0.0"`):**
   - Parsed via `parseAndValidateWorkspaceBundleJson` with a **`16_777_216` byte (16 MiB)** ceiling and `maxJsonDepth <= 32` prototype-pollution guard (`z.config({ jitless: true })` enforced).
-  - Contains `baseExperiment` (`ExperimentDefinitionV1` schema `1.0.0` or `1.1.0`), `checkpoints[]` (`SimulationSnapshotV2` entries capped at `hardMaxCheckpointsPerExperiment = 100` with SHA-256 `snapshotDigest` verification), `branches[]` (`maxBranchesPerExperiment = 16` default, `hardMaxBranchesPerExperiment = 32` hard cap), and ancestry-shared `traceSegments[]` (with SHA-256 `segmentDigest` integrity verification).
-  - **Allowlisted Declarative `BranchMutation` Payloads (`14` Kinds):** `UPDATE_NODE_CAPACITY`, `UPDATE_NODE_PROCESSING`, `UPDATE_LB_CONFIG`, `UPDATE_WORKLOAD_CONFIG`, `UPDATE_LINK_PARAMS`, `UPDATE_REPLICATION_POLICY`, `UPDATE_READ_CONSISTENCY`, `ADD_FUTURE_FAULT`, `REMOVE_FUTURE_FAULT`, `MODIFY_FUTURE_FAULT`, `ADD_NODE`, `ADD_LINK`, `REMOVE_NODE`, `REMOVE_LINK` — validated against projected post-mutation topology and rejected cleanly on past timestamps (`PAST_MUTATION_REJECTED`).
-- **`SimulationSnapshotV2` (`snapshotFormatVersion: 2`):** Explicitly locked to matching active `engineVersion` (`"0.3.0"` on `release/v0.3.0`, `"0.2.0"` on `v0.2.0`) and supported `experimentSchemaVersion` (`"1.0.0"` or `"1.1.0"`; `INCOMPATIBLE_SNAPSHOT_VERSION` on mismatch).
+  - Contains `baseExperiment` (`ExperimentDefinitionV1` schema `1.0.0`, `1.1.0`, or `1.2.0`), `checkpoints[]` (`SimulationSnapshotV2` entries capped at `hardMaxCheckpointsPerExperiment = 100` with SHA-256 `snapshotDigest` verification), `branches[]` (`maxBranchesPerExperiment = 16` default, `hardMaxBranchesPerExperiment = 32` hard cap), and ancestry-shared `traceSegments[]` (with SHA-256 `segmentDigest` integrity verification).
+  - **Allowlisted Declarative `BranchMutation` Payloads (`19` Kinds):** `UPDATE_NODE_CAPACITY`, `UPDATE_NODE_PROCESSING`, `UPDATE_LB_CONFIG`, `UPDATE_WORKLOAD_CONFIG`, `UPDATE_LINK_PARAMS`, `UPDATE_REPLICATION_POLICY`, `UPDATE_READ_CONSISTENCY`, `UPDATE_RETRY_POLICY`, `UPDATE_CIRCUIT_BREAKER`, `UPDATE_RATE_LIMITER`, `UPDATE_QUEUE_CONFIG`, `UPDATE_IDEMPOTENCY_POLICY`, `ADD_FUTURE_FAULT`, `REMOVE_FUTURE_FAULT`, `MODIFY_FUTURE_FAULT`, `ADD_NODE`, `ADD_LINK`, `REMOVE_NODE`, `REMOVE_LINK` — validated against projected post-mutation topology and rejected cleanly on past timestamps (`PAST_MUTATION_REJECTED`).
+- **`SimulationSnapshotV2` (`snapshotFormatVersion: 2`):** Explicitly locked to matching active `engineVersion` (`"0.4.0"` on `release/v0.4.0`) and supported `experimentSchemaVersion` (`"1.0.0"`, `"1.1.0"`, or `"1.2.0"`; `INCOMPATIBLE_SNAPSHOT_VERSION` on mismatch).
 
 ---
 

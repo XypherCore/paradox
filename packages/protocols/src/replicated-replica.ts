@@ -13,6 +13,7 @@ import {
 import {
   FAULT_EVENT_KIND,
   externalCommandToFaultPayload,
+  scheduleCommandRestoreIfNeeded,
   type FaultDispatchPayload
 } from "@paradox/faults";
 import {
@@ -25,6 +26,14 @@ import {
   type ReplicationConsistencyMode,
   type SimulationMetricsSink
 } from "@paradox/components";
+import {
+  DiskIoFaultModel,
+  LocalClockModel,
+  applyNodeResilienceFault,
+  type DiskIoFaultSnapshot,
+  type LocalClockSnapshot,
+  type ResilienceMonitor
+} from "@paradox/resilience";
 import {
   isAtLeastLogId,
   type ConsistencyViolationBehavior,
@@ -50,6 +59,7 @@ export interface ReplicatedReplicaOptions {
   readonly links: LinkDirectory;
   readonly metricsSink?: SimulationMetricsSink | undefined;
   readonly monitor?: ReplicationConsistencyMonitor | undefined;
+  readonly resilienceMonitor?: ResilienceMonitor | undefined;
 }
 
 interface ActiveReplicaRead {
@@ -90,6 +100,9 @@ interface ReplicaSerializedSnapshot {
   pendingWaiters: PendingConsistencyWaiter[];
   forwardedReads: Record<string, NetworkEnvelope>;
   activeApplyTimerId: string | null;
+  localClock?: LocalClockSnapshot;
+  lastLocalReplicaClockUs?: number | null;
+  diskModel?: DiskIoFaultSnapshot;
 }
 
 const REPLICA_READ_DONE_EVENT = "paradox.repl.replica.read_done" as const;
@@ -120,6 +133,13 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
   private readonly links: LinkDirectory;
   private readonly metricsSink: SimulationMetricsSink | undefined;
   private readonly monitor: ReplicationConsistencyMonitor | undefined;
+  private readonly resilienceMonitor: ResilienceMonitor | undefined;
+
+  private localClock: LocalClockModel | undefined;
+  private diskModel: DiskIoFaultModel | undefined;
+  private localClockUsed = false;
+  private diskModelUsed = false;
+  private lastLocalReplicaClockUs: number | null = null;
 
   private availability: "HEALTHY" | "CRASHED" = "HEALTHY";
   private generation = 1;
@@ -165,6 +185,21 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
     this.links = options.links;
     this.metricsSink = options.metricsSink;
     this.monitor = options.monitor;
+    this.resilienceMonitor = options.resilienceMonitor;
+  }
+
+  private ensureLocalClock(): LocalClockModel {
+    if (!this.localClock) {
+      this.localClock = new LocalClockModel();
+    }
+    return this.localClock;
+  }
+
+  private ensureDiskModel(): DiskIoFaultModel {
+    if (!this.diskModel) {
+      this.diskModel = new DiskIoFaultModel();
+    }
+    return this.diskModel;
   }
 
   public init(ctx: SimulationContext): void {
@@ -199,7 +234,9 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
   }
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
-    this.applyFault(externalCommandToFaultPayload(command), ctx);
+    const payload = externalCommandToFaultPayload(command);
+    scheduleCommandRestoreIfNeeded(payload, ctx);
+    this.applyFault(payload, ctx);
   }
 
   public getReceivedLsn(): number {
@@ -254,7 +291,14 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
         duplicateEntriesIgnored: this.duplicateEntriesIgnored,
         staleMessagesRejected: this.staleMessagesRejected,
         divergentTailsTruncated: this.divergentTailsTruncated,
-        pendingConsistencyWaiters: this.pendingWaiters.size
+        pendingConsistencyWaiters: this.pendingWaiters.size,
+        ...(this.localClockUsed && this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {}),
+        ...(this.diskModelUsed && this.diskModel
+          ? {
+              diskFailureMode: this.diskModel.getFailureMode(),
+              diskSlowActive: this.diskModel.isSlowActive()
+            }
+          : {})
       }
     };
   }
@@ -348,7 +392,14 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
         .sort((a, b) => a.requestId.localeCompare(b.requestId))
         .map((w) => deepCloneJson(w)),
       forwardedReads: fwdOut,
-      activeApplyTimerId: this.activeApplyTimerId
+      activeApplyTimerId: this.activeApplyTimerId,
+      ...(this.localClockUsed && this.localClock
+        ? {
+            localClock: this.localClock.snapshot(),
+            lastLocalReplicaClockUs: this.lastLocalReplicaClockUs
+          }
+        : {}),
+      ...(this.diskModelUsed && this.diskModel ? { diskModel: this.diskModel.snapshot() } : {})
     };
   }
 
@@ -429,6 +480,15 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
     this.forwardedReads.clear();
     for (const [k, v] of nextForwarded) this.forwardedReads.set(k, v);
     this.activeApplyTimerId = s.activeApplyTimerId ?? null;
+    if (s.localClock !== undefined) {
+      this.localClockUsed = true;
+      this.ensureLocalClock().restore(s.localClock);
+      this.lastLocalReplicaClockUs = s.lastLocalReplicaClockUs ?? null;
+    }
+    if (s.diskModel !== undefined) {
+      this.diskModelUsed = true;
+      this.ensureDiskModel().restore(s.diskModel);
+    }
   }
 
   private handleNetworkMessage(envelope: NetworkEnvelope, event: SimulationEvent, ctx: SimulationContext): void {
@@ -738,7 +798,15 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
   }
 
   private startRead(envelope: NetworkEnvelope, causalEventId: string, ctx: SimulationContext): void {
-    const doneAtUs = addSimTimeUs(ctx.virtualTimeUs, this.readLatencyUs);
+    let diskExtraUs = 0;
+    if (this.diskModelUsed && this.diskModel) {
+      const ioEval = this.diskModel.evaluateIoOperation("READ", ctx.getPrng(`${this.id}:disk`));
+      if (ioEval.ok && ioEval.slowed && ioEval.extraDelayUs > 0) {
+        diskExtraUs = ioEval.extraDelayUs;
+        this.resilienceMonitor?.recordDiskSlowIo(diskExtraUs);
+      }
+    }
+    const doneAtUs = addSimTimeUs(ctx.virtualTimeUs, this.readLatencyUs + diskExtraUs);
     const currentGen = this.generation;
     const timerId = ctx.schedule({
       timestampUs: doneAtUs,
@@ -767,6 +835,35 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
     const op = this.activeReads.get(requestId);
     if (!op) return;
     this.activeReads.delete(requestId);
+
+    if (this.diskModelUsed && this.diskModel) {
+      const ioEval = this.diskModel.evaluateIoOperation("READ", ctx.getPrng(`${this.id}:disk`));
+      if (!ioEval.ok) {
+        this.resilienceMonitor?.recordDiskIoError();
+        ctx.emitTrace({
+          type: "DISK_IO_ERROR",
+          componentId: this.id,
+          requestId,
+          causalParentEventId: event.eventId,
+          failureReason: "DISK_IO_ERROR",
+          details: { operation: "READ" }
+        });
+        sendOverLink(ctx, this.links, {
+          messageId: ctx.nextEntityId("msg"),
+          kind: "DB_RESPONSE",
+          requestId: op.envelope.requestId,
+          operation: "READ",
+          sourceNodeId: this.id,
+          targetNodeId: op.envelope.replyToNodeId,
+          replyToNodeId: this.id,
+          correlationTag: op.envelope.correlationTag,
+          ok: false,
+          failureReason: "DISK_IO_ERROR",
+          causalParentEventId: event.eventId
+        });
+        return;
+      }
+    }
 
     const key = op.envelope.meta?.key ?? "k1";
     const entry = this.kv.get(key);
@@ -827,9 +924,70 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
       }
     }
 
+    if (this.localClockUsed || meta.senderLocalTimeUs !== undefined) {
+      const localNowUs = this.ensureLocalClock().nowUs(ctx.virtualTimeUs);
+      if (
+        (this.lastLocalReplicaClockUs !== null && localNowUs < this.lastLocalReplicaClockUs) ||
+        (meta.senderLocalTimeUs !== undefined && localNowUs < meta.senderLocalTimeUs)
+      ) {
+        this.resilienceMonitor?.recordClockSkewAnomaly();
+        ctx.emitTrace({
+          type: "CLOCK_SKEW_ANOMALY",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          causalParentEventId: event.eventId,
+          details: {
+            replicaLocalTimeUs: localNowUs,
+            senderLocalTimeUs: meta.senderLocalTimeUs,
+            prevReplicaLocalTimeUs: this.lastLocalReplicaClockUs,
+            canonicalTimeUs: ctx.virtualTimeUs
+          }
+        });
+      }
+      this.lastLocalReplicaClockUs = localNowUs;
+    }
+
     const prevLsn = meta.prevLsn ?? 0;
     const prevEpoch = meta.prevEpoch ?? 0;
     const incoming = meta.entries ?? [];
+
+    if (incoming.length > 0 && this.crashPersistence === "PERSISTENT_KV" && this.diskModelUsed && this.diskModel) {
+      const ioEval = this.diskModel.evaluateIoOperation("WRITE", ctx.getPrng(`${this.id}:disk`));
+      if (!ioEval.ok) {
+        this.resilienceMonitor?.recordDiskIoError();
+        ctx.emitTrace({
+          type: "REPL_DISK_WRITE_FAILED",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          causalParentEventId: event.eventId,
+          failureReason: "REPL_DISK_WRITE_FAILED",
+          details: { epoch: msgEpoch, currentReceivedLsn: this.receivedLsn }
+        });
+        sendOverLink(ctx, this.links, {
+          messageId: ctx.nextEntityId("msg"),
+          kind: "REPL_APPEND_ACK",
+          requestId: `nack-disk-${this.id}-${String(msgEpoch)}-${String(this.receivedLsn)}`,
+          operation: "WRITE",
+          sourceNodeId: this.id,
+          targetNodeId: this.primaryId,
+          replyToNodeId: this.id,
+          ok: false,
+          failureReason: "REPL_DISK_WRITE_FAILED",
+          meta: {
+            epoch: msgEpoch,
+            replicaId: this.id,
+            ackStage: "LOG_RECEIVED",
+            receivedEpoch: this.receivedEpoch,
+            receivedLsn: this.receivedLsn,
+            appliedEpoch: this.appliedEpoch,
+            appliedLsn: this.appliedLsn,
+            durable: false
+          },
+          causalParentEventId: event.eventId
+        });
+        return;
+      }
+    }
 
     // Empty heartbeat/reconciliation after Primary recovery checks whether Replica has orphan volatile suffix ahead of Primary
     if (incoming.length === 0) {
@@ -1080,8 +1238,16 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
     }
     const jitter =
       this.applyJitterUs > 0 ? ctx.getPrng(`${this.id}:apply`).nextInt(0, this.applyJitterUs + 1) : 0;
+    let diskExtraUs = 0;
+    if (this.diskModelUsed && this.diskModel) {
+      const ioEval = this.diskModel.evaluateIoOperation("WRITE", ctx.getPrng(`${this.id}:disk`));
+      if (ioEval.ok && ioEval.slowed && ioEval.extraDelayUs > 0) {
+        diskExtraUs = ioEval.extraDelayUs;
+        this.resilienceMonitor?.recordDiskSlowIo(diskExtraUs);
+      }
+    }
     this.activeApplyTimerId = ctx.schedule({
-      timestampUs: addSimTimeUs(ctx.virtualTimeUs, this.applyLatencyUs + jitter),
+      timestampUs: addSimTimeUs(ctx.virtualTimeUs, this.applyLatencyUs + jitter + diskExtraUs),
       priority: EventPriority.COMPONENT_WORK,
       kind: REPLICA_APPLY_DONE_EVENT,
       targetComponentId: this.id,
@@ -1178,7 +1344,9 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
         receivedLsn: this.receivedLsn,
         appliedEpoch: this.appliedEpoch,
         appliedLsn: this.appliedLsn,
-        durable: this.crashPersistence === "PERSISTENT_KV"
+        durable:
+          this.crashPersistence === "PERSISTENT_KV" &&
+          !(this.diskModelUsed && this.diskModel !== undefined && this.diskModel.getFailureMode() !== "NONE")
       },
       causalParentEventId: causalEventId
     });
@@ -1229,6 +1397,28 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
   }
 
   private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
+    if (payload.type === "CLOCK_SKEW" || payload.type === "CLOCK_SKEW_RESET") {
+      this.localClockUsed = true;
+    } else if (
+      payload.type === "DISK_SLOW_IO" ||
+      payload.type === "DISK_SLOW_IO_RESTORE" ||
+      payload.type === "DISK_FAILURE" ||
+      payload.type === "DISK_RECOVER"
+    ) {
+      this.diskModelUsed = true;
+    }
+
+    if (
+      applyNodeResilienceFault(payload, ctx, {
+        componentId: this.id,
+        localClock: this.localClockUsed ? this.ensureLocalClock() : undefined,
+        diskModel: this.diskModelUsed ? this.ensureDiskModel() : undefined,
+        monitor: this.resilienceMonitor
+      })
+    ) {
+      return;
+    }
+
     if (payload.type === "NODE_CRASH" && this.availability !== "CRASHED") {
       this.availability = "CRASHED";
       this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "CRASHED");

@@ -12,7 +12,7 @@ import type {
 import type { InFlightMessageTelemetry, LinkTelemetrySnapshot, NodeTelemetrySnapshot } from "@paradox/components";
 import type { ParadoxErrorCode, RecordedCommand, RunStatus, SimTimeUs } from "@paradox/core";
 import type { LiveFaultInput } from "@paradox/faults";
-import type { MetricsSnapshot } from "@paradox/metrics";
+import type { MetricsSnapshot, ResilienceSummaryView } from "@paradox/metrics";
 import type { ReplicationConsistencySummary, VersionedKvEntry } from "@paradox/protocols";
 import type { ExperimentDefinitionV1, ValidationIssue } from "@paradox/schema";
 import type { TraceEvent, TraceFilter } from "@paradox/trace";
@@ -143,6 +143,45 @@ export interface ReplicationNodeDetailSnapshot {
   readonly outOfOrderCount: number;
 }
 
+export interface ResilienceTelemetryPoint {
+  readonly timestampUs: SimTimeUs;
+  readonly totalTransportAttempts: number;
+  readonly retryAttemptsSent: number;
+  readonly rateLimitRejected: number;
+  readonly circuitBreakerRejections: number;
+  readonly dlqMovedTotal: number;
+  readonly queueDepthTotal: number;
+  readonly clockSkewAnomalies: number;
+  readonly diskIoErrors: number;
+}
+
+export interface ResilienceQueueItemPreview {
+  readonly queueSeq: number;
+  readonly requestId: string;
+  readonly deliveryCount: number;
+}
+
+export interface ResilienceDlqEntryPreview {
+  readonly queueSeq: number;
+  readonly queueItemId: string;
+  readonly requestId: string;
+  readonly reason: string;
+  readonly deadLetteredAtUs: SimTimeUs;
+  readonly deliveryCount: number;
+}
+
+export interface ResilienceNodeDetailSnapshot {
+  readonly kind: "message_queue";
+  readonly queueDepth: number;
+  readonly inFlightCount: number;
+  readonly dlqDepth: number;
+  readonly backpressureActive: boolean;
+  readonly dlqDroppedCount: number;
+  readonly messagesLostOnCrash: number;
+  readonly queuedPreview: readonly ResilienceQueueItemPreview[];
+  readonly dlqPreview: readonly ResilienceDlqEntryPreview[];
+}
+
 export interface SimulationTelemetrySnapshot {
   readonly runStatus: RunStatus;
   readonly virtualTimeUs: SimTimeUs;
@@ -155,6 +194,9 @@ export interface SimulationTelemetrySnapshot {
   readonly replicationSummary?: ReplicationConsistencySummary | null | undefined;
   readonly replicationTimeSeries?: readonly ReplicationTelemetryPoint[] | undefined;
   readonly replicationNodeDetails?: Readonly<Record<string, ReplicationNodeDetailSnapshot>> | undefined;
+  readonly resilienceSummary?: ResilienceSummaryView | null | undefined;
+  readonly resilienceTimeSeries?: readonly ResilienceTelemetryPoint[] | undefined;
+  readonly resilienceNodeDetails?: Readonly<Record<string, ResilienceNodeDetailSnapshot>> | undefined;
   readonly faultMarkers: readonly FaultTimelineMarker[];
   readonly traceDelta: readonly TraceEvent[];
   readonly traceReset: boolean;

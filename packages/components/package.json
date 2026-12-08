@@ -1,6 +1,6 @@
 {
   "name": "@paradox/components",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -19,6 +19,7 @@
   "dependencies": {
     "@paradox/core": "workspace:*",
     "@paradox/faults": "workspace:*",
+    "@paradox/resilience": "workspace:*",
     "@paradox/trace": "workspace:*"
   }
 }

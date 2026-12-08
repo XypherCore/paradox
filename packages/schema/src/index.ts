@@ -2,23 +2,29 @@ export {
   AppReadRoutingPolicySchema,
   ApplicationServerConfigSchema,
   ApplicationServerNodeSchema,
+  CircuitBreakerConfigSchema,
   ClientConfigSchema,
   ClientNodeSchema,
   DatabaseConfigSchema,
   DatabaseNodeSchema,
   EXPERIMENT_SCHEMA_VERSION,
   EXPERIMENT_SCHEMA_VERSION_1_1,
+  EXPERIMENT_SCHEMA_VERSION_1_2,
   EXPERIMENT_SCHEMA_VERSIONS,
   ExperimentDefinitionV1Schema,
   ExperimentMetadataSchema,
   FaultDirectionSchema,
+  IdempotencyCacheConfigSchema,
   LinkDirectionConfigSchema,
   LoadBalancerConfigSchema,
   LoadBalancerNodeSchema,
+  MessageQueueConfigSchema,
+  MessageQueueNodeSchema,
   NetworkLinkSchema,
   NodeSchema,
   PositionSchema,
   REPLICATION_ENGINE_COMPATIBILITY,
+  RESILIENCE_ENGINE_COMPATIBILITY,
   RecordedCommandSchema,
   ReplicatedPrimaryConfigSchema,
   ReplicatedPrimaryNodeSchema,
@@ -26,9 +32,12 @@ export {
   ReplicatedReplicaNodeSchema,
   ReplicationConsistencyModeSchema,
   ResourceLimitsOverrideSchema,
+  RetryBudgetConfigSchema,
+  RetryPolicyConfigSchema,
   SUPPORTED_ENGINE_COMPATIBILITY,
   ScheduledFaultSchema,
   TerminationSchema,
+  TokenBucketConfigSchema,
   type ApplicationServerNode,
   type ClientNode,
   type DatabaseNode,
@@ -40,6 +49,7 @@ export {
   type ExperimentSchemaVersion,
   type LinkDirectionConfig,
   type LoadBalancerNode,
+  type MessageQueueNode,
   type ReplicatedPrimaryNode,
   type ReplicatedReplicaNode
 } from "./experiment-schema.js";
@@ -61,6 +71,7 @@ export {
 export {
   assessExperimentEngineCompatibility,
   hasReplicationFeatures,
+  hasResilienceFeatures,
   migrateLegacyExperimentToCurrentEngine,
   parseAndValidateExperimentJson,
   serializeExperiment,
@@ -73,5 +84,5 @@ export {
 
 export const SCHEMA_PACKAGE_INFO = {
   packageName: "@paradox/schema",
-  version: "0.3.0"
+  version: "0.4.0"
 } as const;

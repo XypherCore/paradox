@@ -7,16 +7,20 @@ import type {
   ExperimentWorkspaceBundleV2,
   ForkBoundaryMarker
 } from "@paradox/branching";
-import type { ComponentModelDoc, LinkTelemetrySnapshot, NodeTelemetrySnapshot } from "@paradox/components";
+import type { LinkTelemetrySnapshot, NodeTelemetrySnapshot } from "@paradox/components";
 import { asSimTimeUs, type RecordedCommand, type RunStatus, type SimTimeUs } from "@paradox/core";
 import type { LiveFaultInput } from "@paradox/faults";
 import { LAB_HEALTHY_THREE_TIER, getReferenceLabById } from "@paradox/labs";
-import type { MetricsSnapshot } from "@paradox/metrics";
-import type { ProtocolModelDoc, ReplicationConsistencySummary } from "@paradox/protocols";
+import type { MetricsSnapshot, ResilienceSummaryView } from "@paradox/metrics";
+import type { ReplicationConsistencySummary } from "@paradox/protocols";
 import {
   EXPERIMENT_SCHEMA_VERSION_1_1,
+  EXPERIMENT_SCHEMA_VERSION_1_2,
   REPLICATION_ENGINE_COMPATIBILITY,
+  RESILIENCE_ENGINE_COMPATIBILITY,
+  SUPPORTED_ENGINE_COMPATIBILITY,
   hasReplicationFeatures,
+  hasResilienceFeatures,
   validateExperiment,
   type ExperimentDefinitionV1,
   type ExperimentLink,
@@ -39,6 +43,8 @@ import type {
   PlaybackSpeed,
   ReplicationNodeDetailSnapshot,
   ReplicationTelemetryPoint,
+  ResilienceNodeDetailSnapshot,
+  ResilienceTelemetryPoint,
   SimulationTelemetrySnapshot,
   WorkerErrorInfo
 } from "../types/worker-protocol.js";
@@ -78,6 +84,9 @@ export interface StudioStoreState {
   readonly replicationSummary: ReplicationConsistencySummary | null;
   readonly replicationTimeSeries: readonly ReplicationTelemetryPoint[];
   readonly replicationNodeDetails: Readonly<Record<string, ReplicationNodeDetailSnapshot>>;
+  readonly resilienceSummary: ResilienceSummaryView | null;
+  readonly resilienceTimeSeries: readonly ResilienceTelemetryPoint[];
+  readonly resilienceNodeDetails: Readonly<Record<string, ResilienceNodeDetailSnapshot>>;
   readonly faultMarkers: readonly FaultTimelineMarker[];
   readonly canonicalStateHash: string | undefined;
   readonly workerError: WorkerErrorInfo | null;
@@ -120,7 +129,7 @@ export interface StudioStoreState {
   readonly workerBusy: boolean;
 
   readonly modelDocsOpen: boolean;
-  readonly modelDocsInitialKind: ComponentModelDoc["kind"] | ProtocolModelDoc["kind"] | null;
+  readonly modelDocsInitialKind: string | null;
   readonly importExportOpen: boolean;
 
   // Actions
@@ -198,7 +207,7 @@ export interface StudioStoreState {
   readonly setTraceFilter: (patch: Partial<TraceFilter>) => void;
   readonly clearTraceFilter: () => void;
   readonly selectTraceEvent: (traceId: string | null, switchToCausal?: boolean) => Promise<void>;
-  readonly openModelDocs: (kind?: ComponentModelDoc["kind"] | ProtocolModelDoc["kind"] | null) => void;
+  readonly openModelDocs: (kind?: string | null) => void;
   readonly closeModelDocs: () => void;
   readonly openImportExport: () => void;
   readonly closeImportExport: () => void;
@@ -291,12 +300,32 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
       return { ok: false, reason };
     }
     const mutatedDraft = mutator(cloneExperimentDefinition(state.draftExperiment));
-    const nextDraft =
-      hasReplicationFeatures(mutatedDraft) &&
-      (mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1 ||
+    const needsResilienceUpgrade =
+      hasResilienceFeatures(mutatedDraft) &&
+      (mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2 ||
+        mutatedDraft.engineCompatibility === SUPPORTED_ENGINE_COMPATIBILITY ||
+        mutatedDraft.engineCompatibility === REPLICATION_ENGINE_COMPATIBILITY ||
         mutatedDraft.engineCompatibility === ">=0.1.0 <0.2.0" ||
         mutatedDraft.engineCompatibility === ">=0.1.0 <0.3.0" ||
-        mutatedDraft.engineCompatibility === ">=0.1.0 <0.4.0")
+        mutatedDraft.engineCompatibility === ">=0.1.0 <0.4.0" ||
+        mutatedDraft.engineCompatibility === ">=0.3.0 <0.4.0");
+    const needsReplicationUpgrade =
+      !needsResilienceUpgrade &&
+      hasReplicationFeatures(mutatedDraft) &&
+      mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2 &&
+      (mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1 ||
+        mutatedDraft.engineCompatibility === SUPPORTED_ENGINE_COMPATIBILITY ||
+        mutatedDraft.engineCompatibility === ">=0.1.0 <0.2.0" ||
+        mutatedDraft.engineCompatibility === ">=0.1.0 <0.3.0" ||
+        mutatedDraft.engineCompatibility === ">=0.1.0 <0.4.0");
+
+    const nextDraft = needsResilienceUpgrade
+      ? {
+          ...mutatedDraft,
+          schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_2,
+          engineCompatibility: RESILIENCE_ENGINE_COMPATIBILITY
+        }
+      : needsReplicationUpgrade
         ? {
             ...mutatedDraft,
             schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_1,
@@ -332,6 +361,9 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
     replicationSummary: null,
     replicationTimeSeries: [],
     replicationNodeDetails: {},
+    resilienceSummary: null,
+    resilienceTimeSeries: [],
+    resilienceNodeDetails: {},
     faultMarkers: [],
     canonicalStateHash: undefined,
     workerError: null,
@@ -492,6 +524,15 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
                 }
               };
             }
+            if (n.kind === "message_queue" && n.config.consumerIds.includes(nodeId)) {
+              return {
+                ...n,
+                config: {
+                  ...n.config,
+                  consumerIds: n.config.consumerIds.filter((id) => id !== nodeId)
+                }
+              };
+            }
             return n;
           }),
         links: draft.links.filter((l) => l.sourceId !== nodeId && l.targetId !== nodeId),
@@ -579,6 +620,9 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
         replicationSummary: null,
         replicationTimeSeries: [],
         replicationNodeDetails: {},
+        resilienceSummary: null,
+        resilienceTimeSeries: [],
+        resilienceNodeDetails: {},
         faultMarkers: [],
         canonicalStateHash: undefined,
         workerError: null,
@@ -738,6 +782,9 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
             replicationSummary: null,
             replicationTimeSeries: [],
             replicationNodeDetails: {},
+            resilienceSummary: null,
+            resilienceTimeSeries: [],
+            resilienceNodeDetails: {},
             faultMarkers: [],
             canonicalStateHash: undefined,
             traceEvents: [],
@@ -1366,6 +1413,9 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
           replicationSummary: snapshot.replicationSummary ?? null,
           replicationTimeSeries: snapshot.replicationTimeSeries ?? [],
           replicationNodeDetails: snapshot.replicationNodeDetails ?? {},
+          resilienceSummary: snapshot.resilienceSummary ?? null,
+          resilienceTimeSeries: snapshot.resilienceTimeSeries ?? [],
+          resilienceNodeDetails: snapshot.resilienceNodeDetails ?? {},
           faultMarkers: snapshot.faultMarkers,
           canonicalStateHash: snapshot.canonicalStateHash,
           workerError: snapshot.error ?? null,

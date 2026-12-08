@@ -36,8 +36,8 @@ const REPLICATION_LABS = [
 ] as const;
 
 describe("@paradox/labs replication scenarios (05–11) & adversarial invariants", () => {
-  it("validates all 11 reference labs with zero schema/semantic errors or warnings", () => {
-    expect(REFERENCE_LABS).toHaveLength(11);
+  it("validates all 19 reference labs with zero schema/semantic errors or warnings", () => {
+    expect(REFERENCE_LABS).toHaveLength(19);
     for (const lab of REPLICATION_LABS) {
       const result = validateExperiment(lab.definition);
       expect(result.valid, `${lab.id} failed validation: ${JSON.stringify(result.issues)}`).toBe(true);

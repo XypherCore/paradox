@@ -11,6 +11,18 @@ export {
 export { DatabaseComponent, type DatabaseOptions } from "./database.js";
 export { LoadBalancerComponent, type LoadBalancerOptions } from "./load-balancer.js";
 export {
+  MessageQueueComponent,
+  type DeadLetterRecord,
+  type DlqRetentionPolicy,
+  type InFlightDeliveryEntry,
+  type MessageQueueOptions,
+  type QueueDeliveryGuarantee,
+  type QueueDurabilityMode,
+  type QueueOverflowPolicy,
+  type QueueProducerAckMode,
+  type QueuedMessageItem
+} from "./message-queue.js";
+export {
   LinkDirectory,
   NODE_DELIVERY_EVENT_KIND,
   cloneAndValidateEnvelope,
@@ -39,5 +51,5 @@ export {
 
 export const COMPONENTS_PACKAGE_INFO = {
   packageName: "@paradox/components",
-  version: "0.3.0"
+  version: "0.4.0"
 } as const;

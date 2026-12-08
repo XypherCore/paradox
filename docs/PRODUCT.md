@@ -1,10 +1,10 @@
 # PARADOX — Product Specification Summary
 
-**Last Updated:** 2026-12-03  
+**Last Updated:** 2026-12-08  
 **Organization:** XypherCore  
 **Product:** PARADOX (`PARADOX — Engineered by XypherCore`)  
 **Classification:** Developer Infrastructure / Distributed Systems Simulation  
-**Authoritative Source:** PARADOX Master Product Specification v1.0 & `v0.1.0`–`v0.3.0` Released Specs
+**Authoritative Source:** PARADOX Master Product Specification v1.0 & `v0.1.0`–`v0.4.0` Released/Candidate Specs
 
 ---
 
@@ -60,12 +60,11 @@ PARADOX is a deterministic, interactive distributed systems simulation platform 
 7. Curated deterministic reference experiments (`@paradox/labs`).
 8. Transparent in-app model documentation detailing what is modeled vs intentionally abstracted away.
 
-### Explicitly Deferred Beyond `v0.3.0`
-- **Message queues, retry/backoff, circuit breakers, rate limiting, clock skew, disk failures** (`v0.4.0`)
+### Explicitly Deferred Beyond `v0.4.0`
 - **Leader election & verifiable consensus algorithms** (`v0.5.0`)
 - **Cloud workspaces, multi-user collaboration, authentication, payments, AI assistants, real infrastructure connectors** (not planned for preview; subject to explicit future product approval)
 
-*Note:* `v0.2.0` (Divergence checkpoints, timeline branching & comparison) and `v0.3.0` (Primary-replica replication, epoch log recovery & consistency guarantees) are implemented cleanly in offline-local Studio + headless Node builds.
+*Note:* `v0.2.0` (Divergence checkpoints, timeline branching & comparison), `v0.3.0` (Primary-replica replication, epoch log recovery & consistency guarantees), `v0.3.1` (IndexedDB `v3` scoped storage isolation), and `v0.4.0` (Message queues, retries/budgets, circuit breakers, rate limits, idempotency, clock skew & disk faults across Phases `P4.1`–`P4.5`) are implemented cleanly in offline-local Studio + headless Node builds.
 
 ---
 

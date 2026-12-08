@@ -1,5 +1,12 @@
+import { RESILIENCE_LIMIT_CEILINGS } from "@paradox/resilience";
 import type { ExperimentNode } from "@paradox/schema";
 import { useStudioStore } from "../../state/studio-store.js";
+import {
+  CircuitBreakerEditor,
+  IdempotencyEditor,
+  RetryPolicyEditor,
+  TokenBucketEditor
+} from "./ResilienceConfigEditors.js";
 
 interface NodeConfigFormProps {
   readonly node: ExperimentNode;
@@ -19,6 +26,16 @@ function parsePositiveIntOrFallback(raw: string, fallback: number, min = 1): num
   return Math.max(min, Math.trunc(num));
 }
 
+function toMutableRetryPolicy(policy: Parameters<typeof RetryPolicyEditor>[0]["value"] & object) {
+  const { retryableFailureReasons, ...rest } = policy;
+  return {
+    ...rest,
+    ...(retryableFailureReasons !== undefined
+      ? { retryableFailureReasons: [...retryableFailureReasons] }
+      : {})
+  };
+}
+
 export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps) {
   const updateNode = useStudioStore((s) => s.updateNode);
   const deleteNode = useStudioStore((s) => s.deleteNode);
@@ -29,6 +46,10 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
   const dbNodes = allNodes.filter((n) => n.kind === "database");
   const primaryNodes = allNodes.filter((n) => n.kind === "replicated_primary");
   const replicaNodes = allNodes.filter((n) => n.kind === "replicated_replica");
+  const messageQueueNodes = allNodes.filter((n) => n.kind === "message_queue");
+  const consumerCandidates = allNodes.filter(
+    (n) => n.kind === "app_server" || n.kind === "database" || n.kind === "replicated_primary"
+  );
   const writeTargetCandidates = allNodes.filter(
     (n) => n.kind === "database" || n.kind === "replicated_primary"
   );
@@ -330,6 +351,44 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
               </div>
             </div>
           </fieldset>
+
+          <RetryPolicyEditor
+            idPrefix={`node-${node.id}`}
+            legend="Client Retry & Idempotency"
+            value={node.config.retryPolicy}
+            attachIdempotencyKey={node.config.attachIdempotencyKey}
+            disabled={disabled}
+            onChangeAttachIdempotencyKey={(attachIdempotencyKey) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "client") return n;
+                const { attachIdempotencyKey: _omit, ...rest } = n.config;
+                return attachIdempotencyKey ? { ...n, config: { ...rest, attachIdempotencyKey: true } } : { ...n, config: rest };
+              });
+            }}
+            onChange={(retryPolicy) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "client") return n;
+                const { retryPolicy: _omit, ...rest } = n.config;
+                return retryPolicy
+                  ? { ...n, config: { ...rest, retryPolicy: toMutableRetryPolicy(retryPolicy) } }
+                  : { ...n, config: rest };
+              });
+            }}
+          />
+
+          <CircuitBreakerEditor
+            idPrefix={`node-${node.id}`}
+            legend="Client Circuit Breaker"
+            value={node.config.circuitBreaker}
+            disabled={disabled}
+            onChange={(circuitBreaker) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "client") return n;
+                const { circuitBreaker: _omit, ...rest } = n.config;
+                return circuitBreaker ? { ...n, config: { ...rest, circuitBreaker } } : { ...n, config: rest };
+              });
+            }}
+          />
         </>
       )}
 
@@ -605,10 +664,19 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
                 value={node.config.downstreamTargetId ?? ""}
                 onChange={(e) => {
                   const val = e.target.value;
+                  const targetNode = allNodes.find((cand) => cand.id === val);
                   updateNode(node.id, (n) => {
                     if (n.kind !== "app_server") return n;
-                    const { downstreamTargetId: _omit, ...rest } = n.config;
-                    return val ? { ...n, config: { ...rest, downstreamTargetId: val } } : { ...n, config: rest };
+                    const { downstreamTargetId: _omit, downstreamQueueTarget: _omitQueue, ...rest } = n.config;
+                    if (!val) return { ...n, config: rest };
+                    return {
+                      ...n,
+                      config: {
+                        ...rest,
+                        downstreamTargetId: val,
+                        ...(targetNode?.kind === "message_queue" ? { downstreamQueueTarget: true } : {})
+                      }
+                    };
                   });
                 }}
               >
@@ -621,6 +689,11 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
                 {primaryNodes.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.id} (Primary)
+                  </option>
+                ))}
+                {messageQueueNodes.map((mq) => (
+                  <option key={mq.id} value={mq.id}>
+                    {mq.id} (Message Queue)
                   </option>
                 ))}
               </select>
@@ -764,6 +837,66 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
               </div>
             </fieldset>
           )}
+
+          <TokenBucketEditor
+            idPrefix={`node-${node.id}`}
+            legend="Ingress Rate Limiter"
+            value={node.config.rateLimiter}
+            disabled={disabled}
+            onChange={(rateLimiter) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "app_server") return n;
+                const { rateLimiter: _omit, ...rest } = n.config;
+                return rateLimiter ? { ...n, config: { ...rest, rateLimiter } } : { ...n, config: rest };
+              });
+            }}
+          />
+
+          <RetryPolicyEditor
+            idPrefix={`node-${node.id}`}
+            legend="Downstream Retry & Idempotency"
+            value={node.config.downstreamRetryPolicy}
+            attachIdempotencyKey={node.config.attachIdempotencyKey}
+            disabled={disabled}
+            onChangeAttachIdempotencyKey={(attachIdempotencyKey) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "app_server") return n;
+                const { attachIdempotencyKey: _omit, ...rest } = n.config;
+                return attachIdempotencyKey ? { ...n, config: { ...rest, attachIdempotencyKey: true } } : { ...n, config: rest };
+              });
+            }}
+            onChange={(downstreamRetryPolicy) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "app_server") return n;
+                const { downstreamRetryPolicy: _omit, ...rest } = n.config;
+                return downstreamRetryPolicy
+                  ? {
+                      ...n,
+                      config: {
+                        ...rest,
+                        downstreamRetryPolicy: toMutableRetryPolicy(downstreamRetryPolicy)
+                      }
+                    }
+                  : { ...n, config: rest };
+              });
+            }}
+          />
+
+          <CircuitBreakerEditor
+            idPrefix={`node-${node.id}`}
+            legend="Downstream Circuit Breaker"
+            value={node.config.downstreamCircuitBreaker}
+            disabled={disabled}
+            onChange={(downstreamCircuitBreaker) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "app_server") return n;
+                const { downstreamCircuitBreaker: _omit, ...rest } = n.config;
+                return downstreamCircuitBreaker
+                  ? { ...n, config: { ...rest, downstreamCircuitBreaker } }
+                  : { ...n, config: rest };
+              });
+            }}
+          />
         </>
       )}
 
@@ -852,6 +985,34 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
               />
             </div>
           </div>
+
+          <TokenBucketEditor
+            idPrefix={`node-${node.id}`}
+            legend="Database Rate Limiter"
+            value={node.config.rateLimiter}
+            disabled={disabled}
+            onChange={(rateLimiter) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "database") return n;
+                const { rateLimiter: _omit, ...rest } = n.config;
+                return rateLimiter ? { ...n, config: { ...rest, rateLimiter } } : { ...n, config: rest };
+              });
+            }}
+          />
+
+          <IdempotencyEditor
+            idPrefix={`node-${node.id}`}
+            legend="Write Idempotency Deduplication"
+            value={node.config.idempotency}
+            disabled={disabled}
+            onChange={(idempotency) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "database") return n;
+                const { idempotency: _omit, ...rest } = n.config;
+                return idempotency ? { ...n, config: { ...rest, idempotency } } : { ...n, config: rest };
+              });
+            }}
+          />
         </>
       )}
 
@@ -1158,6 +1319,34 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
               })
             )}
           </fieldset>
+
+          <TokenBucketEditor
+            idPrefix={`node-${node.id}`}
+            legend="Primary Rate Limiter"
+            value={node.config.rateLimiter}
+            disabled={disabled}
+            onChange={(rateLimiter) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "replicated_primary") return n;
+                const { rateLimiter: _omit, ...rest } = n.config;
+                return rateLimiter ? { ...n, config: { ...rest, rateLimiter } } : { ...n, config: rest };
+              });
+            }}
+          />
+
+          <IdempotencyEditor
+            idPrefix={`node-${node.id}`}
+            legend="Primary Idempotency Deduplication"
+            value={node.config.idempotency}
+            disabled={disabled}
+            onChange={(idempotency) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "replicated_primary") return n;
+                const { idempotency: _omit, ...rest } = n.config;
+                return idempotency ? { ...n, config: { ...rest, idempotency } } : { ...n, config: rest };
+              });
+            }}
+          />
         </>
       )}
 
@@ -1387,6 +1576,385 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
               />
             </div>
           </div>
+        </>
+      )}
+
+      {node.kind === "message_queue" && (
+        <>
+          <div className="form-row-2col">
+            <div className="form-row">
+              <label htmlFor="mq-guarantee-select" className="form-label">
+                Delivery Guarantee
+              </label>
+              <select
+                id="mq-guarantee-select"
+                className="select-field mono"
+                disabled={disabled}
+                value={node.config.deliveryGuarantee}
+                onChange={(e) => {
+                  const deliveryGuarantee = e.target.value as "AT_MOST_ONCE" | "AT_LEAST_ONCE";
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue"
+                      ? { ...n, config: { ...n.config, deliveryGuarantee } }
+                      : n
+                  );
+                }}
+              >
+                <option value="AT_LEAST_ONCE">AT_LEAST_ONCE</option>
+                <option value="AT_MOST_ONCE">AT_MOST_ONCE</option>
+              </select>
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="mq-prod-ack-select" className="form-label">
+                Producer Ack Mode
+              </label>
+              <select
+                id="mq-prod-ack-select"
+                className="select-field mono"
+                disabled={disabled}
+                value={node.config.producerAckMode ?? "ON_ENQUEUE"}
+                onChange={(e) => {
+                  const producerAckMode = e.target.value as "ON_ENQUEUE" | "ON_CONSUMER_ACK";
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue" ? { ...n, config: { ...n.config, producerAckMode } } : n
+                  );
+                }}
+              >
+                <option value="ON_ENQUEUE">ON_ENQUEUE</option>
+                <option value="ON_CONSUMER_ACK">ON_CONSUMER_ACK</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="form-row-2col">
+            <div className="form-row">
+              <label htmlFor="mq-overflow-select" className="form-label">
+                Overflow Policy
+              </label>
+              <select
+                id="mq-overflow-select"
+                className="select-field mono"
+                disabled={disabled}
+                value={node.config.overflowPolicy}
+                onChange={(e) => {
+                  const overflowPolicy = e.target.value as "REJECT_NEW" | "DROP_OLDEST" | "DEAD_LETTER_NEW";
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue" ? { ...n, config: { ...n.config, overflowPolicy } } : n
+                  );
+                }}
+              >
+                <option value="REJECT_NEW">REJECT_NEW</option>
+                <option value="DROP_OLDEST">DROP_OLDEST</option>
+                <option value="DEAD_LETTER_NEW">DEAD_LETTER_NEW</option>
+              </select>
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="mq-durability-select" className="form-label">
+                Durability Mode
+              </label>
+              <select
+                id="mq-durability-select"
+                className="select-field mono"
+                disabled={disabled}
+                value={node.config.durabilityMode}
+                onChange={(e) => {
+                  const durabilityMode = e.target.value as "IN_MEMORY" | "DURABLE_LOG";
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue" ? { ...n, config: { ...n.config, durabilityMode } } : n
+                  );
+                }}
+              >
+                <option value="DURABLE_LOG">DURABLE_LOG</option>
+                <option value="IN_MEMORY">IN_MEMORY</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="form-row-2col">
+            <div className="form-row">
+              <label htmlFor="mq-max-depth" className="form-label">
+                Max Queue Depth
+              </label>
+              <input
+                id="mq-max-depth"
+                type="number"
+                min={1}
+                max={RESILIENCE_LIMIT_CEILINGS.maxQueueDepthPerNode}
+                className="input-field mono"
+                disabled={disabled}
+                value={node.config.maxQueueDepth}
+                onChange={(e) => {
+                  const maxQueueDepth = Math.min(
+                    RESILIENCE_LIMIT_CEILINGS.maxQueueDepthPerNode,
+                    parsePositiveIntOrFallback(e.target.value, node.config.maxQueueDepth, 1)
+                  );
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue" ? { ...n, config: { ...n.config, maxQueueDepth } } : n
+                  );
+                }}
+              />
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="mq-max-inflight" className="form-label">
+                Max In-Flight Deliveries
+              </label>
+              <input
+                id="mq-max-inflight"
+                type="number"
+                min={1}
+                max={RESILIENCE_LIMIT_CEILINGS.maxInFlightDeliveriesPerQueue}
+                className="input-field mono"
+                disabled={disabled}
+                value={node.config.maxInFlightDeliveries}
+                onChange={(e) => {
+                  const maxInFlightDeliveries = Math.min(
+                    RESILIENCE_LIMIT_CEILINGS.maxInFlightDeliveriesPerQueue,
+                    parsePositiveIntOrFallback(e.target.value, node.config.maxInFlightDeliveries, 1)
+                  );
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue"
+                      ? { ...n, config: { ...n.config, maxInFlightDeliveries } }
+                      : n
+                  );
+                }}
+              />
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="mq-max-deliveries" className="form-label">
+                Max Deliveries
+              </label>
+              <input
+                id="mq-max-deliveries"
+                type="number"
+                min={1}
+                max={32}
+                className="input-field mono"
+                disabled={disabled}
+                value={node.config.maxDeliveries}
+                onChange={(e) => {
+                  const maxDeliveries = Math.min(
+                    32,
+                    parsePositiveIntOrFallback(e.target.value, node.config.maxDeliveries, 1)
+                  );
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue" ? { ...n, config: { ...n.config, maxDeliveries } } : n
+                  );
+                }}
+              />
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="mq-ack-timeout" className="form-label">
+                Ack Timeout (ms)
+              </label>
+              <input
+                id="mq-ack-timeout"
+                type="number"
+                min={1}
+                className="input-field mono"
+                disabled={disabled}
+                value={node.config.ackTimeoutMs}
+                onChange={(e) => {
+                  const ackTimeoutMs = parseFiniteOrFallback(e.target.value, node.config.ackTimeoutMs, 1);
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue" ? { ...n, config: { ...n.config, ackTimeoutMs } } : n
+                  );
+                }}
+              />
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="mq-redelivery-delay" className="form-label">
+                Redelivery Delay (ms)
+              </label>
+              <input
+                id="mq-redelivery-delay"
+                type="number"
+                min={0}
+                className="input-field mono"
+                disabled={disabled}
+                value={node.config.redeliveryDelayMs ?? 0}
+                onChange={(e) => {
+                  const redeliveryDelayMs = parseFiniteOrFallback(e.target.value, 0, 0);
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue"
+                      ? { ...n, config: { ...n.config, redeliveryDelayMs } }
+                      : n
+                  );
+                }}
+              />
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="mq-ttl-ms" className="form-label">
+                Message TTL (ms, optional)
+              </label>
+              <input
+                id="mq-ttl-ms"
+                type="number"
+                min={1}
+                className="input-field mono"
+                disabled={disabled}
+                value={node.config.messageTtlMs ?? ""}
+                onChange={(e) => {
+                  const trimmed = e.target.value.trim();
+                  updateNode(node.id, (n) => {
+                    if (n.kind !== "message_queue") return n;
+                    const { messageTtlMs: _omit, ...rest } = n.config;
+                    if (!trimmed) return { ...n, config: rest };
+                    return {
+                      ...n,
+                      config: {
+                        ...rest,
+                        messageTtlMs: parseFiniteOrFallback(trimmed, 2000, 1)
+                      }
+                    };
+                  });
+                }}
+              />
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="mq-watermark" className="form-label">
+                High Watermark Ratio (0..1]
+              </label>
+              <input
+                id="mq-watermark"
+                type="number"
+                min={0.05}
+                max={1}
+                step={0.05}
+                className="input-field mono"
+                disabled={disabled}
+                value={node.config.highWatermarkRatio ?? 0.8}
+                onChange={(e) => {
+                  const highWatermarkRatio = Math.min(
+                    1,
+                    parseFiniteOrFallback(e.target.value, node.config.highWatermarkRatio ?? 0.8, 0.05)
+                  );
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue"
+                      ? { ...n, config: { ...n.config, highWatermarkRatio } }
+                      : n
+                  );
+                }}
+              />
+            </div>
+
+            <div className="form-row">
+              <label htmlFor="mq-dlq-depth" className="form-label">
+                Max DLQ Depth
+              </label>
+              <input
+                id="mq-dlq-depth"
+                type="number"
+                min={0}
+                max={RESILIENCE_LIMIT_CEILINGS.maxDlqDepthPerQueue}
+                className="input-field mono"
+                disabled={disabled}
+                value={node.config.maxDlqDepth}
+                onChange={(e) => {
+                  const num = Number(e.target.value);
+                  const maxDlqDepth = Number.isFinite(num)
+                    ? Math.min(RESILIENCE_LIMIT_CEILINGS.maxDlqDepthPerQueue, Math.max(0, Math.trunc(num)))
+                    : node.config.maxDlqDepth;
+                  updateNode(node.id, (n) =>
+                    n.kind === "message_queue" ? { ...n, config: { ...n.config, maxDlqDepth } } : n
+                  );
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="form-row">
+            <label htmlFor="mq-dlq-policy" className="form-label">
+              DLQ Retention Policy
+            </label>
+            <select
+              id="mq-dlq-policy"
+              className="select-field mono"
+              disabled={disabled}
+              value={node.config.dlqRetentionPolicy ?? "DROP_OLDEST_DLQ"}
+              onChange={(e) => {
+                const dlqRetentionPolicy = e.target.value as "DROP_OLDEST_DLQ" | "REJECT_WHEN_FULL";
+                updateNode(node.id, (n) =>
+                  n.kind === "message_queue" ? { ...n, config: { ...n.config, dlqRetentionPolicy } } : n
+                );
+              }}
+            >
+              <option value="DROP_OLDEST_DLQ">DROP_OLDEST_DLQ</option>
+              <option value="REJECT_WHEN_FULL">REJECT_WHEN_FULL</option>
+            </select>
+          </div>
+
+          <fieldset className="fieldset-panel">
+            <legend className="form-label">Queue Consumers (at least 1)</legend>
+            {consumerCandidates.length === 0 ? (
+              <p className="item-card-meta">Add App Server, Database, or Primary nodes first.</p>
+            ) : (
+              consumerCandidates.map((cand) => {
+                const checked = node.config.consumerIds.includes(cand.id);
+                return (
+                  <label key={cand.id} className="checkbox-row mono">
+                    <input
+                      type="checkbox"
+                      disabled={disabled}
+                      checked={checked}
+                      onChange={(e) => {
+                        const isChecked = e.target.checked;
+                        updateNode(node.id, (n) => {
+                          if (n.kind !== "message_queue") return n;
+                          const next = isChecked
+                            ? Array.from(new Set([...n.config.consumerIds, cand.id]))
+                            : n.config.consumerIds.filter((id) => id !== cand.id);
+                          return {
+                            ...n,
+                            config: {
+                              ...n.config,
+                              consumerIds: next.length > 0 ? next : n.config.consumerIds
+                            }
+                          };
+                        });
+                      }}
+                    />
+                    {cand.id} ({cand.label})
+                  </label>
+                );
+              })
+            )}
+          </fieldset>
+
+          <TokenBucketEditor
+            idPrefix={`node-${node.id}`}
+            legend="Queue Rate Limiter"
+            value={node.config.rateLimiter}
+            disabled={disabled}
+            onChange={(rateLimiter) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "message_queue") return n;
+                const { rateLimiter: _omit, ...rest } = n.config;
+                return rateLimiter ? { ...n, config: { ...rest, rateLimiter } } : { ...n, config: rest };
+              });
+            }}
+          />
+
+          <IdempotencyEditor
+            idPrefix={`node-${node.id}`}
+            legend="Queue Publish Deduplication"
+            value={node.config.idempotency}
+            disabled={disabled}
+            onChange={(idempotency) => {
+              updateNode(node.id, (n) => {
+                if (n.kind !== "message_queue") return n;
+                const { idempotency: _omit, ...rest } = n.config;
+                return idempotency ? { ...n, config: { ...rest, idempotency } } : { ...n, config: rest };
+              });
+            }}
+          />
         </>
       )}
 

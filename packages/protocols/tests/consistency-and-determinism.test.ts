@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  PARADOX_CORE_VERSION,
   ParadoxError,
   SimulationEngine,
   asSimTimeUs,
@@ -263,7 +264,7 @@ function createConsistencyTopology(cfg: TopologyConfig = {}) {
   });
 
   const engine = new SimulationEngine({
-    engineVersion: "0.3.0",
+    engineVersion: PARADOX_CORE_VERSION,
     experimentSchemaVersion: "1.1.0",
     masterSeed: cfg.seed ?? "consistency-seed",
     termination: {

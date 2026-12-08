@@ -182,34 +182,28 @@ All implementation phases are organized strictly under their parent **product ve
 
 ---
 
-## Version `v0.4.0` — Advanced Resilience & Extended Faults (`release/v0.4.0`)
+## Version `v0.4.0` — Resilience, Queues & Extended Faults (`release/v0.4.0` — Complete)
 
-### Phase P4.1 — Bounded Message Queue Infrastructure
-1. **Objective:** Add dedicated asynchronous `MessageQueue` broker component (`enqueue`, `deliver`, `ack`, `ackTimeoutMs` redelivery, `maxDeliveryAttempts` -> Dead-Letter Queue).
-2. **Required Deliverables:** `MessageQueueComponent`, consumer pull/push dispatch semantics, DLQ tracking, model documentation, queue depth/lag/DLQ metrics.
-3. **Dependencies:** `v0.3.0` merged on `main`.
-4. **Technical Risks:** Consumer ack timeout race with in-flight duplicate deliveries causing ambiguous metrics unless delivery attempt IDs are tracked explicitly.
-5. **Acceptance Criteria:** Bounded queue enforces capacity/backpressure; unacked messages redeliver after `ackTimeoutMs` up to `maxDeliveryAttempts` and route cleanly to DLQ thereafter.
-6. **Automated Verification Requirements:** Vitest duplicate-delivery, crash-before-ack, and DLQ overflow tests.
-7. **Explicit Non-Goals:** Partitioned consumer groups or distributed log compaction.
+### Phase P4.1 — Baseline Remediation & `@paradox/resilience` Primitives (`Complete`)
+1. **Objective:** Branch off post-`v0.3.1` synchronized `main`, remediate pre-`v0.4.0` fault/schema compatibility baseline gaps, and build the zero-dependency Layer 1.5 `@paradox/resilience` package.
+2. **Delivered:** Shared fault-target classification, `recordedCommands` validation hardening, legacy `v0.1.0`–`v0.3.0` compatibility preservation, `TokenBucketRateLimiter` (exact `BigInt` remainder retention), generation-aware `CircuitBreaker`, `RetryPolicyEngine` + `RetryBudgetTracker`, `BoundedIdempotencyCache`, `LocalClockModel`, `DiskIoFaultModel`, `ResilienceMonitor`, and `assertAggregateResilienceBudget` (`4 MiB` aggregate ceiling).
 
-### Phase P4.2 — Resilience Policies: Retry/Backoff, Circuit Breaker & Rate Limiter
-1. **Objective:** Implement verifiable traffic-resilience policies inside `@paradox/protocols` and wire them into Client/Application Server outbound/inbound paths.
-2. **Required Deliverables:** `RetryPolicy` (exponential backoff + seeded full/equal jitter, retry budgets), `CircuitBreaker` (`CLOSED`/`OPEN`/`HALF_OPEN`), `TokenBucketRateLimiter` (lazy virtual-time continuous refill), plus automated safety/liveness checks and comparative reference labs (e.g., Retry Storm vs Backoff + Circuit Breaker).
-3. **Dependencies:** Phase P4.1 (shares protocol registry/metrics hooks).
-4. **Technical Risks:** Unbounded retry amplification triggering event-queue limits unless retry budgets and bounded limits interact predictably; off-by-one window bugs in `HALF_OPEN` probe gating.
-5. **Acceptance Criteria:** Automated invariant checks prove `OPEN` circuit blocks 100% of downstream attempts until `openDurationMs`, token bucket enforces exact burst + refill bounds, and jittered backoff de-synchronizes retry spikes deterministically.
-6. **Automated Verification Requirements:** Vitest invariant & storm-mitigation tests + Playwright E2E comparative lab run.
-7. **Explicit Non-Goals:** Distributed global rate-limiting coordination (`v0.5.0` or custom composition).
+### Phase P4.2 — Extended Faults, `MessageQueueComponent`, Component & Protocol Integration (`Complete`)
+1. **Objective:** Wire clock/disk faults into `@paradox/faults`, implement `MessageQueueComponent`, and integrate retries, circuit breakers, rate limiters, idempotency caches, and disk durability across all components and replication primaries/replicas.
+2. **Delivered:** `CLOCK_SKEW*`, `DISK_SLOW_IO*`, `DISK_FAILURE`, `DISK_RECOVER` (`SCHEDULED` + `live` auto-restore), bounded FIFO `MessageQueueComponent` (`ON_ENQUEUE` / `ON_CONSUMER_ACK`, `deliveryAttemptId` leases, DLQ, `DURABLE_LOG` crash/ACK safety, `EXACTLY_ONCE` rejection), Client/AppServer/DB resilience paths, and `ReplicatedPrimary`/`ReplicatedReplica` disk durability coupling with zero legacy canonical-hash drift.
 
-### Phase P4.3 — Advanced Fault Models: Clock Skew & Storage/Disk Failures
-1. **Objective:** Introduce carefully scoped virtual clock-skew offsets per node (distinct from engine simulation time) and explicit storage/disk degradation & failure faults.
-2. **Required Deliverables:** Per-node `localClockOffsetUs` / `driftPpm` read by lease/timestamp-sensitive checks (`CLOCK_SKEW_FAULT`), `DISK_FAILURE` / `DISK_SLOW_IO` fault models on Database/Replicated/Queue storage components, documented assumptions, and Studio inspector controls.
-3. **Dependencies:** Phase P4.2.
-4. **Technical Risks:** Confusing engine virtual time (`SimTimeUs`, always strictly global/monotonic) with simulated node local wall-clock estimates (which can skew/jump); failing to enforce determinism under drift math.
-5. **Acceptance Criteria:** Engine scheduling remains strictly deterministic on `SimTimeUs` while node-local clock inspections cleanly expose skew/lease anomalies; disk faults deterministically fail or degrade persistence operations.
-6. **Automated Verification Requirements:** Vitest determinism parity + lease/disk fault invariant tests.
-7. **Explicit Non-Goals:** NTP protocol packet simulation.
+### Phase P4.3 — Schema `"1.2.0"`, Hydrator Integration & `@paradox/branching` (`Complete`)
+1. **Objective:** Enforce strict `"1.2.0"` schema validation, `ResilienceMonitor` snapshotting inside `SimulationSnapshotV2`, and non-retroactive resilience counterfactual branching/analytics.
+2. **Delivered:** `EXPERIMENT_SCHEMA_VERSION_1_2 = "1.2.0"`, Zod + semantic checks (`UNVERIFIED_EXACTLY_ONCE_REJECTED`, `RESOURCE_LIMIT_EXCEEDED`, target-scoped clock/disk validation), `5` resilience `BranchMutation` kinds (`19` total), and `BranchResilienceComparison` KPI/attempt-amplification deltas.
+
+### Phase P4.4 — Studio Resilience, Queue, Fault & Counterfactual Workbench (`Complete`)
+1. **Objective:** Expose authentic resilience/queue/clock/disk inspection, charts, fault triggers, branch mutations, and bundle chunking in `@paradox/studio`.
+2. **Delivered:** `worker-protocol.ts` + `simulation.worker.ts` 50 ms virtual-time series & queue inspection (`<= 24` items), `+ Message Queue` node + `MQ_*` animated packets, `ResilienceConfigEditors.tsx`, target-scoped `FaultInjectionPanel`, `ModelDocsModal` (`v0.4.0 — Resilience`), `3` conditional SVG resilience charts, `BranchCompareTab` resilience delta cards, `ForkMutateModal` resilience mutations, and Vite 8 Rolldown chunk splitting keeping all client chunks `< 500 kB`.
+
+### Phase P4.5 — Eight Resilience Reference Labs (`12`–`19`), Adversarial/Scale Verification & Hardening (`Complete`)
+1. **Objective:** Ship reproducible `"1.2.0"` labs covering every required resilience mechanism and validate end-to-end equivalence, adversarial stability, scale throughput, CSP/CI security, and release documentation.
+2. **Delivered:** Curated labs `12`–`19` (`@paradox/labs`), `4`-way determinism parity across all `19` labs (`Node` & `@vitest/web-worker`), `1,200 RPS` retry-storm + snapshot size checks, `100k+`-event throughput benchmarks, Vite `paradox-labs` chunk split, `18/18` Playwright Chromium E2E checks, [docs/RESILIENCE_SPEC.md](./RESILIENCE_SPEC.md), and [docs/VERIFICATION_REPORT_v0.4.0.md](./VERIFICATION_REPORT_v0.4.0.md).
+3. **Explicit Non-Goals:** Raft/Paxos leader election & distributed consensus (`v0.5.0`), NTP packet simulation, global cross-node rate limiting, or cloud backend expenditure (`$0`).
 
 ---
 

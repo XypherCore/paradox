@@ -12,6 +12,7 @@ import {
   type SimulationSnapshotV2
 } from "@paradox/branching";
 import { EventPriority, ParadoxError, asSimTimeUs, msToUs, type RunStatus, type SimTimeUs } from "@paradox/core";
+import { MessageQueueComponent } from "@paradox/components";
 import { faultInputToExternalCommand } from "@paradox/faults";
 import { ReplicatedPrimaryComponent, ReplicatedReplicaComponent } from "@paradox/protocols";
 import { hydrateExperiment, type ExperimentDefinitionV1, type HydratedSimulation } from "@paradox/schema";
@@ -23,6 +24,8 @@ import {
   type PlaybackSpeed,
   type ReplicationNodeDetailSnapshot,
   type ReplicationTelemetryPoint,
+  type ResilienceNodeDetailSnapshot,
+  type ResilienceTelemetryPoint,
   type SimulationTelemetrySnapshot,
   type WorkerCommand,
   type WorkerErrorInfo,
@@ -57,6 +60,8 @@ let lastAutoEvents = 0;
 
 let replicationSeries: ReplicationTelemetryPoint[] = [];
 let lastReplicationSampleBucket = -1;
+let resilienceSeries: ResilienceTelemetryPoint[] = [];
+let lastResilienceSampleBucket = -1;
 
 let traceLineage = new TraceLineageStore();
 let checkpointManager = new CheckpointManager(traceLineage);
@@ -247,14 +252,94 @@ function collectFaultMarkers(): readonly FaultTimelineMarker[] {
   return markers;
 }
 
-function resetReplicationTelemetrySeries(): void {
+function resetReplicationOnlySeries(): void {
   replicationSeries = [];
   lastReplicationSampleBucket = -1;
 }
 
+function resetResilienceOnlySeries(): void {
+  resilienceSeries = [];
+  lastResilienceSampleBucket = -1;
+}
+
+function resetReplicationTelemetrySeries(): void {
+  resetReplicationOnlySeries();
+  resetResilienceOnlySeries();
+}
+
+function sampleResilienceTelemetrySeries(nodeTelemetry?: ReturnType<HydratedSimulation["getNodeTelemetry"]>): void {
+  if (!hydrated?.resilienceMonitor) {
+    resetResilienceOnlySeries();
+    return;
+  }
+
+  const virtualTimeUs = hydrated.engine.getVirtualTimeUs();
+  const status = hydrated.engine.getRunStatus();
+  const bucket = Math.floor(virtualTimeUs / REPL_SAMPLE_INTERVAL_US);
+  if (resilienceSeries.length > 0 && bucket <= lastResilienceSampleBucket && !isTerminalStatus(status)) {
+    return;
+  }
+
+  const nodesTel = nodeTelemetry ?? hydrated.getNodeTelemetry();
+  let queueDepthTotal = 0;
+  for (const nt of nodesTel) {
+    if (nt.kind === "message_queue") {
+      queueDepthTotal += nt.queueDepth;
+    }
+  }
+
+  const summary = hydrated.resilienceMonitor.getSummary();
+  const point: ResilienceTelemetryPoint = {
+    timestampUs: virtualTimeUs,
+    totalTransportAttempts: summary.totalTransportAttempts,
+    retryAttemptsSent: summary.retryAttemptsSent,
+    rateLimitRejected: summary.rateLimitRejected,
+    circuitBreakerRejections: summary.circuitBreakerRejections,
+    dlqMovedTotal: summary.dlqMovedTotal,
+    queueDepthTotal,
+    clockSkewAnomalies: summary.clockSkewAnomalies,
+    diskIoErrors: summary.diskIoErrors
+  };
+
+  lastResilienceSampleBucket = bucket;
+  const lastPoint = resilienceSeries[resilienceSeries.length - 1];
+  if (lastPoint && lastPoint.timestampUs === virtualTimeUs) {
+    resilienceSeries[resilienceSeries.length - 1] = point;
+  } else {
+    resilienceSeries.push(point);
+    if (resilienceSeries.length > MAX_REPL_SERIES_POINTS) {
+      resilienceSeries.splice(0, resilienceSeries.length - MAX_REPL_SERIES_POINTS);
+    }
+  }
+}
+
+function collectResilienceNodeDetails(): Readonly<Record<string, ResilienceNodeDetailSnapshot>> {
+  if (!hydrated?.resilienceMonitor) {
+    return {};
+  }
+  const details: Record<string, ResilienceNodeDetailSnapshot> = {};
+  for (const comp of hydrated.nodes.values()) {
+    if (comp instanceof MessageQueueComponent) {
+      const insp = comp.getQueueInspection(MAX_KV_PREVIEW_ENTRIES);
+      details[comp.id] = {
+        kind: "message_queue",
+        queueDepth: insp.queueDepth,
+        inFlightCount: insp.inFlightCount,
+        dlqDepth: insp.dlqDepth,
+        backpressureActive: insp.backpressureActive,
+        dlqDroppedCount: insp.dlqDroppedCount,
+        messagesLostOnCrash: insp.messagesLostOnCrash,
+        queuedPreview: insp.queuedPreview,
+        dlqPreview: insp.dlqPreview
+      };
+    }
+  }
+  return details;
+}
+
 function sampleReplicationTelemetrySeries(nodeTelemetry?: ReturnType<HydratedSimulation["getNodeTelemetry"]>): void {
   if (!hydrated?.replicationMonitor) {
-    resetReplicationTelemetrySeries();
+    resetReplicationOnlySeries();
     return;
   }
 
@@ -356,6 +441,7 @@ function emitTelemetry(options: {
   const { delta, totalSize } = collectTraceDelta(Boolean(options.traceReset));
   const nodeTelemetry = hydrated.getNodeTelemetry();
   sampleReplicationTelemetrySeries(nodeTelemetry);
+  sampleResilienceTelemetrySeries(nodeTelemetry);
 
   const snapshot: SimulationTelemetrySnapshot = {
     runStatus,
@@ -369,6 +455,9 @@ function emitTelemetry(options: {
     replicationSummary: hydrated.replicationMonitor?.getSummary() ?? null,
     replicationTimeSeries: hydrated.replicationMonitor ? [...replicationSeries] : [],
     replicationNodeDetails: collectReplicationNodeDetails(),
+    resilienceSummary: hydrated.resilienceMonitor?.getSummary() ?? null,
+    resilienceTimeSeries: hydrated.resilienceMonitor ? [...resilienceSeries] : [],
+    resilienceNodeDetails: collectResilienceNodeDetails(),
     faultMarkers: collectFaultMarkers(),
     traceDelta: delta,
     traceReset: Boolean(options.traceReset),
@@ -489,6 +578,7 @@ function executeRunTick(): void {
         const res = engine.step();
         stepsInSlice += 1;
         sampleReplicationTelemetrySeries();
+        sampleResilienceTelemetrySeries();
         if (!res.executed) {
           break;
         }

@@ -1,5 +1,6 @@
 import {
   EventPriority,
+  MAX_VIRTUAL_TIME_US,
   ParadoxError,
   addSimTimeUs,
   assertSafeJsonStructure,
@@ -14,6 +15,7 @@ import {
 import {
   FAULT_EVENT_KIND,
   externalCommandToFaultPayload,
+  scheduleCommandRestoreIfNeeded,
   type FaultDispatchPayload
 } from "@paradox/faults";
 import {
@@ -21,11 +23,27 @@ import {
   cloneAndValidateEnvelope,
   sendOverLink,
   type LinkDirectory,
+  type MessageKind,
   type NetworkEnvelope,
   type NodeTelemetrySnapshot,
+  type ReplicationEnvelopeMeta,
   type ReplicationLogEntryMeta,
   type SimulationMetricsSink
 } from "@paradox/components";
+import {
+  BoundedIdempotencyCache,
+  DiskIoFaultModel,
+  LocalClockModel,
+  TokenBucketRateLimiter,
+  applyNodeResilienceFault,
+  type DiskIoFaultSnapshot,
+  type IdempotencyCacheConfig,
+  type IdempotencyCacheSnapshot,
+  type LocalClockSnapshot,
+  type ResilienceMonitor,
+  type TokenBucketConfig,
+  type TokenBucketSnapshot
+} from "@paradox/resilience";
 import {
   validateReplicationPolicyConfig,
   type CrashDurabilityMode,
@@ -61,16 +79,22 @@ export interface ReplicatedPrimaryOptions {
   readonly catchupIntervalMs?: number | undefined;
   readonly maxLogEntries?: number | undefined;
   readonly walFlushIntervalMs?: number | undefined;
+  readonly rateLimiter?: TokenBucketConfig | undefined;
+  readonly idempotency?: IdempotencyCacheConfig | undefined;
+  readonly resilienceMonitor?: ResilienceMonitor | undefined;
   readonly links: LinkDirectory;
   readonly metricsSink?: SimulationMetricsSink | undefined;
   readonly monitor?: ReplicationConsistencyMonitor | undefined;
 }
 
 interface ActivePrimaryOp {
+  opKey?: string | undefined;
   requestId: string;
   generation: number;
   timerId: string;
   envelope: NetworkEnvelope;
+  idempotencyKey?: string | undefined;
+  idempotencyFingerprint?: string | undefined;
 }
 
 interface PendingWriteAckEntry {
@@ -86,6 +110,11 @@ interface PendingWriteAckEntry {
   ackTimeoutEventId?: string | undefined;
   causalParentEventId: string | null;
   ackedByReplicas: string[];
+  originKind?: MessageKind | undefined;
+  queueItemId?: string | undefined;
+  deliveryAttemptId?: string | undefined;
+  idempotencyKey?: string | undefined;
+  idempotencyFingerprint?: string | undefined;
 }
 
 interface PrimarySerializedSnapshot {
@@ -110,6 +139,14 @@ interface PrimarySerializedSnapshot {
   pendingPumpTimerId: string | null;
   catchupTimerId: string | null;
   walFlushTimerId: string | null;
+  rateLimiter?: TokenBucketSnapshot<NetworkEnvelope>;
+  rateDrainEventId?: string | null;
+  idempotencyCache?: IdempotencyCacheSnapshot;
+  coalescedWaiters?: readonly (readonly [string, readonly NetworkEnvelope[]])[];
+  queuedIdemRequestIds?: readonly string[];
+  localClock?: LocalClockSnapshot;
+  lastLocalWriteClockUs?: number | null;
+  diskModel?: DiskIoFaultSnapshot;
 }
 
 const PRIMARY_OP_DONE_EVENT = "paradox.repl.primary.op_done" as const;
@@ -117,6 +154,38 @@ const PRIMARY_REPL_PUMP_EVENT = "paradox.repl.primary.pump" as const;
 const PRIMARY_CATCHUP_TICK_EVENT = "paradox.repl.primary.catchup_tick" as const;
 const PRIMARY_WRITE_ACK_TIMEOUT_EVENT = "paradox.repl.primary.write_ack_timeout" as const;
 const PRIMARY_WAL_FLUSH_TICK_EVENT = "paradox.repl.primary.wal_flush_tick" as const;
+const PRIMARY_RATE_DRAIN_EVENT = "paradox.repl.primary.rate_drain" as const;
+
+function buildPrimaryFingerprint(envelope: NetworkEnvelope): string {
+  const key = envelope.meta?.key ?? "k1";
+  const val = envelope.meta?.value ?? "";
+  return `${envelope.operation}:${key}:${val}`;
+}
+
+function primaryReplyKind(reqKind: MessageKind, ok: boolean): MessageKind {
+  if (reqKind === "REPL_FORWARD_READ") return "REPL_FORWARD_RESP";
+  if (reqKind === "MQ_DELIVER") return ok ? "MQ_ACK" : "MQ_NACK";
+  return "DB_RESPONSE";
+}
+
+function attachMqMetaIfNeeded(
+  originEnvelope: NetworkEnvelope,
+  meta: ReplicationEnvelopeMeta | undefined
+): ReplicationEnvelopeMeta | undefined {
+  if (originEnvelope.kind !== "MQ_DELIVER") {
+    return meta;
+  }
+  const merged: ReplicationEnvelopeMeta = {
+    ...(meta ?? {}),
+    ...(originEnvelope.meta?.queueItemId !== undefined
+      ? { queueItemId: originEnvelope.meta.queueItemId }
+      : {}),
+    ...(originEnvelope.meta?.deliveryAttemptId !== undefined
+      ? { deliveryAttemptId: originEnvelope.meta.deliveryAttemptId }
+      : {})
+  };
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
 
 /**
  * Single fixed-leader replicated KV Primary managing ordered (epoch, lsn) log generation,
@@ -151,6 +220,18 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
   private readonly links: LinkDirectory;
   private readonly metricsSink: SimulationMetricsSink | undefined;
   private readonly monitor: ReplicationConsistencyMonitor | undefined;
+  private readonly resilienceMonitor: ResilienceMonitor | undefined;
+
+  private rateLimiter: TokenBucketRateLimiter<NetworkEnvelope> | undefined;
+  private rateDrainEventId: string | null = null;
+  private idempotencyCache: BoundedIdempotencyCache | undefined;
+  private readonly coalescedWaiters = new Map<string, NetworkEnvelope[]>();
+  private readonly queuedIdemRequestIds = new Set<string>();
+  private localClock: LocalClockModel | undefined;
+  private diskModel: DiskIoFaultModel | undefined;
+  private localClockUsed = false;
+  private diskModelUsed = false;
+  private lastLocalWriteClockUs: number | null = null;
 
   private availability: "HEALTHY" | "CRASHED" = "HEALTHY";
   private generation = 1;
@@ -217,10 +298,31 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     this.links = options.links;
     this.metricsSink = options.metricsSink;
     this.monitor = options.monitor;
+    this.resilienceMonitor = options.resilienceMonitor;
+    if (options.rateLimiter) {
+      this.rateLimiter = new TokenBucketRateLimiter<NetworkEnvelope>(options.rateLimiter);
+    }
+    if (options.idempotency) {
+      this.idempotencyCache = new BoundedIdempotencyCache(options.idempotency);
+    }
 
     for (const replicaId of this.replicaIds) {
       this.replicas.set(replicaId, this.createInitialProgress(replicaId));
     }
+  }
+
+  private ensureLocalClock(): LocalClockModel {
+    if (!this.localClock) {
+      this.localClock = new LocalClockModel();
+    }
+    return this.localClock;
+  }
+
+  private ensureDiskModel(): DiskIoFaultModel {
+    if (!this.diskModel) {
+      this.diskModel = new DiskIoFaultModel();
+    }
+    return this.diskModel;
   }
 
   private createInitialProgress(replicaId: string): ReplicaProgressState {
@@ -254,8 +356,8 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
       return;
     }
     if (event.kind === PRIMARY_OP_DONE_EVENT) {
-      const payload = event.payload as { requestId: string; generation: number };
-      this.handleOpDone(payload.requestId, payload.generation, event, ctx);
+      const payload = event.payload as { opKey?: string; requestId: string; generation: number };
+      this.handleOpDone(payload.opKey ?? payload.requestId, payload.generation, event, ctx);
       return;
     }
     if (event.kind === PRIMARY_REPL_PUMP_EVENT) {
@@ -286,13 +388,19 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
       this.handleWriteAckTimeout(payload.lsn, payload.epoch, event, ctx);
       return;
     }
+    if (event.kind === PRIMARY_RATE_DRAIN_EVENT) {
+      this.handleRateDrainEvent(event, ctx);
+      return;
+    }
     if (event.kind === NODE_DELIVERY_EVENT_KIND) {
       this.handleNetworkMessage(event.payload as NetworkEnvelope, event, ctx);
     }
   }
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
-    this.applyFault(externalCommandToFaultPayload(command), ctx);
+    const payload = externalCommandToFaultPayload(command);
+    scheduleCommandRestoreIfNeeded(payload, ctx);
+    this.applyFault(payload, ctx);
   }
 
   public getHeadLsn(): number {
@@ -343,7 +451,32 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         standbyAckStage: this.standbyAckStage,
         pendingWriteAcks: this.pendingWriteAcks.size,
         maxLagEntries,
-        replicas: progresses
+        replicas: progresses,
+        ...(this.rateLimiter
+          ? {
+              rateLimiterTokens: this.rateLimiter.getRemainingTokens(),
+              rateLimiterWaitQueue: this.rateLimiter.getQueueLength(),
+              rateLimiterRejected: this.rateLimiter.getRejectedCount()
+            }
+          : {}),
+        ...(this.idempotencyCache
+          ? (() => {
+              const idStats = this.idempotencyCache.getStats();
+              return {
+                idempotencyEntries: idStats.entriesCount,
+                idempotencyReplaysServed: idStats.replaysServed,
+                idempotencyEvictions: idStats.evictions,
+                idempotencyConflicts: idStats.fingerprintConflicts
+              };
+            })()
+          : {}),
+        ...(this.localClockUsed && this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {}),
+        ...(this.diskModelUsed && this.diskModel
+          ? {
+              diskFailureMode: this.diskModel.getFailureMode(),
+              diskSlowActive: this.diskModel.isSlowActive()
+            }
+          : {})
       }
     };
   }
@@ -361,6 +494,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     if (this.pendingPumpTimerId !== null) ids.push(this.pendingPumpTimerId);
     if (this.catchupTimerId !== null) ids.push(this.catchupTimerId);
     if (this.walFlushTimerId !== null) ids.push(this.walFlushTimerId);
+    if (this.rateDrainEventId !== null) ids.push(this.rateDrainEventId);
     return ids;
   }
 
@@ -504,7 +638,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
       kv: kvOut,
       replicas: replicasOut,
       activeOps: [...this.activeOps.values()]
-        .sort((a, b) => a.requestId.localeCompare(b.requestId))
+        .sort((a, b) => (a.opKey ?? a.requestId).localeCompare(b.opKey ?? b.requestId))
         .map((op) => deepCloneJson(op)),
       queue: this.queue.map((env) => deepCloneJson(env)),
       pendingWriteAcks: [...this.pendingWriteAcks.values()]
@@ -512,7 +646,26 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         .map((ack) => deepCloneJson(ack)),
       pendingPumpTimerId: this.pendingPumpTimerId,
       catchupTimerId: this.catchupTimerId,
-      walFlushTimerId: this.walFlushTimerId
+      walFlushTimerId: this.walFlushTimerId,
+      ...(this.rateLimiter ? { rateLimiter: this.rateLimiter.snapshot(), rateDrainEventId: this.rateDrainEventId } : {}),
+      ...(this.idempotencyCache
+        ? {
+            idempotencyCache: this.idempotencyCache.snapshot(),
+            coalescedWaiters: [...this.coalescedWaiters.entries()]
+              .sort((a, b) => a[0].localeCompare(b[0]))
+              .map(([k, ws]) => [k, ws.map((w) => deepCloneJson(w))] as const),
+            ...(this.queuedIdemRequestIds.size > 0
+              ? { queuedIdemRequestIds: [...this.queuedIdemRequestIds].sort() }
+              : {})
+          }
+        : {}),
+      ...(this.localClockUsed && this.localClock
+        ? {
+            localClock: this.localClock.snapshot(),
+            lastLocalWriteClockUs: this.lastLocalWriteClockUs
+          }
+        : {}),
+      ...(this.diskModelUsed && this.diskModel ? { diskModel: this.diskModel.snapshot() } : {})
     };
   }
 
@@ -555,7 +708,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
       ) {
         throw new ParadoxError("INVALID_STATE", `Malformed activeOp in ReplicatedPrimary snapshot for ${this.id}`);
       }
-      nextActive.set(op.requestId, {
+      nextActive.set(op.opKey ?? op.requestId, {
         ...(op as ActivePrimaryOp),
         envelope: cloneAndValidateEnvelope(op.envelope, this.id)
       });
@@ -601,7 +754,75 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     this.pendingPumpTimerId = s.pendingPumpTimerId ?? null;
     this.catchupTimerId = s.catchupTimerId ?? null;
     this.walFlushTimerId = s.walFlushTimerId ?? null;
+    if (s.rateLimiter !== undefined) {
+      if (!this.rateLimiter) {
+        this.rateLimiter = new TokenBucketRateLimiter<NetworkEnvelope>(s.rateLimiter.config);
+      }
+      this.rateLimiter.restore(s.rateLimiter);
+    }
+    this.rateDrainEventId = s.rateDrainEventId ?? null;
+    if (s.idempotencyCache !== undefined) {
+      if (!this.idempotencyCache) {
+        this.idempotencyCache = new BoundedIdempotencyCache(s.idempotencyCache.config);
+      }
+      this.idempotencyCache.restore(s.idempotencyCache);
+    }
+    this.coalescedWaiters.clear();
+    if (s.coalescedWaiters !== undefined) {
+      const pairs: readonly unknown[] = s.coalescedWaiters;
+      for (const rawPair of pairs) {
+        if (!Array.isArray(rawPair) || rawPair.length !== 2) {
+          throw new ParadoxError("INVALID_STATE", `Invalid coalescedWaiters in Primary snapshot for ${this.id}`);
+        }
+        const key = (rawPair as readonly unknown[])[0];
+        const rawList = (rawPair as readonly unknown[])[1];
+        if (typeof key !== "string" || !Array.isArray(rawList)) {
+          throw new ParadoxError("INVALID_STATE", `Malformed coalescedWaiters entry in Primary snapshot for ${this.id}`);
+        }
+        const waiters: readonly unknown[] = rawList;
+        this.coalescedWaiters.set(key, waiters.map((w) => cloneAndValidateEnvelope(w, this.id)));
+      }
+    }
+    this.queuedIdemRequestIds.clear();
+    if (s.queuedIdemRequestIds !== undefined) {
+      for (const reqId of s.queuedIdemRequestIds) {
+        if (typeof reqId === "string") this.queuedIdemRequestIds.add(reqId);
+      }
+    }
+    if (s.localClock !== undefined) {
+      this.localClockUsed = true;
+      this.ensureLocalClock().restore(s.localClock);
+      this.lastLocalWriteClockUs = s.lastLocalWriteClockUs ?? null;
+    }
+    if (s.diskModel !== undefined) {
+      this.diskModelUsed = true;
+      this.ensureDiskModel().restore(s.diskModel);
+    }
     this.monitor?.registerPrimary(this.id);
+  }
+
+  public reconfigureResilience(
+    patch: {
+      readonly rateLimiter?: TokenBucketConfig | undefined;
+      readonly idempotency?: IdempotencyCacheConfig | undefined;
+    },
+    ctx: SimulationContext
+  ): void {
+    if (patch.rateLimiter !== undefined) {
+      if (!this.rateLimiter) {
+        this.rateLimiter = new TokenBucketRateLimiter<NetworkEnvelope>(patch.rateLimiter);
+      } else {
+        this.rateLimiter.updatePolicy(patch.rateLimiter, ctx.virtualTimeUs);
+      }
+      this.scheduleNextRateDrainIfNeeded(ctx);
+    }
+    if (patch.idempotency !== undefined) {
+      if (!this.idempotencyCache) {
+        this.idempotencyCache = new BoundedIdempotencyCache(patch.idempotency);
+      } else {
+        this.idempotencyCache.updateConfig(patch.idempotency);
+      }
+    }
   }
 
   private handleNetworkMessage(envelope: NetworkEnvelope, event: SimulationEvent, ctx: SimulationContext): void {
@@ -643,56 +864,255 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
       return;
     }
 
-    if (envelope.kind !== "DB_REQUEST" && envelope.kind !== "REPL_FORWARD_READ") {
+    if (envelope.kind !== "DB_REQUEST" && envelope.kind !== "REPL_FORWARD_READ" && envelope.kind !== "MQ_DELIVER") {
       return;
     }
 
+    if (this.rateLimiter && envelope.kind !== "REPL_FORWARD_READ") {
+      const res = this.rateLimiter.tryAcquireOrEnqueue(ctx.virtualTimeUs, envelope.requestId, envelope);
+      this.resilienceMonitor?.recordRateLimitOutcome(
+        res.outcome === "ALLOWED" ? "ALLOWED" : res.outcome === "QUEUED" ? "QUEUED" : "REJECTED"
+      );
+      if (res.outcome === "REJECTED_429") {
+        ctx.emitTrace({
+          type: "RATE_LIMITED_429",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          causalParentEventId: event.causalParentEventId,
+          failureReason: "RATE_LIMITED_429"
+        });
+        this.sendPrimaryReply(envelope, false, "RATE_LIMITED_429", undefined, event.eventId, ctx);
+        return;
+      }
+      if (res.outcome === "QUEUED") {
+        ctx.emitTrace({
+          type: "RATE_LIMIT_QUEUED",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          causalParentEventId: event.causalParentEventId,
+          details: { estimatedDispatchUs: res.estimatedDispatchUs }
+        });
+        this.scheduleNextRateDrainIfNeeded(ctx);
+        return;
+      }
+    }
+
+    this.admitIncomingOp(envelope, event.eventId, event.causalParentEventId, ctx);
+  }
+
+  private scheduleNextRateDrainIfNeeded(ctx: SimulationContext): void {
+    if (!this.rateLimiter || this.availability === "CRASHED") {
+      return;
+    }
+    if (this.rateDrainEventId !== null) {
+      ctx.cancel(this.rateDrainEventId);
+      this.rateDrainEventId = null;
+    }
+    const head = this.rateLimiter.peekQueue()[0];
+    if (!head) {
+      return;
+    }
+    const waitUs = this.rateLimiter.waitTimeUsForTokens(head.costTokens, ctx.virtualTimeUs);
+    const fireAtUs = addSimTimeUs(ctx.virtualTimeUs, Math.max(1, waitUs));
+    if (fireAtUs > MAX_VIRTUAL_TIME_US) {
+      return;
+    }
+    this.rateDrainEventId = ctx.schedule({
+      timestampUs: fireAtUs,
+      priority: EventPriority.COMPONENT_WORK,
+      kind: PRIMARY_RATE_DRAIN_EVENT,
+      targetComponentId: this.id,
+      causalParentEventId: ctx.currentEventId
+    });
+  }
+
+  private handleRateDrainEvent(event: SimulationEvent, ctx: SimulationContext): void {
+    this.rateDrainEventId = null;
+    if (!this.rateLimiter || this.availability === "CRASHED") {
+      return;
+    }
+    while (this.availability === "HEALTHY") {
+      const next = this.rateLimiter.tryDequeueReadyForExecution(ctx.virtualTimeUs);
+      if (!next) {
+        break;
+      }
+      this.admitIncomingOp(next.payload, event.eventId, event.causalParentEventId, ctx);
+    }
+    this.scheduleNextRateDrainIfNeeded(ctx);
+  }
+
+  private sendPrimaryReply(
+    reqEnvelope: NetworkEnvelope,
+    ok: boolean,
+    failureReason: string | undefined,
+    extraMeta: ReplicationEnvelopeMeta | undefined,
+    causalEventId: string | null,
+    ctx: SimulationContext
+  ): void {
+    const replyMeta = attachMqMetaIfNeeded(reqEnvelope, extraMeta);
+    sendOverLink(ctx, this.links, {
+      messageId: ctx.nextEntityId("msg"),
+      kind: primaryReplyKind(reqEnvelope.kind, ok),
+      requestId: reqEnvelope.requestId,
+      operation: reqEnvelope.operation,
+      sourceNodeId: this.id,
+      targetNodeId: reqEnvelope.replyToNodeId,
+      replyToNodeId: this.id,
+      correlationTag: reqEnvelope.correlationTag,
+      ok,
+      failureReason,
+      ...(replyMeta !== undefined ? { meta: deepCloneJson(replyMeta) } : {}),
+      causalParentEventId: causalEventId
+    });
+  }
+
+  private admitIncomingOp(
+    envelope: NetworkEnvelope,
+    eventId: string,
+    causalParentEventId: string | null,
+    ctx: SimulationContext
+  ): void {
+    let idemKey: string | undefined;
+    let idemFp: string | undefined;
+    const rawKey = envelope.meta?.idempotencyKey;
+
+    if (this.idempotencyCache && rawKey !== undefined && envelope.kind !== "REPL_FORWARD_READ") {
+      const localNowUs = this.localClock ? this.localClock.nowUs(ctx.virtualTimeUs) : ctx.virtualTimeUs;
+      const fp = buildPrimaryFingerprint(envelope);
+      const decision = this.idempotencyCache.beginOrLookup({
+        key: rawKey,
+        fingerprint: fp,
+        attemptTag: envelope.correlationTag ?? envelope.messageId,
+        waiterRequestId: envelope.requestId,
+        localNowUs
+      });
+
+      if (decision.status === "REPLAY_COMMITTED") {
+        this.resilienceMonitor?.recordIdempotentReplay();
+        ctx.emitTrace({
+          type: "IDEMPOTENCY_REPLAY_SERVED",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          causalParentEventId,
+          details: { idempotencyKey: rawKey }
+        });
+        this.sendPrimaryReply(
+          envelope,
+          true,
+          undefined,
+          decision.cachedResponse as ReplicationEnvelopeMeta | undefined,
+          eventId,
+          ctx
+        );
+        return;
+      }
+
+      if (decision.status === "COALESCED_IN_FLIGHT") {
+        const list = this.coalescedWaiters.get(rawKey) ?? [];
+        list.push(deepCloneJson(envelope));
+        this.coalescedWaiters.set(rawKey, list);
+        this.resilienceMonitor?.recordIdempotentInFlight("COALESCED");
+        ctx.emitTrace({
+          type: "IDEMPOTENCY_IN_FLIGHT_COALESCED",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          causalParentEventId,
+          details: { idempotencyKey: rawKey }
+        });
+        return;
+      }
+
+      if (decision.status === "REJECTED_IN_FLIGHT") {
+        this.resilienceMonitor?.recordIdempotentInFlight("REJECTED");
+        this.sendPrimaryReply(envelope, false, "IDEMPOTENCY_IN_FLIGHT_409", undefined, eventId, ctx);
+        return;
+      }
+
+      if (decision.status === "FINGERPRINT_CONFLICT") {
+        this.resilienceMonitor?.recordIdempotencyConflict();
+        this.sendPrimaryReply(envelope, false, "IDEMPOTENCY_CONFLICT_409", undefined, eventId, ctx);
+        return;
+      }
+
+      if (decision.status === "CAPACITY_EXCEEDED") {
+        this.sendPrimaryReply(envelope, false, "IDEMPOTENCY_CAPACITY_EXCEEDED", undefined, eventId, ctx);
+        return;
+      }
+
+      if (decision.status === "ACQUIRED_NEW") {
+        idemKey = rawKey;
+        idemFp = fp;
+      }
+    }
+
     if (this.activeOps.size < this.maxConnections) {
-      this.startOp(envelope, event.eventId, ctx);
+      this.startOp(envelope, eventId, ctx, idemKey, idemFp);
       return;
     }
 
     if (this.queue.length < this.maxQueueDepth) {
+      if (idemKey !== undefined) {
+        this.queuedIdemRequestIds.add(envelope.requestId);
+      }
       this.queue.push(envelope);
       this.reportMetrics(ctx);
       ctx.emitTrace({
         type: "DB_QUERY_QUEUED",
         componentId: this.id,
         requestId: envelope.requestId,
-        causalParentEventId: event.causalParentEventId,
+        causalParentEventId,
         stateAfter: { queueDepth: this.queue.length, activeConnections: this.activeOps.size }
       });
       return;
+    }
+
+    if (this.idempotencyCache && idemKey !== undefined && idemFp !== undefined) {
+      this.idempotencyCache.abortInFlight(idemKey, idemFp);
+      this.coalescedWaiters.delete(idemKey);
     }
 
     ctx.emitTrace({
       type: "DB_SATURATED_503",
       componentId: this.id,
       requestId: envelope.requestId,
-      causalParentEventId: event.causalParentEventId,
+      causalParentEventId,
       failureReason: "DB_SATURATED_503"
     });
 
-    sendOverLink(ctx, this.links, {
-      messageId: ctx.nextEntityId("msg"),
-      kind: envelope.kind === "REPL_FORWARD_READ" ? "REPL_FORWARD_RESP" : "DB_RESPONSE",
-      requestId: envelope.requestId,
-      operation: envelope.operation,
-      sourceNodeId: this.id,
-      targetNodeId: envelope.replyToNodeId,
-      replyToNodeId: this.id,
-      correlationTag: envelope.correlationTag,
-      ok: false,
-      failureReason: "DB_SATURATED_503",
-      causalParentEventId: event.eventId
-    });
+    this.sendPrimaryReply(envelope, false, "DB_SATURATED_503", undefined, eventId, ctx);
   }
 
-  private startOp(envelope: NetworkEnvelope, causalEventId: string | null, ctx: SimulationContext): void {
+  private startOp(
+    envelope: NetworkEnvelope,
+    causalEventId: string | null,
+    ctx: SimulationContext,
+    explicitIdemKey?: string,
+    explicitIdemFp?: string
+  ): void {
     const baseUs = envelope.operation === "READ" ? this.readLatencyUs : this.writeLatencyUs;
     const jitterDelta = this.jitterUs > 0 ? ctx.getPrng(this.id).nextInt(0, this.jitterUs + 1) : 0;
-    const doneAtUs = addSimTimeUs(ctx.virtualTimeUs, baseUs + jitterDelta);
+    let diskExtraUs = 0;
+    if (this.diskModelUsed && this.diskModel) {
+      const ioEval = this.diskModel.evaluateIoOperation(envelope.operation, ctx.getPrng(`${this.id}:disk`));
+      if (ioEval.ok && ioEval.slowed && ioEval.extraDelayUs > 0) {
+        diskExtraUs = ioEval.extraDelayUs;
+        this.resilienceMonitor?.recordDiskSlowIo(diskExtraUs);
+      }
+    }
+    const doneAtUs = addSimTimeUs(ctx.virtualTimeUs, baseUs + jitterDelta + diskExtraUs);
     const currentGen = this.generation;
+
+    const reservedKey =
+      explicitIdemKey ??
+      (this.queuedIdemRequestIds.delete(envelope.requestId) ? envelope.meta?.idempotencyKey : undefined);
+    const reservedFp =
+      explicitIdemFp ??
+      (reservedKey !== undefined ? buildPrimaryFingerprint(envelope) : undefined);
+
+    const opKey =
+      this.activeOps.has(envelope.requestId) || envelope.correlationTag !== undefined
+        ? `${envelope.requestId}::${envelope.messageId}`
+        : envelope.requestId;
 
     const timerId = ctx.schedule({
       timestampUs: doneAtUs,
@@ -700,20 +1120,27 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
       kind: PRIMARY_OP_DONE_EVENT,
       targetComponentId: this.id,
       causalParentEventId: causalEventId,
-      payload: { requestId: envelope.requestId, generation: currentGen }
+      payload: {
+        requestId: envelope.requestId,
+        generation: currentGen,
+        ...(opKey !== envelope.requestId ? { opKey } : {})
+      }
     });
 
-    this.activeOps.set(envelope.requestId, {
+    this.activeOps.set(opKey, {
+      ...(opKey !== envelope.requestId ? { opKey } : {}),
       requestId: envelope.requestId,
       generation: currentGen,
       timerId,
-      envelope
+      envelope,
+      ...(reservedKey !== undefined ? { idempotencyKey: reservedKey } : {}),
+      ...(reservedFp !== undefined ? { idempotencyFingerprint: reservedFp } : {})
     });
     this.reportMetrics(ctx);
   }
 
   private handleOpDone(
-    requestId: string,
+    opKey: string,
     generation: number,
     event: SimulationEvent,
     ctx: SimulationContext
@@ -721,45 +1148,53 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     if (this.availability === "CRASHED" || generation !== this.generation) {
       return;
     }
-    const op = this.activeOps.get(requestId);
+    const op = this.activeOps.get(opKey);
     if (!op) {
       return;
     }
-    this.activeOps.delete(requestId);
+    this.activeOps.delete(opKey);
 
     const { envelope } = op;
     if (envelope.operation === "READ" || envelope.kind === "REPL_FORWARD_READ") {
+      if (this.diskModelUsed && this.diskModel) {
+        const readDiskEval = this.diskModel.evaluateIoOperation("READ", ctx.getPrng(`${this.id}:disk`));
+        if (!readDiskEval.ok) {
+          this.resilienceMonitor?.recordDiskIoError();
+          this.abortOpIdempotency(op, "DISK_IO_ERROR", event.eventId, ctx);
+          ctx.emitTrace({
+            type: "DISK_IO_ERROR",
+            componentId: this.id,
+            requestId: envelope.requestId,
+            causalParentEventId: event.eventId,
+            failureReason: "DISK_IO_ERROR",
+            details: { operation: "READ" }
+          });
+          this.sendPrimaryReply(envelope, false, "DISK_IO_ERROR", undefined, event.eventId, ctx);
+          this.admitNextFromQueue(event.eventId, ctx);
+          return;
+        }
+      }
       const key = envelope.meta?.key ?? "k1";
       const valEntry = this.kv.get(key);
-      const replyKind = envelope.kind === "REPL_FORWARD_READ" ? "REPL_FORWARD_RESP" : "DB_RESPONSE";
       const readEpoch = this.log.length > 0 ? this.getHeadEpoch() : this.epoch > 1 ? this.epoch : 0;
       const readLsn = this.getHeadLsn();
-      sendOverLink(ctx, this.links, {
-        messageId: ctx.nextEntityId("msg"),
-        kind: replyKind,
-        requestId: envelope.requestId,
-        operation: "READ",
-        sourceNodeId: this.id,
-        targetNodeId: envelope.replyToNodeId,
-        replyToNodeId: this.id,
-        correlationTag: envelope.correlationTag,
-        ok: true,
-        meta: {
-          key,
-          value: valEntry?.value,
-          epoch: readEpoch,
-          lsn: readLsn,
-          version: valEntry?.version ?? 0,
-          replicaId: this.id
-        },
-        causalParentEventId: event.eventId
-      });
+      const readMeta: ReplicationEnvelopeMeta = {
+        key,
+        value: valEntry?.value,
+        epoch: readEpoch,
+        lsn: readLsn,
+        version: valEntry?.version ?? 0,
+        replicaId: this.id
+      };
+      this.commitOpIdempotency(op, readMeta, event.eventId, ctx);
+      this.sendPrimaryReply(envelope, true, undefined, readMeta, event.eventId, ctx);
       this.admitNextFromQueue(event.eventId, ctx);
       return;
     }
 
     // WRITE operation
     if (this.log.length >= this.maxLogEntries) {
+      this.abortOpIdempotency(op, "RESOURCE_LIMIT_EXCEEDED", event.eventId, ctx);
       ctx.emitTrace({
         type: "REPL_LOG_LIMIT_EXCEEDED",
         componentId: this.id,
@@ -767,21 +1202,51 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         causalParentEventId: event.eventId,
         failureReason: "RESOURCE_LIMIT_EXCEEDED"
       });
-      sendOverLink(ctx, this.links, {
-        messageId: ctx.nextEntityId("msg"),
-        kind: "DB_RESPONSE",
-        requestId: envelope.requestId,
-        operation: "WRITE",
-        sourceNodeId: this.id,
-        targetNodeId: envelope.replyToNodeId,
-        replyToNodeId: this.id,
-        correlationTag: envelope.correlationTag,
-        ok: false,
-        failureReason: "RESOURCE_LIMIT_EXCEEDED",
-        causalParentEventId: event.eventId
-      });
+      this.sendPrimaryReply(envelope, false, "RESOURCE_LIMIT_EXCEEDED", undefined, event.eventId, ctx);
       this.admitNextFromQueue(event.eventId, ctx);
       return;
+    }
+
+    // Under DURABLE_WAL, WRITE commits directly to durable disk and must abort atomically on DISK_IO_ERROR
+    // without allocating an LSN or mutating WAL/KV. Under VOLATILE_TAIL_LOSS, memory append succeeds while
+    // disk flush in flushVolatileTailToDurable() fails and triggers real ackedWritesLost if Primary crashes.
+    if (this.crashDurabilityMode === "DURABLE_WAL" && this.diskModelUsed && this.diskModel) {
+      const writeDiskEval = this.diskModel.evaluateIoOperation("WRITE", ctx.getPrng(`${this.id}:disk`));
+      if (!writeDiskEval.ok) {
+        this.resilienceMonitor?.recordDiskIoError();
+        this.abortOpIdempotency(op, "DISK_IO_ERROR", event.eventId, ctx);
+        ctx.emitTrace({
+          type: "DISK_IO_ERROR",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          causalParentEventId: event.eventId,
+          failureReason: "DISK_IO_ERROR",
+          details: { operation: "WRITE", crashDurabilityMode: this.crashDurabilityMode }
+        });
+        this.sendPrimaryReply(envelope, false, "DISK_IO_ERROR", undefined, event.eventId, ctx);
+        this.admitNextFromQueue(event.eventId, ctx);
+        return;
+      }
+    }
+
+    if (this.localClockUsed) {
+      const localNowUs = this.ensureLocalClock().nowUs(ctx.virtualTimeUs);
+      if (this.lastLocalWriteClockUs !== null && localNowUs < this.lastLocalWriteClockUs) {
+        this.resilienceMonitor?.recordClockSkewAnomaly();
+        ctx.emitTrace({
+          type: "CLOCK_SKEW_ANOMALY",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          causalParentEventId: event.eventId,
+          details: {
+            prevLocalClockUs: this.lastLocalWriteClockUs,
+            observedLocalClockUs: localNowUs,
+            canonicalTimeUs: ctx.virtualTimeUs,
+            reason: "NON_MONOTONIC_LOCAL_WRITE_TIMESTAMP"
+          }
+        });
+      }
+      this.lastLocalWriteClockUs = localNowUs;
     }
 
     const key = envelope.meta?.key ?? "k1";
@@ -816,6 +1281,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
       this.durableFlushedLsn = lsn;
     }
 
+    this.resilienceMonitor?.recordCommittedLogicalMutation(envelope.requestId);
     this.monitor?.onPrimaryWriteCommitted(logEntry);
     this.updateAllLagMetrics();
 
@@ -846,28 +1312,18 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         causalParentEventId: event.eventId,
         details: { epoch, lsn, ackPolicy: "LEADER_ONLY", primaryDurable: durableAtWrite }
       });
-      sendOverLink(ctx, this.links, {
-        messageId: ctx.nextEntityId("msg"),
-        kind: "DB_RESPONSE",
-        requestId: envelope.requestId,
-        operation: "WRITE",
-        sourceNodeId: this.id,
-        targetNodeId: envelope.replyToNodeId,
-        replyToNodeId: this.id,
-        correlationTag: envelope.correlationTag,
-        ok: true,
-        meta: {
-          key,
-          value,
-          epoch,
-          lsn,
-          version,
-          durable: durableAtWrite,
-          acked: true,
-          replicaId: this.id
-        },
-        causalParentEventId: event.eventId
-      });
+      const responseMeta: ReplicationEnvelopeMeta = {
+        key,
+        value,
+        epoch,
+        lsn,
+        version,
+        durable: durableAtWrite,
+        acked: true,
+        replicaId: this.id
+      };
+      this.commitOpIdempotency(op, responseMeta, event.eventId, ctx);
+      this.sendPrimaryReply(envelope, true, undefined, responseMeta, event.eventId, ctx);
     } else {
       let ackTimeoutEventId: string | undefined;
       if (this.writeAckTimeoutUs !== undefined) {
@@ -892,11 +1348,57 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         createdAtUs: ctx.virtualTimeUs,
         ackTimeoutEventId,
         causalParentEventId: event.eventId,
-        ackedByReplicas: []
+        ackedByReplicas: [],
+        ...(envelope.kind === "MQ_DELIVER"
+          ? {
+              originKind: envelope.kind,
+              ...(envelope.meta?.queueItemId !== undefined ? { queueItemId: envelope.meta.queueItemId } : {}),
+              ...(envelope.meta?.deliveryAttemptId !== undefined
+                ? { deliveryAttemptId: envelope.meta.deliveryAttemptId }
+                : {})
+            }
+          : {}),
+        ...(op.idempotencyKey !== undefined ? { idempotencyKey: op.idempotencyKey } : {}),
+        ...(op.idempotencyFingerprint !== undefined ? { idempotencyFingerprint: op.idempotencyFingerprint } : {})
       });
     }
 
     this.admitNextFromQueue(event.eventId, ctx);
+  }
+
+  private commitOpIdempotency(
+    op: { readonly idempotencyKey?: string | undefined; readonly idempotencyFingerprint?: string | undefined },
+    responseMeta: ReplicationEnvelopeMeta,
+    causalEventId: string,
+    ctx: SimulationContext
+  ): void {
+    if (!this.idempotencyCache || !op.idempotencyKey || !op.idempotencyFingerprint) {
+      return;
+    }
+    const localNowUs = this.localClock ? this.localClock.nowUs(ctx.virtualTimeUs) : ctx.virtualTimeUs;
+    this.idempotencyCache.commit(op.idempotencyKey, op.idempotencyFingerprint, responseMeta, localNowUs);
+    const waiters = this.coalescedWaiters.get(op.idempotencyKey) ?? [];
+    this.coalescedWaiters.delete(op.idempotencyKey);
+    for (const w of waiters) {
+      this.sendPrimaryReply(w, true, undefined, responseMeta, causalEventId, ctx);
+    }
+  }
+
+  private abortOpIdempotency(
+    op: { readonly idempotencyKey?: string | undefined; readonly idempotencyFingerprint?: string | undefined },
+    reason: string,
+    causalEventId: string,
+    ctx: SimulationContext
+  ): void {
+    if (!this.idempotencyCache || !op.idempotencyKey || !op.idempotencyFingerprint) {
+      return;
+    }
+    this.idempotencyCache.abortInFlight(op.idempotencyKey, op.idempotencyFingerprint);
+    const waiters = this.coalescedWaiters.get(op.idempotencyKey) ?? [];
+    this.coalescedWaiters.delete(op.idempotencyKey);
+    for (const w of waiters) {
+      this.sendPrimaryReply(w, false, reason, undefined, causalEventId, ctx);
+    }
   }
 
   private admitNextFromQueue(causalEventId: string, ctx: SimulationContext): void {
@@ -955,6 +1457,25 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
   private flushVolatileTailToDurable(ctx: SimulationContext): void {
     const head = this.getHeadLsn();
     if (head <= this.durableFlushedLsn) return;
+    if (this.diskModelUsed && this.diskModel) {
+      const flushEval = this.diskModel.evaluateIoOperation("WRITE", ctx.getPrng(`${this.id}:disk`));
+      if (!flushEval.ok) {
+        this.resilienceMonitor?.recordDiskWalFlushFailure();
+        this.resilienceMonitor?.recordDiskIoError();
+        ctx.emitTrace({
+          type: "REPL_PRIMARY_WAL_FLUSH_FAILED",
+          componentId: this.id,
+          causalParentEventId: ctx.currentEventId,
+          failureReason: "DISK_IO_ERROR",
+          details: {
+            unflushedHeadLsn: head,
+            durableFlushedLsn: this.durableFlushedLsn,
+            epoch: this.epoch
+          }
+        });
+        return;
+      }
+    }
     this.durableFlushedLsn = head;
     this.log = this.log.map((entry) =>
       entry.durableOnPrimaryNow ? entry : { ...entry, durableOnPrimaryNow: true }
@@ -1040,7 +1561,8 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         prevLsn,
         prevEpoch,
         expectedLsn: this.getHeadLsn(),
-        entries: batchEntries
+        entries: batchEntries,
+        ...(this.localClockUsed ? { senderLocalTimeUs: this.ensureLocalClock().nowUs(ctx.virtualTimeUs) } : {})
       },
       causalParentEventId: ctx.currentEventId
     });
@@ -1066,6 +1588,13 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     const replicaId = meta.replicaId ?? envelope.sourceNodeId;
     const progress = this.replicas.get(replicaId);
     if (!progress) return;
+
+    if (envelope.ok === false) {
+      const confirmed =
+        this.standbyAckStage === "LOG_RECEIVED" ? (meta.receivedLsn ?? 0) : (meta.appliedLsn ?? 0);
+      progress.nextSendLsn = Math.min(progress.nextSendLsn, Math.max(1, confirmed + 1));
+      return;
+    }
 
     progress.lastSeenEpoch = Math.max(progress.lastSeenEpoch, msgEpoch);
     progress.lastAckAtUs = ctx.virtualTimeUs;
@@ -1132,6 +1661,13 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     const replicaId = meta.replicaId ?? envelope.sourceNodeId;
     const progress = this.replicas.get(replicaId);
     if (!progress) return;
+
+    if (envelope.ok === false) {
+      const confirmed =
+        this.standbyAckStage === "LOG_RECEIVED" ? (meta.receivedLsn ?? 0) : (meta.appliedLsn ?? 0);
+      progress.nextSendLsn = Math.min(progress.nextSendLsn, Math.max(1, confirmed + 1));
+      return;
+    }
 
     const expectedLsn = Math.max(1, meta.expectedLsn ?? 1);
     progress.nextSendLsn = Math.min(expectedLsn, this.getHeadLsn() + 1);
@@ -1201,9 +1737,23 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         }
       });
 
+      const responseMeta: ReplicationEnvelopeMeta = {
+        key: ack.key,
+        value: ack.value,
+        epoch: ack.epoch,
+        lsn: ack.lsn,
+        version: ack.version,
+        acked: true,
+        ackStage: this.standbyAckStage,
+        replicaId: this.id,
+        ...(ack.queueItemId !== undefined ? { queueItemId: ack.queueItemId } : {}),
+        ...(ack.deliveryAttemptId !== undefined ? { deliveryAttemptId: ack.deliveryAttemptId } : {})
+      };
+      this.commitOpIdempotency(ack, responseMeta, ctx.currentEventId ?? ack.causalParentEventId ?? "", ctx);
+
       sendOverLink(ctx, this.links, {
         messageId: ctx.nextEntityId("msg"),
-        kind: "DB_RESPONSE",
+        kind: ack.originKind === "MQ_DELIVER" ? "MQ_ACK" : "DB_RESPONSE",
         requestId: ack.requestId,
         operation: "WRITE",
         sourceNodeId: this.id,
@@ -1211,16 +1761,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         replyToNodeId: this.id,
         correlationTag: ack.correlationTag,
         ok: true,
-        meta: {
-          key: ack.key,
-          value: ack.value,
-          epoch: ack.epoch,
-          lsn: ack.lsn,
-          version: ack.version,
-          acked: true,
-          ackStage: this.standbyAckStage,
-          replicaId: this.id
-        },
+        meta: responseMeta,
         causalParentEventId: ctx.currentEventId
       });
     }
@@ -1241,6 +1782,25 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     // Option A (RETURN_TIMEOUT_KEEP_LOCAL): Local commit stays intact in Primary WAL/KV without rollback.
     this.monitor?.onPrimaryWriteAcknowledged(ack.epoch, ack.lsn, false, true);
 
+    if (this.idempotencyCache && ack.idempotencyKey && ack.idempotencyFingerprint) {
+      const localNowUs = this.localClock ? this.localClock.nowUs(ctx.virtualTimeUs) : ctx.virtualTimeUs;
+      const retainedMeta: ReplicationEnvelopeMeta = {
+        key: ack.key,
+        value: ack.value,
+        epoch: ack.epoch,
+        lsn: ack.lsn,
+        version: ack.version,
+        replicaId: this.id
+      };
+      // Since local write stays applied cleanly in WAL/KV, lock result so retries replay safely instead of duplicating.
+      this.idempotencyCache.commit(ack.idempotencyKey, ack.idempotencyFingerprint, retainedMeta, localNowUs);
+      const waiters = this.coalescedWaiters.get(ack.idempotencyKey) ?? [];
+      this.coalescedWaiters.delete(ack.idempotencyKey);
+      for (const w of waiters) {
+        this.sendPrimaryReply(w, false, "REPL_WRITE_ACK_TIMEOUT", { ...retainedMeta, uncertainTimeout: true }, event.eventId, ctx);
+      }
+    }
+
     ctx.emitTrace({
       type: "REPL_WRITE_ACK_TIMEOUT_UNCERTAIN",
       componentId: this.id,
@@ -1258,7 +1818,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
 
     sendOverLink(ctx, this.links, {
       messageId: ctx.nextEntityId("msg"),
-      kind: "DB_RESPONSE",
+      kind: ack.originKind === "MQ_DELIVER" ? "MQ_NACK" : "DB_RESPONSE",
       requestId: ack.requestId,
       operation: "WRITE",
       sourceNodeId: this.id,
@@ -1275,7 +1835,9 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         version: ack.version,
         acked: false,
         uncertainTimeout: true,
-        replicaId: this.id
+        replicaId: this.id,
+        ...(ack.queueItemId !== undefined ? { queueItemId: ack.queueItemId } : {}),
+        ...(ack.deliveryAttemptId !== undefined ? { deliveryAttemptId: ack.deliveryAttemptId } : {})
       },
       causalParentEventId: event.eventId
     });
@@ -1362,11 +1924,41 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
   }
 
   private applyFault(payload: FaultDispatchPayload, ctx: SimulationContext): void {
+    if (payload.type === "CLOCK_SKEW" || payload.type === "CLOCK_SKEW_RESET") {
+      this.localClockUsed = true;
+    } else if (
+      payload.type === "DISK_SLOW_IO" ||
+      payload.type === "DISK_SLOW_IO_RESTORE" ||
+      payload.type === "DISK_FAILURE" ||
+      payload.type === "DISK_RECOVER"
+    ) {
+      this.diskModelUsed = true;
+    }
+
+    if (
+      applyNodeResilienceFault(payload, ctx, {
+        componentId: this.id,
+        localClock: this.localClockUsed ? this.ensureLocalClock() : undefined,
+        diskModel: this.diskModelUsed ? this.ensureDiskModel() : undefined,
+        monitor: this.resilienceMonitor
+      })
+    ) {
+      return;
+    }
+
     if (payload.type === "NODE_CRASH" && this.availability !== "CRASHED") {
       this.availability = "CRASHED";
       this.metricsSink?.recordComponentAvailability?.(this.id, ctx.virtualTimeUs, "CRASHED");
       this.drainActiveAndQueued("NODE_CRASHED_DROP", "OPERATION_ABORTED_CRASH", ctx);
       this.cancelMaintenanceTimers(ctx);
+      if (this.rateDrainEventId !== null) {
+        ctx.cancel(this.rateDrainEventId);
+        this.rateDrainEventId = null;
+      }
+      this.rateLimiter?.clearQueue();
+      this.coalescedWaiters.clear();
+      this.queuedIdemRequestIds.clear();
+      this.idempotencyCache?.onNodeCrash();
 
       let lostTailCount = 0;
       if (this.crashDurabilityMode === "VOLATILE_TAIL_LOSS") {

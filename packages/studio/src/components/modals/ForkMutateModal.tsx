@@ -1,9 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchMutation } from "@paradox/branching";
 import type { FaultDirection } from "@paradox/faults";
+import {
+  MAX_CLOCK_DRIFT_PPM,
+  MAX_CLOCK_OFFSET_MS,
+  MIN_CLOCK_DRIFT_PPM,
+  MIN_CLOCK_OFFSET_MS,
+  RESILIENCE_LIMIT_CEILINGS,
+  type CircuitBreakerConfig,
+  type DiskIoScope,
+  type IdempotencyCacheConfig,
+  type RetryPolicyConfig,
+  type TokenBucketConfig
+} from "@paradox/resilience";
 import { selectEffectiveExperiment, useStudioStore } from "../../state/studio-store.js";
 import { createDefaultLink, createDefaultNode, formatSimTimeMs } from "../../state/topology-templates.js";
 import type { CheckpointSummary } from "../../types/worker-protocol.js";
+import {
+  CircuitBreakerEditor,
+  IdempotencyEditor,
+  RetryPolicyEditor,
+  TokenBucketEditor
+} from "../inspector/ResilienceConfigEditors.js";
+import {
+  createDefaultCircuitBreaker,
+  createDefaultIdempotencyCache,
+  createDefaultRetryPolicy,
+  createDefaultTokenBucket
+} from "../inspector/resilience-defaults.js";
 
 type MutationComposerCategory =
   | "node_capacity"
@@ -13,9 +37,24 @@ type MutationComposerCategory =
   | "lb_targets"
   | "replication_policy"
   | "read_consistency"
+  | "retry_policy"
+  | "circuit_breaker"
+  | "rate_limiter"
+  | "queue_config"
+  | "idempotency_policy"
   | "future_fault_add"
   | "future_fault_remove"
   | "topology_add_remove";
+
+type FutureFaultComposerType =
+  | "LINK_LATENCY_SPIKE"
+  | "LINK_DISCONNECT"
+  | "NODE_CRASH"
+  | "CLOCK_SKEW"
+  | "DISK_SLOW_IO"
+  | "DISK_FAILURE";
+
+type QueueOverflowPolicy = "REJECT_NEW" | "DROP_OLDEST" | "DEAD_LETTER_NEW";
 
 export function ForkMutateModal() {
   const forkModalCheckpointId = useStudioStore((s) => s.forkModalCheckpointId);
@@ -82,6 +121,31 @@ function ForkMutateDialogForm({
   const consistencyTargetNodes = effectiveExperiment.nodes.filter(
     (n) => n.kind === "replicated_replica" || n.kind === "client" || n.kind === "app_server"
   );
+  const retryBreakerNodes = effectiveExperiment.nodes.filter(
+    (n) => n.kind === "client" || n.kind === "app_server"
+  );
+  const rateLimiterNodes = effectiveExperiment.nodes.filter(
+    (n) =>
+      n.kind === "app_server" ||
+      n.kind === "database" ||
+      n.kind === "replicated_primary" ||
+      n.kind === "message_queue"
+  );
+  const queueNodes = effectiveExperiment.nodes.filter((n) => n.kind === "message_queue");
+  const idempotencyNodes = effectiveExperiment.nodes.filter(
+    (n) => n.kind === "database" || n.kind === "replicated_primary" || n.kind === "message_queue"
+  );
+  const clockSkewNodes = effectiveExperiment.nodes.filter(
+    (n) => n.kind !== "client" && n.kind !== "load_balancer"
+  );
+  const storageNodes = effectiveExperiment.nodes.filter(
+    (n) =>
+      n.kind === "database" ||
+      n.kind === "replicated_primary" ||
+      n.kind === "replicated_replica" ||
+      n.kind === "message_queue"
+  );
+  const faultableNodeCandidates = effectiveExperiment.nodes.filter((n) => n.kind !== "client");
 
   const firstCap = capacityNodes[0];
   const firstLink = effectiveExperiment.links[0];
@@ -150,16 +214,99 @@ function ForkMutateDialogForm({
   );
 
   const [faultTargetId, setFaultTargetId] = useState<string>(firstLink?.id ?? firstCap?.id ?? "");
-  const [faultType, setFaultType] = useState<"NODE_CRASH" | "LINK_DISCONNECT" | "LINK_LATENCY_SPIKE">(
-    "LINK_LATENCY_SPIKE"
-  );
+  const [faultType, setFaultType] = useState<FutureFaultComposerType>("LINK_LATENCY_SPIKE");
   const [faultAtMs, setFaultAtMs] = useState<string>(String(forkTimeMs + 250));
   const [faultAddedMs, setFaultAddedMs] = useState<string>("30");
+  const [faultClockOffsetMs, setFaultClockOffsetMs] = useState<string>("500");
+  const [faultClockDriftPpm, setFaultClockDriftPpm] = useState<string>("0");
+  const [faultDiskScope, setFaultDiskScope] = useState<DiskIoScope>("WRITES_ONLY");
+  const [faultDiskMode, setFaultDiskMode] = useState<"FAIL_WRITES" | "FAIL_ALL_IO">("FAIL_WRITES");
   const [faultToRemoveId, setFaultToRemoveId] = useState<string>(futureFaultCandidates[0]?.id ?? "");
 
+  const [retryTargetId, setRetryTargetId] = useState<string>(retryBreakerNodes[0]?.id ?? "");
+  const [retryConfigDraft, setRetryConfigDraft] = useState<RetryPolicyConfig>(() => {
+    const first = retryBreakerNodes[0];
+    if (first?.kind === "client" && first.config.retryPolicy) return structuredClone(first.config.retryPolicy);
+    if (first?.kind === "app_server" && first.config.downstreamRetryPolicy) {
+      return structuredClone(first.config.downstreamRetryPolicy);
+    }
+    return createDefaultRetryPolicy();
+  });
+  const [retryAttachIdemKey, setRetryAttachIdemKey] = useState<boolean>(false);
+
+  const [breakerTargetId, setBreakerTargetId] = useState<string>(retryBreakerNodes[0]?.id ?? "");
+  const [breakerConfigDraft, setBreakerConfigDraft] = useState<CircuitBreakerConfig>(() => {
+    const first = retryBreakerNodes[0];
+    if (first?.kind === "client" && first.config.circuitBreaker) {
+      return structuredClone(first.config.circuitBreaker);
+    }
+    if (first?.kind === "app_server" && first.config.downstreamCircuitBreaker) {
+      return structuredClone(first.config.downstreamCircuitBreaker);
+    }
+    return createDefaultCircuitBreaker();
+  });
+  const [breakerForceReset, setBreakerForceReset] = useState<boolean>(false);
+
+  const [rlTargetId, setRlTargetId] = useState<string>(rateLimiterNodes[0]?.id ?? "");
+  const [rlConfigDraft, setRlConfigDraft] = useState<TokenBucketConfig>(() => {
+    const first = rateLimiterNodes[0];
+    if (
+      first &&
+      (first.kind === "app_server" ||
+        first.kind === "database" ||
+        first.kind === "replicated_primary" ||
+        first.kind === "message_queue") &&
+      first.config.rateLimiter
+    ) {
+      return structuredClone(first.config.rateLimiter);
+    }
+    return createDefaultTokenBucket();
+  });
+
+  const [mqTargetId, setMqTargetId] = useState<string>(queueNodes[0]?.id ?? "");
+  const [mqMaxDepth, setMqMaxDepth] = useState<string>(
+    queueNodes[0]?.kind === "message_queue" ? String(queueNodes[0].config.maxQueueDepth) : "128"
+  );
+  const [mqMaxInFlight, setMqMaxInFlight] = useState<string>(
+    queueNodes[0]?.kind === "message_queue" ? String(queueNodes[0].config.maxInFlightDeliveries) : "16"
+  );
+  const [mqMaxDeliveries, setMqMaxDeliveries] = useState<string>(
+    queueNodes[0]?.kind === "message_queue" ? String(queueNodes[0].config.maxDeliveries) : "3"
+  );
+  const [mqAckTimeoutMs, setMqAckTimeoutMs] = useState<string>(
+    queueNodes[0]?.kind === "message_queue" ? String(queueNodes[0].config.ackTimeoutMs) : "500"
+  );
+  const [mqOverflowPolicy, setMqOverflowPolicy] = useState<QueueOverflowPolicy>(
+    queueNodes[0]?.kind === "message_queue" ? queueNodes[0].config.overflowPolicy : "REJECT_NEW"
+  );
+
+  const [idemTargetId, setIdemTargetId] = useState<string>(idempotencyNodes[0]?.id ?? "");
+  const [idemConfigDraft, setIdemConfigDraft] = useState<IdempotencyCacheConfig>(() => {
+    const first = idempotencyNodes[0];
+    if (
+      first &&
+      (first.kind === "database" || first.kind === "replicated_primary" || first.kind === "message_queue") &&
+      first.config.idempotency
+    ) {
+      return structuredClone(first.config.idempotency);
+    }
+    return createDefaultIdempotencyCache();
+  });
+
   const [topoAction, setTopoAction] = useState<
-    "ADD_APP_SERVER" | "ADD_REPLICA" | "ADD_LINK" | "REMOVE_NODE" | "REMOVE_LINK"
+    "ADD_APP_SERVER" | "ADD_REPLICA" | "ADD_MESSAGE_QUEUE" | "ADD_LINK" | "REMOVE_NODE" | "REMOVE_LINK"
   >("ADD_APP_SERVER");
+  const futureFaultTargetCandidates =
+    faultType === "NODE_CRASH"
+      ? faultableNodeCandidates
+      : faultType === "CLOCK_SKEW"
+        ? clockSkewNodes
+        : faultType === "DISK_SLOW_IO" || faultType === "DISK_FAILURE"
+          ? storageNodes
+          : effectiveExperiment.links;
+  const resolvedFutureFaultTargetId = futureFaultTargetCandidates.some((c) => c.id === faultTargetId)
+    ? faultTargetId
+    : (futureFaultTargetCandidates[0]?.id ?? "");
   const [topoTargetId, setTopoTargetId] = useState<string>(effectiveExperiment.nodes.at(-1)?.id ?? "");
   const [newLinkSourceId, setNewLinkSourceId] = useState<string>(firstPrimary?.id ?? effectiveExperiment.nodes[0]?.id ?? "");
   const [newLinkTargetId, setNewLinkTargetId] = useState<string>(effectiveExperiment.nodes.at(-1)?.id ?? "");
@@ -392,33 +539,209 @@ function ForkMutateDialogForm({
         break;
       }
 
+      case "retry_policy": {
+        const target = retryBreakerNodes.find((n) => n.id === retryTargetId) ?? retryBreakerNodes[0];
+        if (!target) {
+          setLocalError("No Client or App Server target found for retry mutation.");
+          return;
+        }
+        mut =
+          target.kind === "client"
+            ? {
+                kind: "UPDATE_RETRY_POLICY",
+                targetId: target.id,
+                retryPolicy: structuredClone(retryConfigDraft),
+                attachIdempotencyKey: retryAttachIdemKey
+              }
+            : {
+                kind: "UPDATE_RETRY_POLICY",
+                targetId: target.id,
+                downstreamRetryPolicy: structuredClone(retryConfigDraft),
+                attachIdempotencyKey: retryAttachIdemKey
+              };
+        break;
+      }
+
+      case "circuit_breaker": {
+        const target = retryBreakerNodes.find((n) => n.id === breakerTargetId) ?? retryBreakerNodes[0];
+        if (!target) {
+          setLocalError("No Client or App Server target found for circuit breaker mutation.");
+          return;
+        }
+        mut =
+          target.kind === "client"
+            ? {
+                kind: "UPDATE_CIRCUIT_BREAKER",
+                targetId: target.id,
+                circuitBreaker: structuredClone(breakerConfigDraft),
+                ...(breakerForceReset ? { forceResetCircuitBreaker: true } : {})
+              }
+            : {
+                kind: "UPDATE_CIRCUIT_BREAKER",
+                targetId: target.id,
+                downstreamCircuitBreaker: structuredClone(breakerConfigDraft),
+                ...(breakerForceReset ? { forceResetCircuitBreaker: true } : {})
+              };
+        break;
+      }
+
+      case "rate_limiter": {
+        const target = rateLimiterNodes.find((n) => n.id === rlTargetId) ?? rateLimiterNodes[0];
+        if (!target) {
+          setLocalError("No rate-limiter-compatible node found.");
+          return;
+        }
+        mut = {
+          kind: "UPDATE_RATE_LIMITER",
+          targetId: target.id,
+          rateLimiter: structuredClone(rlConfigDraft)
+        };
+        break;
+      }
+
+      case "queue_config": {
+        const target = queueNodes.find((n) => n.id === mqTargetId) ?? queueNodes[0];
+        if (!target) {
+          setLocalError("No Message Queue node found in experiment.");
+          return;
+        }
+        const maxQueueDepth = Math.trunc(Number(mqMaxDepth));
+        const maxInFlightDeliveries = Math.trunc(Number(mqMaxInFlight));
+        const maxDeliveries = Math.trunc(Number(mqMaxDeliveries));
+        const ackTimeoutMs = Number(mqAckTimeoutMs);
+        if (
+          !(maxQueueDepth >= 1 && maxQueueDepth <= RESILIENCE_LIMIT_CEILINGS.maxQueueDepthPerNode) ||
+          !(maxInFlightDeliveries >= 1 && maxInFlightDeliveries <= RESILIENCE_LIMIT_CEILINGS.maxInFlightDeliveriesPerQueue) ||
+          !(maxDeliveries >= 1 && maxDeliveries <= 32) ||
+          !(ackTimeoutMs > 0)
+        ) {
+          setLocalError("Enter valid queue depth, in-flight limit, max deliveries, and ack timeout.");
+          return;
+        }
+        mut = {
+          kind: "UPDATE_QUEUE_CONFIG",
+          targetId: target.id,
+          maxQueueDepth,
+          maxInFlightDeliveries,
+          maxDeliveries,
+          ackTimeoutMs,
+          overflowPolicy: mqOverflowPolicy
+        };
+        break;
+      }
+
+      case "idempotency_policy": {
+        const target = idempotencyNodes.find((n) => n.id === idemTargetId) ?? idempotencyNodes[0];
+        if (!target) {
+          setLocalError("No Database, Primary DB, or Message Queue node found for idempotency.");
+          return;
+        }
+        mut = {
+          kind: "UPDATE_IDEMPOTENCY_POLICY",
+          targetId: target.id,
+          idempotency: structuredClone(idemConfigDraft)
+        };
+        break;
+      }
+
       case "future_fault_add": {
         const atMs = Number(faultAtMs);
-        if (!faultTargetId || !Number.isFinite(atMs) || atMs < forkTimeMs) {
-          setLocalError(`Future fault time (${String(atMs)}ms) cannot precede fork time (${String(forkTimeMs)}ms).`);
+        const resolvedTargetId = resolvedFutureFaultTargetId;
+
+        if (!resolvedTargetId || !Number.isFinite(atMs) || atMs < forkTimeMs) {
+          setLocalError(
+            `Choose a valid target and future fault time (${String(atMs)}ms) >= fork time (${String(forkTimeMs)}ms).`
+          );
           return;
         }
         const newId = `branch-fault-${String(queuedMutations.length + 1)}-${String(Math.round(atMs))}`;
-        mut =
-          faultType === "NODE_CRASH"
-            ? { kind: "ADD_FUTURE_FAULT", fault: { id: newId, atTimeMs: atMs, type: "NODE_CRASH", targetId: faultTargetId } }
-            : faultType === "LINK_DISCONNECT"
-              ? {
-                  kind: "ADD_FUTURE_FAULT",
-                  fault: { id: newId, atTimeMs: atMs, type: "LINK_DISCONNECT", targetId: faultTargetId, direction: "BOTH" }
-                }
-              : {
-                  kind: "ADD_FUTURE_FAULT",
-                  fault: {
-                    id: newId,
-                    atTimeMs: atMs,
-                    type: "LINK_LATENCY_SPIKE",
-                    targetId: faultTargetId,
-                    direction: "BOTH",
-                    addedLatencyMs: Number(faultAddedMs) || 25,
-                    durationMs: 1000
-                  }
-                };
+        switch (faultType) {
+          case "NODE_CRASH":
+            mut = {
+              kind: "ADD_FUTURE_FAULT",
+              fault: { id: newId, atTimeMs: atMs, type: "NODE_CRASH", targetId: resolvedTargetId }
+            };
+            break;
+          case "LINK_DISCONNECT":
+            mut = {
+              kind: "ADD_FUTURE_FAULT",
+              fault: {
+                id: newId,
+                atTimeMs: atMs,
+                type: "LINK_DISCONNECT",
+                targetId: resolvedTargetId,
+                direction: "BOTH"
+              }
+            };
+            break;
+          case "LINK_LATENCY_SPIKE":
+            mut = {
+              kind: "ADD_FUTURE_FAULT",
+              fault: {
+                id: newId,
+                atTimeMs: atMs,
+                type: "LINK_LATENCY_SPIKE",
+                targetId: resolvedTargetId,
+                direction: "BOTH",
+                addedLatencyMs: Math.max(1, Number(faultAddedMs) || 25),
+                durationMs: 1000
+              }
+            };
+            break;
+          case "CLOCK_SKEW": {
+            const offsetMs = Number(faultClockOffsetMs);
+            const driftPpm = Math.trunc(Number(faultClockDriftPpm) || 0);
+            if (
+              !Number.isFinite(offsetMs) ||
+              offsetMs < MIN_CLOCK_OFFSET_MS ||
+              offsetMs > MAX_CLOCK_OFFSET_MS ||
+              driftPpm < MIN_CLOCK_DRIFT_PPM ||
+              driftPpm > MAX_CLOCK_DRIFT_PPM
+            ) {
+              setLocalError("Clock offset or drift ppm exceeds allowed schema range.");
+              return;
+            }
+            mut = {
+              kind: "ADD_FUTURE_FAULT",
+              fault: {
+                id: newId,
+                atTimeMs: atMs,
+                type: "CLOCK_SKEW",
+                targetId: resolvedTargetId,
+                offsetMs,
+                ...(driftPpm !== 0 ? { driftPpm } : {})
+              }
+            };
+            break;
+          }
+          case "DISK_SLOW_IO":
+            mut = {
+              kind: "ADD_FUTURE_FAULT",
+              fault: {
+                id: newId,
+                atTimeMs: atMs,
+                type: "DISK_SLOW_IO",
+                targetId: resolvedTargetId,
+                addedLatencyMs: Math.max(0, Number(faultAddedMs) || 50),
+                ioScope: faultDiskScope,
+                durationMs: 1000
+              }
+            };
+            break;
+          case "DISK_FAILURE":
+            mut = {
+              kind: "ADD_FUTURE_FAULT",
+              fault: {
+                id: newId,
+                atTimeMs: atMs,
+                type: "DISK_FAILURE",
+                targetId: resolvedTargetId,
+                mode: faultDiskMode,
+                durationMs: 1000
+              }
+            };
+            break;
+        }
         break;
       }
 
@@ -448,6 +771,9 @@ function ForkMutateDialogForm({
           const newReplica = createDefaultNode("replicated_replica", projectedNodes);
           mut = { kind: "ADD_NODE", node: newReplica };
           setNewLinkTargetId(newReplica.id);
+        } else if (topoAction === "ADD_MESSAGE_QUEUE") {
+          const newQueue = createDefaultNode("message_queue", projectedNodes);
+          mut = { kind: "ADD_NODE", node: newQueue };
         } else if (topoAction === "ADD_LINK") {
           const created = createDefaultLink(newLinkSourceId, newLinkTargetId, projectedLinks);
           if (!created) {
@@ -540,6 +866,21 @@ function ForkMutateDialogForm({
               )}
               {primaryNodes.length > 0 && (
                 <option value="read_consistency">Update Read Consistency / Routing</option>
+              )}
+              {retryBreakerNodes.length > 0 && (
+                <option value="retry_policy">Update Retry Policy &amp; Budget</option>
+              )}
+              {retryBreakerNodes.length > 0 && (
+                <option value="circuit_breaker">Update Circuit Breaker Policy</option>
+              )}
+              {rateLimiterNodes.length > 0 && (
+                <option value="rate_limiter">Update Rate Limiter Bucket</option>
+              )}
+              {queueNodes.length > 0 && (
+                <option value="queue_config">Update Message Queue Config</option>
+              )}
+              {idempotencyNodes.length > 0 && (
+                <option value="idempotency_policy">Update Write Idempotency Cache</option>
               )}
               <option value="future_fault_add">Add Future Fault (t &gt;= fork)</option>
               <option value="future_fault_remove">Remove Un-fired Future Fault</option>
@@ -987,6 +1328,236 @@ function ForkMutateDialogForm({
             </div>
           )}
 
+          {category === "retry_policy" && (
+            <div className="form-grid">
+              <div className="form-row">
+                <label htmlFor="mut-retry-target" className="form-label">
+                  Target Node
+                </label>
+                <select
+                  id="mut-retry-target"
+                  className="select-field mono"
+                  value={retryTargetId}
+                  onChange={(e) => setRetryTargetId(e.target.value)}
+                >
+                  {retryBreakerNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.id} ({n.kind})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <RetryPolicyEditor
+                idPrefix="fork-retry"
+                legend="Branch Retry Policy"
+                value={retryConfigDraft}
+                allowDisable={false}
+                attachIdempotencyKey={retryAttachIdemKey}
+                onChangeAttachIdempotencyKey={setRetryAttachIdemKey}
+                disabled={workerBusy}
+                onChange={(next) => {
+                  if (next) setRetryConfigDraft(next);
+                }}
+              />
+            </div>
+          )}
+
+          {category === "circuit_breaker" && (
+            <div className="form-grid">
+              <div className="form-row">
+                <label htmlFor="mut-cb-target" className="form-label">
+                  Target Node
+                </label>
+                <select
+                  id="mut-cb-target"
+                  className="select-field mono"
+                  value={breakerTargetId}
+                  onChange={(e) => setBreakerTargetId(e.target.value)}
+                >
+                  {retryBreakerNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.id} ({n.kind})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={breakerForceReset}
+                  onChange={(e) => setBreakerForceReset(e.target.checked)}
+                />
+                Force-reset breaker to CLOSED at fork boundary
+              </label>
+              <CircuitBreakerEditor
+                idPrefix="fork-cb"
+                legend="Branch Circuit Breaker"
+                value={breakerConfigDraft}
+                allowDisable={false}
+                disabled={workerBusy}
+                onChange={(next) => {
+                  if (next) setBreakerConfigDraft(next);
+                }}
+              />
+            </div>
+          )}
+
+          {category === "rate_limiter" && (
+            <div className="form-grid">
+              <div className="form-row">
+                <label htmlFor="mut-rl-target" className="form-label">
+                  Target Node
+                </label>
+                <select
+                  id="mut-rl-target"
+                  className="select-field mono"
+                  value={rlTargetId}
+                  onChange={(e) => setRlTargetId(e.target.value)}
+                >
+                  {rateLimiterNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.id} ({n.kind})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <TokenBucketEditor
+                idPrefix="fork-rl"
+                legend="Branch Rate Limiter"
+                value={rlConfigDraft}
+                allowDisable={false}
+                disabled={workerBusy}
+                onChange={(next) => {
+                  if (next) setRlConfigDraft(next);
+                }}
+              />
+            </div>
+          )}
+
+          {category === "queue_config" && (
+            <div className="divergence-grid">
+              <div className="form-row">
+                <label htmlFor="mut-mq-target" className="form-label">
+                  Message Queue Node
+                </label>
+                <select
+                  id="mut-mq-target"
+                  className="select-field mono"
+                  value={mqTargetId}
+                  onChange={(e) => setMqTargetId(e.target.value)}
+                >
+                  {queueNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-mq-overflow" className="form-label">
+                  Overflow Policy
+                </label>
+                <select
+                  id="mut-mq-overflow"
+                  className="select-field mono"
+                  value={mqOverflowPolicy}
+                  onChange={(e) => setMqOverflowPolicy(e.target.value as QueueOverflowPolicy)}
+                >
+                  <option value="REJECT_NEW">REJECT_NEW</option>
+                  <option value="DROP_OLDEST">DROP_OLDEST</option>
+                  <option value="DEAD_LETTER_NEW">DEAD_LETTER_NEW</option>
+                </select>
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-mq-depth" className="form-label">
+                  Max Queue Depth
+                </label>
+                <input
+                  id="mut-mq-depth"
+                  type="number"
+                  min={1}
+                  max={RESILIENCE_LIMIT_CEILINGS.maxQueueDepthPerNode}
+                  className="input-field mono"
+                  value={mqMaxDepth}
+                  onChange={(e) => setMqMaxDepth(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-mq-inflight" className="form-label">
+                  Max In-Flight Deliveries
+                </label>
+                <input
+                  id="mut-mq-inflight"
+                  type="number"
+                  min={1}
+                  max={RESILIENCE_LIMIT_CEILINGS.maxInFlightDeliveriesPerQueue}
+                  className="input-field mono"
+                  value={mqMaxInFlight}
+                  onChange={(e) => setMqMaxInFlight(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-mq-deliveries" className="form-label">
+                  Max Deliveries
+                </label>
+                <input
+                  id="mut-mq-deliveries"
+                  type="number"
+                  min={1}
+                  max={32}
+                  className="input-field mono"
+                  value={mqMaxDeliveries}
+                  onChange={(e) => setMqMaxDeliveries(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-mq-ack" className="form-label">
+                  Ack Timeout (ms)
+                </label>
+                <input
+                  id="mut-mq-ack"
+                  type="number"
+                  min={1}
+                  className="input-field mono"
+                  value={mqAckTimeoutMs}
+                  onChange={(e) => setMqAckTimeoutMs(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          {category === "idempotency_policy" && (
+            <div className="form-grid">
+              <div className="form-row">
+                <label htmlFor="mut-idem-target" className="form-label">
+                  Target Node
+                </label>
+                <select
+                  id="mut-idem-target"
+                  className="select-field mono"
+                  value={idemTargetId}
+                  onChange={(e) => setIdemTargetId(e.target.value)}
+                >
+                  {idempotencyNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.id} ({n.kind})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <IdempotencyEditor
+                idPrefix="fork-idem"
+                legend="Branch Idempotency Cache"
+                value={idemConfigDraft}
+                allowDisable={false}
+                disabled={workerBusy}
+                onChange={(next) => {
+                  if (next) setIdemConfigDraft(next);
+                }}
+              />
+            </div>
+          )}
+
           {category === "future_fault_add" && (
             <div className="divergence-grid">
               <div className="form-row">
@@ -997,11 +1568,14 @@ function ForkMutateDialogForm({
                   id="mut-fault-type"
                   className="select-field mono"
                   value={faultType}
-                  onChange={(e) => setFaultType(e.target.value as typeof faultType)}
+                  onChange={(e) => setFaultType(e.target.value as FutureFaultComposerType)}
                 >
                   <option value="LINK_LATENCY_SPIKE">LINK_LATENCY_SPIKE</option>
                   <option value="LINK_DISCONNECT">LINK_DISCONNECT</option>
                   <option value="NODE_CRASH">NODE_CRASH</option>
+                  {clockSkewNodes.length > 0 && <option value="CLOCK_SKEW">CLOCK_SKEW</option>}
+                  {storageNodes.length > 0 && <option value="DISK_SLOW_IO">DISK_SLOW_IO</option>}
+                  {storageNodes.length > 0 && <option value="DISK_FAILURE">DISK_FAILURE</option>}
                 </select>
               </div>
               <div className="form-row">
@@ -1011,22 +1585,14 @@ function ForkMutateDialogForm({
                 <select
                   id="mut-fault-target"
                   className="select-field mono"
-                  value={faultTargetId}
+                  value={resolvedFutureFaultTargetId}
                   onChange={(e) => setFaultTargetId(e.target.value)}
                 >
-                  {faultType === "NODE_CRASH"
-                    ? effectiveExperiment.nodes
-                        .filter((n) => n.kind !== "client")
-                        .map((n) => (
-                          <option key={n.id} value={n.id}>
-                            {n.id}
-                          </option>
-                        ))
-                    : effectiveExperiment.links.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.id}
-                        </option>
-                      ))}
+                  {futureFaultTargetCandidates.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.id}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="form-row">
@@ -1042,7 +1608,7 @@ function ForkMutateDialogForm({
                   onChange={(e) => setFaultAtMs(e.target.value)}
                 />
               </div>
-              {faultType === "LINK_LATENCY_SPIKE" && (
+              {(faultType === "LINK_LATENCY_SPIKE" || faultType === "DISK_SLOW_IO") && (
                 <div className="form-row">
                   <label htmlFor="mut-fault-spike" className="form-label">
                     Added Latency (ms)
@@ -1055,6 +1621,70 @@ function ForkMutateDialogForm({
                     value={faultAddedMs}
                     onChange={(e) => setFaultAddedMs(e.target.value)}
                   />
+                </div>
+              )}
+              {faultType === "CLOCK_SKEW" && (
+                <>
+                  <div className="form-row">
+                    <label htmlFor="mut-clock-offset" className="form-label">
+                      Clock Offset (ms)
+                    </label>
+                    <input
+                      id="mut-clock-offset"
+                      type="number"
+                      min={MIN_CLOCK_OFFSET_MS}
+                      max={MAX_CLOCK_OFFSET_MS}
+                      className="input-field mono"
+                      value={faultClockOffsetMs}
+                      onChange={(e) => setFaultClockOffsetMs(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label htmlFor="mut-clock-drift" className="form-label">
+                      Drift (ppm)
+                    </label>
+                    <input
+                      id="mut-clock-drift"
+                      type="number"
+                      min={MIN_CLOCK_DRIFT_PPM}
+                      max={MAX_CLOCK_DRIFT_PPM}
+                      className="input-field mono"
+                      value={faultClockDriftPpm}
+                      onChange={(e) => setFaultClockDriftPpm(e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+              {faultType === "DISK_SLOW_IO" && (
+                <div className="form-row">
+                  <label htmlFor="mut-disk-scope" className="form-label">
+                    Disk I/O Scope
+                  </label>
+                  <select
+                    id="mut-disk-scope"
+                    className="select-field mono"
+                    value={faultDiskScope}
+                    onChange={(e) => setFaultDiskScope(e.target.value as DiskIoScope)}
+                  >
+                    <option value="WRITES_ONLY">WRITES_ONLY</option>
+                    <option value="ALL_IO">ALL_IO</option>
+                  </select>
+                </div>
+              )}
+              {faultType === "DISK_FAILURE" && (
+                <div className="form-row">
+                  <label htmlFor="mut-disk-mode" className="form-label">
+                    Disk Failure Mode
+                  </label>
+                  <select
+                    id="mut-disk-mode"
+                    className="select-field mono"
+                    value={faultDiskMode}
+                    onChange={(e) => setFaultDiskMode(e.target.value as "FAIL_WRITES" | "FAIL_ALL_IO")}
+                  >
+                    <option value="FAIL_WRITES">FAIL_WRITES</option>
+                    <option value="FAIL_ALL_IO">FAIL_ALL_IO</option>
+                  </select>
                 </div>
               )}
             </div>
@@ -1098,6 +1728,7 @@ function ForkMutateDialogForm({
                 >
                   <option value="ADD_APP_SERVER">Add App Server</option>
                   {primaryNodes.length > 0 && <option value="ADD_REPLICA">Add Read Replica</option>}
+                  <option value="ADD_MESSAGE_QUEUE">Add Message Queue</option>
                   <option value="ADD_LINK">Add Bidirectional Link</option>
                   <option value="REMOVE_NODE">Remove Node</option>
                   <option value="REMOVE_LINK">Remove Link</option>
@@ -1158,7 +1789,8 @@ function ForkMutateDialogForm({
                 </>
               ) : (
                 topoAction !== "ADD_APP_SERVER" &&
-                topoAction !== "ADD_REPLICA" && (
+                topoAction !== "ADD_REPLICA" &&
+                topoAction !== "ADD_MESSAGE_QUEUE" && (
                 <div className="form-row">
                   <label htmlFor="mut-topo-target" className="form-label">
                     Entity ID

@@ -191,7 +191,7 @@ describe("@paradox/schema validation & security guards", () => {
     expect(codes).toContain("FAULT_AFTER_TERMINATION");
   });
 
-  it("supports Genesis v0.1.0 & Divergence v0.2.0 compatibility assessment & migration while rejecting incompatible engine ranges", () => {
+  it("supports Genesis v0.1.0, Divergence v0.2.0 & Replication v0.3.0 compatibility assessment & capability-preserving migration while rejecting future ranges and invalid recorded commands", () => {
     const legacy = createValidExperiment(); // declares ">=0.1.0 <0.2.0"
     expect(validateExperiment(legacy).valid).toBe(true);
     const assessment = assessExperimentEngineCompatibility(legacy);
@@ -208,13 +208,72 @@ describe("@paradox/schema validation & security guards", () => {
     expect(divAssessment.exactRuntimeMatch).toBe(false);
     expect(divAssessment.advisoryNotice).toContain("v0.2.0");
 
+    const replLegacyExp = { ...legacy, engineCompatibility: ">=0.3.0 <0.4.0" };
+    const replAssessment = assessExperimentEngineCompatibility(replLegacyExp);
+    expect(replAssessment.compatible).toBe(true);
+    expect(replAssessment.legacyGenesisRange).toBe(true);
+    expect(replAssessment.exactRuntimeMatch).toBe(false);
+    expect(replAssessment.advisoryNotice).toContain("v0.3.0");
+
     const migrated = migrateLegacyExperimentToCurrentEngine(divergenceExp);
     expect(migrated.engineCompatibility).toBe(SUPPORTED_ENGINE_COMPATIBILITY);
     expect(assessExperimentEngineCompatibility(migrated).exactRuntimeMatch).toBe(true);
 
-    const futureExp = { ...legacy, engineCompatibility: ">=0.4.0 <0.5.0" };
+    // 1.1.0 replication experiment keeps replication floor (>=0.3.0 <0.5.0) across migration
+    const repl110: ExperimentDefinitionV1 = {
+      ...replLegacyExp,
+      schemaVersion: "1.1.0"
+    };
+    const migrated110 = migrateLegacyExperimentToCurrentEngine(repl110);
+    expect(migrated110.engineCompatibility).toBe(">=0.3.0 <0.5.0");
+
+    const futureExp = { ...legacy, engineCompatibility: ">=0.5.0 <0.6.0" };
     const futureRes = validateExperiment(futureExp);
     expect(futureRes.valid).toBe(false);
     expect(futureRes.issues.map((i) => i.code)).toContain("UNSUPPORTED_ENGINE_COMPATIBILITY");
+
+    // Recorded command validation rejects client targets and negative latency/rate params
+    const badCmds: ExperimentDefinitionV1 = {
+      ...migrated,
+      recordedCommands: [
+        {
+          commandSeq: 1,
+          atTimeUs: 10_000,
+          afterSeq: 1,
+          action: { kind: "NODE_CRASH", targetId: "client-1", params: {} }
+        },
+        {
+          commandSeq: 2,
+          atTimeUs: 20_000,
+          afterSeq: 2,
+          action: { kind: "LINK_LATENCY_SPIKE", targetId: "link-lb-app", params: { direction: "BOTH", addedLatencyMs: -5 } }
+        },
+        {
+          commandSeq: 3,
+          atTimeUs: 30_000,
+          afterSeq: 3,
+          action: { kind: "LINK_PACKET_LOSS", targetId: "link-lb-app", params: { direction: "UP", packetLossRate: 1.5 } }
+        }
+      ]
+    };
+    const badCmdRes = validateExperiment(badCmds);
+    expect(badCmdRes.valid).toBe(false);
+    const badCodes = badCmdRes.issues.map((i) => i.code);
+    expect(badCodes).toContain("INVALID_COMMAND_TARGET_KIND");
+    expect(badCodes).toContain("INVALID_COMMAND_PARAMS");
+
+    const unknownKindRes = validateExperiment({
+      ...migrated,
+      recordedCommands: [
+        {
+          commandSeq: 1,
+          atTimeUs: 10_000,
+          afterSeq: 1,
+          action: { kind: "BOGUS_FAULT", targetId: "app-1", params: {} }
+        }
+      ]
+    });
+    expect(unknownKindRes.valid).toBe(false);
+    expect(unknownKindRes.issues[0]?.code).toBe("INVALID_EXPERIMENT_SCHEMA");
   });
 });

@@ -5,6 +5,7 @@ import {
   DatabaseComponent,
   LinkDirectory,
   LoadBalancerComponent,
+  MessageQueueComponent,
   type LinkTelemetrySnapshot,
   type NodeTelemetrySnapshot
 } from "@paradox/components";
@@ -27,13 +28,15 @@ import {
   type PrimaryRecoveryPolicy,
   type WriteTimeoutBehavior
 } from "@paradox/protocols";
+import { ResilienceMonitor } from "@paradox/resilience";
 import { TraceStore, type TraceOverflowPolicy } from "@paradox/trace";
 import {
   EXPERIMENT_SCHEMA_VERSION_1_1,
+  EXPERIMENT_SCHEMA_VERSION_1_2,
   type ExperimentDefinitionV1,
   type ExperimentNode
 } from "./experiment-schema.js";
-import { hasReplicationFeatures, validateExperiment } from "./validator.js";
+import { hasReplicationFeatures, hasResilienceFeatures, validateExperiment } from "./validator.js";
 
 export interface HydrateOptions {
   readonly engineVersion?: string;
@@ -47,12 +50,15 @@ export type HydratedNodeComponent =
   | ApplicationServerComponent
   | DatabaseComponent
   | ReplicatedPrimaryComponent
-  | ReplicatedReplicaComponent;
+  | ReplicatedReplicaComponent
+  | MessageQueueComponent;
 
 export interface CreateNodeComponentContext {
   readonly linkDirectory: LinkDirectory;
   readonly metrics: MetricsCollector;
   readonly replicationMonitor?: ReplicationConsistencyMonitor | undefined;
+  readonly resilienceMonitor?: ResilienceMonitor | undefined;
+  readonly queueNodeIds?: ReadonlySet<string> | undefined;
 }
 
 export interface HydratedSimulation {
@@ -61,6 +67,7 @@ export interface HydratedSimulation {
   readonly trace: TraceStore;
   readonly metrics: MetricsCollector;
   readonly replicationMonitor?: ReplicationConsistencyMonitor | undefined;
+  readonly resilienceMonitor?: ResilienceMonitor | undefined;
   readonly links: Map<string, BidirectionalNetworkLinkComponent>;
   readonly nodes: Map<string, HydratedNodeComponent>;
   readonly linkDirectory: LinkDirectory;
@@ -130,9 +137,13 @@ export function createNodeComponent(
         keySpaceSize: nodeDef.config.keySpaceSize,
         sessionCount: nodeDef.config.sessionCount,
         operationConsistency: nodeDef.config.operationConsistency,
+        retryPolicy: nodeDef.config.retryPolicy,
+        circuitBreaker: nodeDef.config.circuitBreaker,
+        attachIdempotencyKey: nodeDef.config.attachIdempotencyKey,
         links: context.linkDirectory,
         metricsSink: context.metrics,
-        ...(context.replicationMonitor ? { replicationSink: context.replicationMonitor } : {})
+        ...(context.replicationMonitor ? { replicationSink: context.replicationMonitor } : {}),
+        ...(context.resilienceMonitor ? { resilienceMonitor: context.resilienceMonitor } : {})
       });
     case "load_balancer":
       return new LoadBalancerComponent({
@@ -144,7 +155,11 @@ export function createNodeComponent(
         links: context.linkDirectory,
         metricsSink: context.metrics
       });
-    case "app_server":
+    case "app_server": {
+      const targetRef = nodeDef.config.downstreamWriteTargetId ?? nodeDef.config.downstreamTargetId;
+      const inferredQueueTarget =
+        nodeDef.config.downstreamQueueTarget ??
+        (targetRef !== undefined && context.queueNodeIds?.has(targetRef) ? true : undefined);
       return new ApplicationServerComponent({
         id: nodeDef.id,
         serviceTimeMs: nodeDef.config.serviceTimeMs,
@@ -156,9 +171,16 @@ export function createNodeComponent(
         downstreamWriteTargetId: nodeDef.config.downstreamWriteTargetId,
         downstreamReadTargets: nodeDef.config.downstreamReadTargets,
         readRoutingPolicy: nodeDef.config.readRoutingPolicy,
+        rateLimiter: nodeDef.config.rateLimiter,
+        downstreamCircuitBreaker: nodeDef.config.downstreamCircuitBreaker,
+        downstreamRetryPolicy: nodeDef.config.downstreamRetryPolicy,
+        attachIdempotencyKey: nodeDef.config.attachIdempotencyKey,
+        downstreamQueueTarget: inferredQueueTarget,
+        ...(context.resilienceMonitor ? { resilienceMonitor: context.resilienceMonitor } : {}),
         links: context.linkDirectory,
         metricsSink: context.metrics
       });
+    }
     case "database":
       return new DatabaseComponent({
         id: nodeDef.id,
@@ -167,6 +189,9 @@ export function createNodeComponent(
         latencyJitterMs: nodeDef.config.latencyJitterMs,
         maxConnections: nodeDef.config.maxConnections,
         maxQueueDepth: nodeDef.config.maxQueueDepth,
+        rateLimiter: nodeDef.config.rateLimiter,
+        idempotency: nodeDef.config.idempotency,
+        ...(context.resilienceMonitor ? { resilienceMonitor: context.resilienceMonitor } : {}),
         links: context.linkDirectory,
         metricsSink: context.metrics
       });
@@ -192,6 +217,9 @@ export function createNodeComponent(
         catchupIntervalMs: nodeDef.config.catchupIntervalMs,
         maxLogEntries: nodeDef.config.maxLogEntries,
         walFlushIntervalMs: nodeDef.config.walFlushIntervalMs,
+        rateLimiter: nodeDef.config.rateLimiter,
+        idempotency: nodeDef.config.idempotency,
+        ...(context.resilienceMonitor ? { resilienceMonitor: context.resilienceMonitor } : {}),
         links: context.linkDirectory,
         metricsSink: context.metrics,
         monitor: context.replicationMonitor
@@ -212,7 +240,31 @@ export function createNodeComponent(
         waitForLsnTimeoutMs: nodeDef.config.waitForLsnTimeoutMs,
         links: context.linkDirectory,
         metricsSink: context.metrics,
-        monitor: context.replicationMonitor
+        monitor: context.replicationMonitor,
+        ...(context.resilienceMonitor ? { resilienceMonitor: context.resilienceMonitor } : {})
+      });
+    case "message_queue":
+      return new MessageQueueComponent({
+        id: nodeDef.id,
+        consumerIds: nodeDef.config.consumerIds,
+        deliveryGuarantee: nodeDef.config.deliveryGuarantee,
+        producerAckMode: nodeDef.config.producerAckMode,
+        maxQueueDepth: nodeDef.config.maxQueueDepth,
+        maxInFlightDeliveries: nodeDef.config.maxInFlightDeliveries,
+        maxDeliveries: nodeDef.config.maxDeliveries,
+        ackTimeoutMs: nodeDef.config.ackTimeoutMs,
+        redeliveryDelayMs: nodeDef.config.redeliveryDelayMs,
+        messageTtlMs: nodeDef.config.messageTtlMs,
+        highWatermarkRatio: nodeDef.config.highWatermarkRatio,
+        maxDlqDepth: nodeDef.config.maxDlqDepth,
+        dlqRetentionPolicy: nodeDef.config.dlqRetentionPolicy,
+        overflowPolicy: nodeDef.config.overflowPolicy,
+        durabilityMode: nodeDef.config.durabilityMode,
+        rateLimiter: nodeDef.config.rateLimiter,
+        idempotency: nodeDef.config.idempotency,
+        links: context.linkDirectory,
+        metricsSink: context.metrics,
+        ...(context.resilienceMonitor ? { resilienceMonitor: context.resilienceMonitor } : {})
       });
   }
 }
@@ -272,6 +324,16 @@ export function hydrateExperiment(
     engine.registerComponent(replicationMonitor);
   }
 
+  const resilienceMonitor =
+    def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_2 || hasResilienceFeatures(def)
+      ? new ResilienceMonitor()
+      : undefined;
+  if (resilienceMonitor) {
+    engine.registerComponent(resilienceMonitor);
+    metrics.setResilienceProvider(() => resilienceMonitor.getSummary());
+  }
+
+  const queueNodeIds = new Set(def.nodes.filter((n) => n.kind === "message_queue").map((n) => n.id));
   const linkDirectory = new LinkDirectory();
   const links = new Map<string, BidirectionalNetworkLinkComponent>();
   const nodes = new Map<string, HydratedNodeComponent>();
@@ -293,7 +355,9 @@ export function hydrateExperiment(
     const comp = createNodeComponent(nodeDef, {
       linkDirectory,
       metrics,
-      replicationMonitor
+      replicationMonitor,
+      resilienceMonitor,
+      queueNodeIds
     });
     nodes.set(comp.id, comp);
     engine.registerComponent(comp);
@@ -308,6 +372,7 @@ export function hydrateExperiment(
     trace,
     metrics,
     ...(replicationMonitor ? { replicationMonitor } : {}),
+    ...(resilienceMonitor ? { resilienceMonitor } : {}),
     links,
     nodes,
     linkDirectory,

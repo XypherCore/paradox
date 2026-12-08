@@ -1,7 +1,7 @@
 # PARADOX — Deterministic Fault Model Specification
 
-**Last Updated:** 2026-12-03  
-**Target Packages:** `@paradox/faults`, `@paradox/protocols`, `@paradox/branching`
+**Last Updated:** 2026-12-08  
+**Target Packages:** `@paradox/faults`, `@paradox/resilience`, `@paradox/components`, `@paradox/protocols`, `@paradox/branching`
 
 ---
 
@@ -53,7 +53,15 @@ Every link fault accepts `direction?: 'BOTH' | 'FORWARD' | 'REVERSE'` (schema & 
 
 ---
 
-## 5. Deferred Post-Preview Fault Models (`v0.4.0+`)
+## 5. `v0.4.0` Extended Clock & Storage Fault Models (`CLOCK_SKEW*`, `DISK_*`)
 
-- **`CLOCK_SKEW_FAULT` (`v0.4.0`):** Node-local clock offset/drift affecting lease expiration and timestamp-ordering logic while keeping global engine `SimTimeUs` strictly monotonic.
-- **`DISK_FAILURE` / `DISK_SLOW_IO` (`v0.4.0`):** Storage-layer degradation affecting persistent queue/database writes distinctly from volatile process restarts.
+Implemented across `@paradox/faults` (`FaultSchedulerComponent` + live `RecordedCommand`s), `@paradox/resilience` (`LocalClockModel`, `DiskIoFaultModel`, `applyNodeResilienceFault`), `@paradox/components`, and `@paradox/protocols` (see [`docs/RESILIENCE_SPEC.md`](./RESILIENCE_SPEC.md)):
+
+| Fault Type | Eligible Targets | Immediate Effect & Canonical Isolation | Restoration & Auto-Restore Precedence |
+| :--- | :--- | :--- | :--- |
+| **`CLOCK_SKEW`** | `app_server`, `database`, `replicated_primary`, `replicated_replica`, `message_queue` | Adjusts `LocalClockModel` offset (`[-3_600_000, +3_600_000] ms`) and `driftPpm` (`[-50_000, +50_000]`) using exact `BigInt` math and reschedules affected node-local lease/TTL timers (`clockSkewTimersRescheduled`). Engine `SimTimeUs` remains strictly monotonic and invariant. | Persists until `CLOCK_SKEW_RESET` or matching `durationMs` auto-restore (`activeAutoRestoreFaultId` prevents obsolete timers from overwriting newer skew edits). |
+| **`CLOCK_SKEW_RESET`** | Same non-client/non-LB node targets | Resets component local clock offset & drift to `0` and reschedules affected active local timers cleanly. | Immediate or duration auto-restore dispatch. |
+| **`DISK_SLOW_IO`** | `database`, `replicated_primary`, `replicated_replica`, `message_queue` | Adds deterministic `addedLatencyMs` + seeded `jitterMs` across `ioScope` (`"WRITES_ONLY"` or `"ALL_IO"`) recorded via `diskSlowIoOps`. | Reverts cleanly at `t + durationUs` (guarded by slow-I/O generation) or `DISK_SLOW_IO_RESTORE`. |
+| **`DISK_SLOW_IO_RESTORE`** | Storage targets (`database`, `replicated_primary`, `replicated_replica`, `message_queue`) | Clears active slow-disk latency injections. | Immediate or timed auto-restore dispatch. |
+| **`DISK_FAILURE`** | Storage targets (`database`, `replicated_primary`, `replicated_replica`, `message_queue`) | Enters `"FAIL_WRITES"` or `"FAIL_ALL_IO"`: aborts matching writes/IO cleanly with `DISK_IO_ERROR`, atomically aborts `IN_FLIGHT` idempotency keys, fails durable `MQ_ACK` retirement safely without dropping leases, fails `VOLATILE_TAIL_LOSS` periodic WAL flushes (`REPL_PRIMARY_WAL_FLUSH_FAILED`), and fails `DURABLE_WAL` primary writes atomically without phantom acks. | Persists until `DISK_RECOVER` or optional `durationMs` auto-restore. |
+| **`DISK_RECOVER`** | Storage targets | Restores healthy disk I/O availability. | Immediate or timed auto-restore dispatch. |

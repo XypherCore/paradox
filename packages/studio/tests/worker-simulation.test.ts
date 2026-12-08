@@ -3,7 +3,9 @@ import type { RecordedCommand } from "@paradox/core";
 import { LAB_DB_SATURATION_CASCADE, LAB_HEALTHY_THREE_TIER } from "@paradox/labs";
 import {
   EXPERIMENT_SCHEMA_VERSION_1_1,
+  EXPERIMENT_SCHEMA_VERSION_1_2,
   REPLICATION_ENGINE_COMPATIBILITY,
+  RESILIENCE_ENGINE_COMPATIBILITY,
   hydrateExperiment,
   type ExperimentDefinitionV1
 } from "@paradox/schema";
@@ -608,6 +610,294 @@ describe("Studio simulation worker & RPC client", () => {
       const reloaded = snapshots[countBeforeLoad] ?? snapshots[snapshots.length - 1]!;
       expect(reloaded.activeBranchId).toBe(forked.branch.branchId);
       expect(reloaded.replicationSummary).toBeDefined();
+    } finally {
+      client.dispose();
+    }
+  }, 15_000);
+
+  it("executes 1.2.0 resilience topology in worker, streams queue/breaker/rate telemetry & queue previews, supports resilience forks & live clock/disk faults with Node parity", async () => {
+    const resilienceExp: ExperimentDefinitionV1 = {
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_2,
+      engineCompatibility: RESILIENCE_ENGINE_COMPATIBILITY,
+      metadata: {
+        id: "studio-p44-resilience-worker-test",
+        name: "Studio P4.4 Resilience Worker Integration"
+      },
+      seed: 4401,
+      termination: {
+        maxVirtualTimeMs: 900,
+        stopWhenIdle: true
+      },
+      nodes: [
+        {
+          id: "client-1",
+          kind: "client",
+          label: "Client",
+          position: { x: 40, y: 120 },
+          config: {
+            targetId: "app-1",
+            arrivalPattern: "constant",
+            rateRps: 40,
+            maxRequests: 18,
+            requestTimeoutMs: 450,
+            readRatio: 0,
+            attachIdempotencyKey: true,
+            retryPolicy: {
+              maxAttempts: 3,
+              perAttemptTimeoutMs: 140,
+              backoffStrategy: "EXPONENTIAL",
+              baseBackoffMs: 15,
+              maxBackoffMs: 80,
+              jitterMode: "FULL"
+            },
+            circuitBreaker: {
+              enabled: true,
+              slidingWindowSize: 6,
+              minimumNumberOfCalls: 3,
+              failureRateThreshold: 0.5,
+              openDurationMs: 120,
+              halfOpenMaxCalls: 2,
+              halfOpenSuccessThreshold: 1,
+              cooldownClockMode: "LOCAL_CLOCK"
+            }
+          }
+        },
+        {
+          id: "app-1",
+          kind: "app_server",
+          label: "Producer API",
+          position: { x: 240, y: 120 },
+          config: {
+            serviceTimeMs: 4,
+            maxConcurrency: 8,
+            maxQueueDepth: 24,
+            downstreamTargetId: "mq-1",
+            downstreamTimeoutMs: 350,
+            downstreamQueueTarget: true,
+            rateLimiter: {
+              enabled: true,
+              bucketCapacity: 4,
+              refillRatePerSec: 18,
+              tokensPerRequest: 1,
+              exceededPolicy: "REJECT_429",
+              maxQueueDepth: 0
+            }
+          }
+        },
+        {
+          id: "mq-1",
+          kind: "message_queue",
+          label: "Order Queue",
+          position: { x: 440, y: 120 },
+          config: {
+            consumerIds: ["db-1"],
+            deliveryGuarantee: "AT_LEAST_ONCE",
+            producerAckMode: "ON_ENQUEUE",
+            maxQueueDepth: 3,
+            maxInFlightDeliveries: 2,
+            maxDeliveries: 2,
+            ackTimeoutMs: 120,
+            redeliveryDelayMs: 10,
+            maxDlqDepth: 16,
+            overflowPolicy: "REJECT_NEW",
+            durabilityMode: "DURABLE_LOG",
+            idempotency: {
+              enabled: true,
+              ttlMs: 3_000,
+              maxEntries: 64,
+              inFlightPolicy: "COALESCE_WAITERS",
+              durability: "PERSISTENT"
+            }
+          }
+        },
+        {
+          id: "db-1",
+          kind: "database",
+          label: "Ledger DB",
+          position: { x: 640, y: 120 },
+          config: {
+            readLatencyMs: 6,
+            writeLatencyMs: 28,
+            maxConnections: 2,
+            maxQueueDepth: 12,
+            idempotency: {
+              enabled: true,
+              ttlMs: 3_000,
+              maxEntries: 64,
+              inFlightPolicy: "COALESCE_WAITERS",
+              durability: "PERSISTENT"
+            }
+          }
+        }
+      ],
+      links: [
+        {
+          id: "l-c-a",
+          sourceId: "client-1",
+          targetId: "app-1",
+          forward: { baseLatencyMs: 3, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 3, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        {
+          id: "l-a-mq",
+          sourceId: "app-1",
+          targetId: "mq-1",
+          forward: { baseLatencyMs: 3, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 3, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        {
+          id: "l-mq-db",
+          sourceId: "mq-1",
+          targetId: "db-1",
+          forward: { baseLatencyMs: 4, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 4, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        }
+      ],
+      faults: [
+        {
+          id: "fault-disk-slow",
+          atTimeMs: 140,
+          type: "DISK_SLOW_IO",
+          targetId: "db-1",
+          addedLatencyMs: 85,
+          ioScope: "WRITES_ONLY",
+          durationMs: 240
+        },
+        {
+          id: "fault-clock-skew",
+          atTimeMs: 200,
+          type: "CLOCK_SKEW",
+          targetId: "mq-1",
+          offsetMs: 400,
+          durationMs: 200
+        }
+      ],
+      recordedCommands: []
+    };
+
+    const nodeSim = hydrateExperiment(resilienceExp);
+    const nodeOut = nodeSim.engine.runToCompletion();
+    const nodeSummary = nodeSim.resilienceMonitor!.getSummary();
+
+    const snapshots: SimulationTelemetrySnapshot[] = [];
+    const client = new SimulationWorkerClient({
+      workerFactory: () => new SimulationWorker(),
+      heartbeatIntervalMs: 0,
+      onTelemetry: (s) => snapshots.push(s)
+    });
+
+    try {
+      await client.initExperiment(resilienceExp);
+      await client.setAutoCheckpointPolicy({ mode: "INTERVAL_TIME", everyVirtualMs: 100 });
+      await client.run("MAX");
+      const trunkDone = await waitForTelemetry(
+        snapshots,
+        (s) => s.activeBranchId === "trunk" && s.runStatus === "COMPLETED_BY_CONDITION"
+      );
+
+      expect(trunkDone.canonicalStateHash).toBe(nodeOut.canonicalStateHash);
+      expect(trunkDone.resilienceSummary).toEqual(nodeSummary);
+      expect((trunkDone.resilienceSummary?.totalTransportAttempts ?? 0)).toBeGreaterThan(0);
+      expect((trunkDone.resilienceSummary?.brokerAccepted ?? 0)).toBeGreaterThan(0);
+      expect((trunkDone.resilienceSummary?.diskSlowIoOps ?? 0)).toBeGreaterThan(0);
+      expect((trunkDone.resilienceSummary?.clockSkewEvents ?? 0)).toBeGreaterThan(0);
+      expect((trunkDone.resilienceTimeSeries ?? []).length).toBeGreaterThanOrEqual(2);
+      expect(trunkDone.resilienceNodeDetails?.["mq-1"]).toBeDefined();
+      expect((trunkDone.resilienceNodeDetails?.["mq-1"]?.queuedPreview.length ?? 0)).toBeLessThanOrEqual(24);
+      expect((trunkDone.resilienceNodeDetails?.["mq-1"]?.dlqPreview.length ?? 0)).toBeLessThanOrEqual(24);
+
+      // Step + inject live DISK_FAILURE and verify recordedCommands replay determinism
+      await client.reset();
+      for (let i = 0; i < 6; i += 1) {
+        await client.step();
+      }
+      await client.injectFault({ type: "DISK_FAILURE", targetId: "db-1", mode: "FAIL_WRITES" });
+      await client.run("MAX");
+      const afterDiskFail = await waitForTelemetry(
+        snapshots,
+        (s) =>
+          s.recordedCommands.some((c) => c.action.kind === "DISK_FAILURE") &&
+          s.runStatus === "COMPLETED_BY_CONDITION"
+      );
+      expect((afterDiskFail.resilienceSummary?.diskIoErrors ?? 0)).toBeGreaterThan(0);
+
+      const replayNode = hydrateExperiment({
+        ...resilienceExp,
+        recordedCommands: afterDiskFail.recordedCommands.map((c) => ({
+          commandSeq: c.commandSeq,
+          atTimeUs: c.atTimeUs,
+          afterSeq: c.afterSeq,
+          action: {
+            kind: c.action.kind as ExperimentDefinitionV1["recordedCommands"][number]["action"]["kind"],
+            targetId: c.action.targetId,
+            params: c.action.params as Record<string, string | number | boolean>
+          }
+        }))
+      });
+      expect(replayNode.engine.runToCompletion().canonicalStateHash).toBe(
+        afterDiskFail.canonicalStateHash
+      );
+
+      // Re-run clean trunk, capture checkpoint, fork with resilient tuning, and verify BranchResilienceComparison
+      snapshots.length = 0;
+      await client.initExperiment(resilienceExp);
+      await client.setAutoCheckpointPolicy({ mode: "INTERVAL_TIME", everyVirtualMs: 100 });
+      await client.run("MAX");
+      const cleanTrunk = await waitForTelemetry(
+        snapshots,
+        (s) => s.activeBranchId === "trunk" && s.runStatus === "COMPLETED_BY_CONDITION"
+      );
+      const forkCkpt = cleanTrunk.checkpoints.find((c) => c.branchId === "trunk" && c.virtualTimeUs > 0)!;
+      expect(forkCkpt).toBeDefined();
+
+      const forked = await client.forkAndMutateBranch({
+        parentCheckpointId: forkCkpt.checkpointId,
+        name: "higher-capacity-resilience",
+        mutations: [
+          {
+            kind: "UPDATE_RATE_LIMITER",
+            targetId: "app-1",
+            rateLimiter: {
+              enabled: true,
+              bucketCapacity: 32,
+              refillRatePerSec: 200,
+              tokensPerRequest: 1,
+              exceededPolicy: "REJECT_429",
+              maxQueueDepth: 0
+            }
+          },
+          {
+            kind: "UPDATE_QUEUE_CONFIG",
+            targetId: "mq-1",
+            maxQueueDepth: 32,
+            maxInFlightDeliveries: 8,
+            ackTimeoutMs: 300,
+            overflowPolicy: "DEAD_LETTER_NEW"
+          }
+        ]
+      });
+
+      await client.run("MAX");
+      await waitForTelemetry(
+        snapshots,
+        (s) => s.activeBranchId === forked.branch.branchId && s.runStatus === "COMPLETED_BY_CONDITION"
+      );
+
+      const cmp = await client.compareBranches({
+        branchIdA: "trunk",
+        branchIdB: forked.branch.branchId,
+        windowMode: "SHARED_HORIZON"
+      });
+      expect(cmp.resilience).toBeDefined();
+      expect(cmp.resilience!.branchA).not.toBeNull();
+      expect(cmp.resilience!.branchB).not.toBeNull();
+
+      const bundle = await client.exportWorkspaceBundle("2026-12-08T12:00:00.000Z");
+      const countBeforeLoad = snapshots.length;
+      await client.loadWorkspaceBundle(bundle, forked.branch.branchId);
+      const reloaded = snapshots[countBeforeLoad] ?? snapshots[snapshots.length - 1]!;
+      expect(reloaded.activeBranchId).toBe(forked.branch.branchId);
+      expect(reloaded.resilienceSummary).toBeDefined();
     } finally {
       client.dispose();
     }

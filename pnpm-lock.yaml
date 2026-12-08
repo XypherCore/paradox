@@ -236,6 +236,9 @@ importers:
       '@paradox/protocols':
         specifier: workspace:*
         version: link:../protocols
+      '@paradox/resilience':
+        specifier: workspace:*
+        version: link:../resilience
       '@paradox/schema':
         specifier: workspace:*
         version: link:../schema
@@ -254,6 +257,9 @@ importers:
       '@paradox/faults':
         specifier: workspace:*
         version: link:../faults
+      '@paradox/resilience':
+        specifier: workspace:*
+        version: link:../resilience
       '@paradox/trace':
         specifier: workspace:*
         version: link:../trace
@@ -286,6 +292,9 @@ importers:
       '@paradox/protocols':
         specifier: workspace:*
         version: link:../protocols
+      '@paradox/resilience':
+        specifier: workspace:*
+        version: link:../resilience
       '@paradox/schema':
         specifier: workspace:*
         version: link:../schema
@@ -316,6 +325,21 @@ importers:
       '@paradox/metrics':
         specifier: workspace:*
         version: link:../metrics
+      '@paradox/resilience':
+        specifier: workspace:*
+        version: link:../resilience
+      '@paradox/trace':
+        specifier: workspace:*
+        version: link:../trace
+
+  packages/resilience:
+    dependencies:
+      '@paradox/core':
+        specifier: workspace:*
+        version: link:../core
+      '@paradox/faults':
+        specifier: workspace:*
+        version: link:../faults
       '@paradox/trace':
         specifier: workspace:*
         version: link:../trace
@@ -337,6 +361,9 @@ importers:
       '@paradox/protocols':
         specifier: workspace:*
         version: link:../protocols
+      '@paradox/resilience':
+        specifier: workspace:*
+        version: link:../resilience
       '@paradox/trace':
         specifier: workspace:*
         version: link:../trace
@@ -367,6 +394,9 @@ importers:
       '@paradox/protocols':
         specifier: workspace:*
         version: link:../protocols
+      '@paradox/resilience':
+        specifier: workspace:*
+        version: link:../resilience
       '@paradox/schema':
         specifier: workspace:*
         version: link:../schema

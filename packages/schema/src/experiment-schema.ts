@@ -1,4 +1,11 @@
 import { HARD_RESOURCE_CEILINGS, usToMs } from "@paradox/core";
+import {
+  MAX_CLOCK_DRIFT_PPM,
+  MAX_CLOCK_OFFSET_MS,
+  MIN_CLOCK_DRIFT_PPM,
+  MIN_CLOCK_OFFSET_MS,
+  RESILIENCE_LIMIT_CEILINGS
+} from "@paradox/resilience";
 import { z } from "zod";
 
 // Disable Zod v4 JIT Function("") probing so strict script-src 'self' CSP triggers zero violations.
@@ -6,13 +13,16 @@ z.config({ jitless: true });
 
 export const EXPERIMENT_SCHEMA_VERSION = "1.0.0" as const;
 export const EXPERIMENT_SCHEMA_VERSION_1_1 = "1.1.0" as const;
+export const EXPERIMENT_SCHEMA_VERSION_1_2 = "1.2.0" as const;
 export const EXPERIMENT_SCHEMA_VERSIONS = [
   EXPERIMENT_SCHEMA_VERSION,
-  EXPERIMENT_SCHEMA_VERSION_1_1
+  EXPERIMENT_SCHEMA_VERSION_1_1,
+  EXPERIMENT_SCHEMA_VERSION_1_2
 ] as const;
 export type ExperimentSchemaVersion = (typeof EXPERIMENT_SCHEMA_VERSIONS)[number];
-export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.4.0" as const;
-export const REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.4.0" as const;
+export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.5.0" as const;
+export const REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.5.0" as const;
+export const RESILIENCE_ENGINE_COMPATIBILITY = ">=0.4.0 <0.5.0" as const;
 
 export const ReplicationConsistencyModeSchema = z.enum([
   "EVENTUAL",
@@ -74,6 +84,82 @@ export const TerminationSchema = z.strictObject({
   stopWhenIdle: z.boolean().optional()
 });
 
+export const RetryBudgetConfigSchema = z.strictObject({
+  enabled: z.boolean(),
+  windowMs: FinitePositive.max(RESILIENCE_LIMIT_CEILINGS.maxRetryBudgetWindowMs),
+  maxRetryRatio: z.number().finite().min(0),
+  minRetriesInWindow: z.number().int().min(0)
+});
+
+export const RetryPolicyConfigSchema = z.strictObject({
+  maxAttempts: z.number().int().min(1).max(RESILIENCE_LIMIT_CEILINGS.maxRetryAttempts),
+  perAttemptTimeoutMs: FinitePositive.optional(),
+  backoffStrategy: z.enum(["FIXED", "EXPONENTIAL"]),
+  baseBackoffMs: z.number().finite().min(0).max(HARD_RESOURCE_CEILINGS.maxVirtualTimeUs / 1000),
+  maxBackoffMs: z.number().finite().min(0).max(HARD_RESOURCE_CEILINGS.maxVirtualTimeUs / 1000),
+  jitterMode: z.enum(["NONE", "FULL", "EQUAL", "DECORRELATED"]),
+  staleAttemptPolicy: z.literal("IGNORE_STALE_ATTEMPT").optional(),
+  allowNonIdempotentWriteRetries: z.boolean().optional(),
+  retryOnUncertainTimeout: z.boolean().optional(),
+  retryableFailureReasons: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
+  retryBudget: RetryBudgetConfigSchema.optional()
+});
+
+export const CircuitBreakerConfigSchema = z.strictObject({
+  enabled: z.boolean(),
+  slidingWindowSize: z.number().int().min(1).max(RESILIENCE_LIMIT_CEILINGS.maxBreakerWindowSize),
+  minimumNumberOfCalls: z.number().int().min(1).max(RESILIENCE_LIMIT_CEILINGS.maxBreakerWindowSize),
+  failureRateThreshold: z.number().finite().gt(0).max(1),
+  consecutiveFailureThreshold: z.number().int().min(1).optional(),
+  openDurationMs: FinitePositive,
+  halfOpenMaxCalls: z.number().int().min(1).max(RESILIENCE_LIMIT_CEILINGS.maxHalfOpenCalls),
+  halfOpenSuccessThreshold: z.number().int().min(1).max(RESILIENCE_LIMIT_CEILINGS.maxHalfOpenCalls).optional(),
+  resetOnCrash: z.boolean().optional(),
+  cooldownClockMode: z.enum(["CANONICAL", "LOCAL_CLOCK"]).optional(),
+  countRateLimitAsFailure: z.boolean().optional()
+});
+
+export const TokenBucketConfigSchema = z.strictObject({
+  enabled: z.boolean(),
+  bucketCapacity: z.number().finite().min(1).max(RESILIENCE_LIMIT_CEILINGS.maxTokenBucketCapacity),
+  refillRatePerSec: z.number().finite().gt(0).max(100_000),
+  tokensPerRequest: z.number().finite().min(1).max(RESILIENCE_LIMIT_CEILINGS.maxTokenBucketCapacity).optional(),
+  exceededPolicy: z.enum(["REJECT_429", "QUEUE_UP_TO_CAPACITY"]).optional(),
+  maxQueueDepth: z.number().int().min(0).max(RESILIENCE_LIMIT_CEILINGS.maxRateLimiterQueueDepth).optional()
+});
+
+export const IdempotencyCacheConfigSchema = z.strictObject({
+  enabled: z.boolean(),
+  ttlMs: FinitePositive,
+  maxEntries: z.number().int().min(1).max(RESILIENCE_LIMIT_CEILINGS.maxIdempotencyEntriesPerNode),
+  inFlightPolicy: z.enum(["REJECT_IN_FLIGHT_409", "COALESCE_WAITERS"]).optional(),
+  durability: z.enum(["PERSISTENT", "VOLATILE"]).optional(),
+  maxWaitersPerKey: z.number().int().min(1).max(1024).optional()
+});
+
+export const MessageQueueConfigSchema = z.strictObject({
+  consumerIds: z.array(NonEmptyId).min(1).max(HARD_RESOURCE_CEILINGS.maxNodes),
+  deliveryGuarantee: z.enum(["AT_MOST_ONCE", "AT_LEAST_ONCE", "EXACTLY_ONCE"]),
+  producerAckMode: z.enum(["ON_ENQUEUE", "ON_CONSUMER_ACK"]).optional(),
+  maxQueueDepth: z.number().int().min(1).max(RESILIENCE_LIMIT_CEILINGS.maxQueueDepthPerNode),
+  maxInFlightDeliveries: z
+    .number()
+    .int()
+    .min(1)
+    .max(RESILIENCE_LIMIT_CEILINGS.maxInFlightDeliveriesPerQueue),
+  maxDeliveries: z.number().int().min(1).max(32),
+  ackTimeoutMs: FinitePositive,
+  redeliveryDelayMs: FiniteNonNegative.optional(),
+  messageTtlMs: FinitePositive.optional(),
+  highWatermarkRatio: z.number().finite().gt(0).max(1).optional(),
+  maxDlqDepth: z.number().int().min(0).max(RESILIENCE_LIMIT_CEILINGS.maxDlqDepthPerQueue),
+  dlqRetentionPolicy: z.enum(["DROP_OLDEST_DLQ", "REJECT_WHEN_FULL"]).optional(),
+  overflowPolicy: z.enum(["REJECT_NEW", "DROP_OLDEST", "DEAD_LETTER_NEW"]),
+  durabilityMode: z.enum(["IN_MEMORY", "DURABLE_LOG"]),
+  rateLimiter: TokenBucketConfigSchema.optional(),
+  idempotency: IdempotencyCacheConfigSchema.optional()
+});
+
 export const ClientConfigSchema = z.strictObject({
   targetId: NonEmptyId,
   arrivalPattern: z.enum(["constant", "poisson", "burst", "finite_batch"]),
@@ -90,7 +176,10 @@ export const ClientConfigSchema = z.strictObject({
   readRatio: z.number().finite().min(0).max(1).default(0.8),
   keySpaceSize: z.number().int().min(1).max(10_000).optional(),
   sessionCount: z.number().int().min(1).max(1_000).optional(),
-  operationConsistency: ReplicationConsistencyModeSchema.optional()
+  operationConsistency: ReplicationConsistencyModeSchema.optional(),
+  retryPolicy: RetryPolicyConfigSchema.optional(),
+  circuitBreaker: CircuitBreakerConfigSchema.optional(),
+  attachIdempotencyKey: z.boolean().optional()
 });
 
 export const LoadBalancerConfigSchema = z.strictObject({
@@ -115,7 +204,12 @@ export const ApplicationServerConfigSchema = z.strictObject({
   downstreamTimeoutMs: FinitePositive.optional(),
   downstreamWriteTargetId: NonEmptyId.optional(),
   downstreamReadTargets: z.array(NonEmptyId).min(1).max(HARD_RESOURCE_CEILINGS.maxNodes).optional(),
-  readRoutingPolicy: AppReadRoutingPolicySchema.optional()
+  readRoutingPolicy: AppReadRoutingPolicySchema.optional(),
+  rateLimiter: TokenBucketConfigSchema.optional(),
+  downstreamCircuitBreaker: CircuitBreakerConfigSchema.optional(),
+  downstreamRetryPolicy: RetryPolicyConfigSchema.optional(),
+  attachIdempotencyKey: z.boolean().optional(),
+  downstreamQueueTarget: z.boolean().optional()
 });
 
 export const DatabaseConfigSchema = z.strictObject({
@@ -123,7 +217,9 @@ export const DatabaseConfigSchema = z.strictObject({
   writeLatencyMs: FiniteNonNegative,
   latencyJitterMs: FiniteNonNegative.optional(),
   maxConnections: z.number().int().min(1).max(10_000),
-  maxQueueDepth: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxQueueDepthPerComponent)
+  maxQueueDepth: z.number().int().min(0).max(HARD_RESOURCE_CEILINGS.maxQueueDepthPerComponent),
+  rateLimiter: TokenBucketConfigSchema.optional(),
+  idempotency: IdempotencyCacheConfigSchema.optional()
 });
 
 export const ReplicatedPrimaryConfigSchema = z.strictObject({
@@ -145,7 +241,9 @@ export const ReplicatedPrimaryConfigSchema = z.strictObject({
   replicationBatchSize: z.number().int().min(1).max(1_000).optional(),
   catchupIntervalMs: FinitePositive.optional(),
   maxLogEntries: z.number().int().min(1).max(200_000).optional(),
-  walFlushIntervalMs: FinitePositive.optional()
+  walFlushIntervalMs: FinitePositive.optional(),
+  rateLimiter: TokenBucketConfigSchema.optional(),
+  idempotency: IdempotencyCacheConfigSchema.optional()
 });
 
 export const ReplicatedReplicaConfigSchema = z.strictObject({
@@ -212,13 +310,22 @@ export const ReplicatedReplicaNodeSchema = z.strictObject({
   config: ReplicatedReplicaConfigSchema
 });
 
+export const MessageQueueNodeSchema = z.strictObject({
+  id: NonEmptyId,
+  kind: z.literal("message_queue"),
+  label: z.string().trim().min(1).max(120),
+  position: PositionSchema,
+  config: MessageQueueConfigSchema
+});
+
 export const NodeSchema = z.discriminatedUnion("kind", [
   ClientNodeSchema,
   LoadBalancerNodeSchema,
   ApplicationServerNodeSchema,
   DatabaseNodeSchema,
   ReplicatedPrimaryNodeSchema,
-  ReplicatedReplicaNodeSchema
+  ReplicatedReplicaNodeSchema,
+  MessageQueueNodeSchema
 ]);
 
 export const LinkDirectionConfigSchema = z.strictObject({
@@ -284,6 +391,51 @@ export const ScheduledFaultSchema = z.discriminatedUnion("type", [
     direction: FaultDirectionSchema.optional(),
     packetLossRate: z.number().finite().min(0).max(1),
     durationMs: FinitePositive.optional()
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("CLOCK_SKEW"),
+    targetId: NonEmptyId,
+    offsetMs: z.number().finite().min(MIN_CLOCK_OFFSET_MS).max(MAX_CLOCK_OFFSET_MS),
+    driftPpm: z.number().int().min(MIN_CLOCK_DRIFT_PPM).max(MAX_CLOCK_DRIFT_PPM).optional(),
+    durationMs: FinitePositive.optional()
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("CLOCK_SKEW_RESET"),
+    targetId: NonEmptyId
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("DISK_SLOW_IO"),
+    targetId: NonEmptyId,
+    addedLatencyMs: FiniteNonNegative,
+    jitterMs: FiniteNonNegative.optional(),
+    ioScope: z.enum(["WRITES_ONLY", "ALL_IO"]).optional(),
+    durationMs: FinitePositive.optional()
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("DISK_SLOW_IO_RESTORE"),
+    targetId: NonEmptyId
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("DISK_FAILURE"),
+    targetId: NonEmptyId,
+    mode: z.enum(["FAIL_WRITES", "FAIL_ALL_IO"]).optional(),
+    durationMs: FinitePositive.optional()
+  }),
+  z.strictObject({
+    id: NonEmptyId,
+    atTimeMs: FiniteNonNegative,
+    type: z.literal("DISK_RECOVER"),
+    targetId: NonEmptyId
   })
 ]);
 
@@ -295,6 +447,12 @@ export const RecordedCommandSchema = z.strictObject({
     kind: z.enum([
       "NODE_CRASH",
       "NODE_RECOVER",
+      "CLOCK_SKEW",
+      "CLOCK_SKEW_RESET",
+      "DISK_SLOW_IO",
+      "DISK_SLOW_IO_RESTORE",
+      "DISK_FAILURE",
+      "DISK_RECOVER",
       "LINK_DISCONNECT",
       "LINK_RECONNECT",
       "LINK_LATENCY_SPIKE",
@@ -329,4 +487,5 @@ export type ApplicationServerNode = z.infer<typeof ApplicationServerNodeSchema>;
 export type DatabaseNode = z.infer<typeof DatabaseNodeSchema>;
 export type ReplicatedPrimaryNode = z.infer<typeof ReplicatedPrimaryNodeSchema>;
 export type ReplicatedReplicaNode = z.infer<typeof ReplicatedReplicaNodeSchema>;
+export type MessageQueueNode = z.infer<typeof MessageQueueNodeSchema>;
 export type ExperimentScheduledFault = z.infer<typeof ScheduledFaultSchema>;

@@ -13,6 +13,7 @@
     { "path": "../trace/tsconfig.build.json" },
     { "path": "../faults/tsconfig.build.json" },
     { "path": "../metrics/tsconfig.build.json" },
+    { "path": "../resilience/tsconfig.build.json" },
     { "path": "../components/tsconfig.build.json" }
   ]
 }

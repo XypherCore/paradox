@@ -12,6 +12,7 @@ import type {
   FailureReason,
   LatencySummary,
   MetricsSnapshot,
+  ResilienceSummaryView,
   TimeSeriesPoint
 } from "./types.js";
 
@@ -54,6 +55,7 @@ export interface MetricsCollectorOptions {
   readonly windowUs?: SimTimeUs;
   readonly maxTrackedRequestLatencies?: number;
   readonly maxTimeSeriesPoints?: number;
+  readonly resilienceProvider?: (() => ResilienceSummaryView) | undefined;
 }
 
 function nearestRankPercentile(sorted: readonly number[], p: number): number | null {
@@ -94,14 +96,20 @@ export class MetricsCollector implements MetricsHook {
 
   private readonly components = new Map<string, ComponentIntegrationState>();
   private timeSeries: TimeSeriesPoint[] = [];
+  private resilienceProvider: (() => ResilienceSummaryView) | undefined;
 
   public constructor(options: MetricsCollectorOptions = {}) {
     this.windowUs = options.windowUs ?? (1_000_000 as SimTimeUs);
     this.maxTrackedRequestLatencies = options.maxTrackedRequestLatencies ?? 50_000;
     this.maxTimeSeriesPoints = options.maxTimeSeriesPoints ?? 2_000;
+    this.resilienceProvider = options.resilienceProvider;
     if (this.windowUs < 1) {
       throw new ParadoxError("INVALID_EXPERIMENT_SCHEMA", `windowUs must be >= 1, got ${String(this.windowUs)}`);
     }
+  }
+
+  public setResilienceProvider(provider?: () => ResilienceSummaryView): void {
+    this.resilienceProvider = provider;
   }
 
   public advanceClock(atTimeUs: SimTimeUs): void {
@@ -358,6 +366,8 @@ export class MetricsCollector implements MetricsHook {
       failedByReasonOut[key] = this.failedByReason.get(key)!;
     }
 
+    const resilience = this.resilienceProvider ? this.resilienceProvider() : undefined;
+
     return {
       atTimeUs,
       windowUs: this.windowUs,
@@ -371,7 +381,8 @@ export class MetricsCollector implements MetricsHook {
       windowFailedRps: windowSeconds > 0 ? failedInWindow / windowSeconds : 0,
       completedLatency,
       components: componentsOut,
-      timeSeries: [...this.timeSeries]
+      timeSeries: [...this.timeSeries],
+      ...(resilience !== undefined ? { resilience } : {})
     };
   }
 

@@ -55,6 +55,35 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    sourcemap: false
+    sourcemap: false,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          minSize: 20_000,
+          groups: [
+            {
+              name: "react-vendor",
+              test: /[/\\]node_modules[/\\](react|react-dom|scheduler)[/\\]/
+            },
+            {
+              name: "xyflow-vendor",
+              test: /[/\\]node_modules[/\\](@xyflow|d3-|@tanstack)[/\\]/
+            },
+            {
+              name: "zod-vendor",
+              test: /[/\\]node_modules[/\\]zod[/\\]/
+            },
+            {
+              name: "paradox-labs",
+              test: /[/\\]packages[/\\]labs[/\\]/
+            },
+            {
+              name: "paradox-engine",
+              test: /[/\\]packages[/\\](core|trace|metrics|faults|resilience|components|protocols|schema|branching)[/\\]/
+            }
+          ]
+        }
+      }
+    }
   }
 });

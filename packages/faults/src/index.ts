@@ -1,10 +1,23 @@
 export {
   FAULT_EVENT_KIND,
+  FAULT_TARGET_SCOPE_BY_TYPE,
+  buildTimedRestorePayload,
+  classifyFaultTargetScope,
   externalCommandToFaultPayload,
   faultInputToExternalCommand,
+  isRestoreFaultDispatch,
   normalizeFaultDirection,
+  type ClockSkewFault,
+  type ClockSkewResetFault,
+  type DiskFailureFault,
+  type DiskFailureFaultMode,
+  type DiskIoFaultScope,
+  type DiskRecoverFault,
+  type DiskSlowIoFault,
+  type DiskSlowIoRestoreFault,
   type FaultDirection,
   type FaultDispatchPayload,
+  type FaultTargetScope,
   type FaultType,
   type LinkDisconnectFault,
   type LinkFaultType,
@@ -25,5 +38,5 @@ export {
 
 export const FAULTS_PACKAGE_INFO = {
   packageName: "@paradox/faults",
-  version: "0.3.0"
+  version: "0.4.0"
 } as const;

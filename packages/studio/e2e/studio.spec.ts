@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { LAB_HEALTHY_THREE_TIER } from "@paradox/labs";
+import { LAB_HEALTHY_THREE_TIER, LAB_RESIL_DISK_FAILURE_DURABILITY } from "@paradox/labs";
 import { hydrateExperiment } from "@paradox/schema";
 
 declare global {
@@ -206,7 +206,7 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
 
     await page.getByRole("button", { name: "Import / Export" }).click();
     await expect(page.getByRole("heading", { name: /Import & Export Experiment JSON/i })).toBeVisible();
-    await expect(page.locator("dialog[open]").getByRole("button", { name: /Close/i })).toHaveCount(1);
+    await expect(page.locator("dialog[open]").getByRole("button", { name: "Close", exact: true })).toHaveCount(1);
     await expect(page.getByText(/never enter confidential production topologies/i)).toBeVisible();
 
     const exportedJson = await page.getByRole("region", { name: "Exported experiment JSON" }).innerText();
@@ -271,7 +271,7 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await page.getByRole("banner").getByRole("button", { name: "Model Docs", exact: true }).click();
     const docsHeading = page.getByRole("heading", { name: /PARADOX Simulation Model Boundaries/i });
     await expect(docsHeading).toBeVisible();
-    await expect(page.locator("dialog[open]").getByRole("button", { name: /Close/i })).toHaveCount(1);
+    await expect(page.locator("dialog[open]").getByRole("button", { name: "Close", exact: true })).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(docsHeading).toBeHidden();
 
@@ -1276,6 +1276,249 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
     await migratedCard.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(migratedCard).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("configures Message Queue and resilience controls in Studio UI, renders Model Docs v0.4.0, live resilience telemetry, and counterfactual comparison", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    // 1. Add Message Queue from LeftSidebar palette -> auto-upgrades schemaVersion to 1.2.0
+    await page.locator("button.palette-card", { hasText: "+ Message Queue" }).click();
+    await expect(page.locator("#mq-guarantee-select")).toBeVisible();
+    await expect(page.locator("#mq-prod-ack-select")).toBeVisible();
+
+    // Open Model Docs straight from Message Queue node card & verify v0.4.0 resilience header/content
+    await page.locator("aside.zone-inspector").getByRole("button", { name: "Model Docs", exact: true }).click();
+    await expect(page.locator("#model-docs-title")).toContainText("v0.4.0 — Resilience");
+    await expect(page.getByRole("heading", { name: /Message Queue Broker/i })).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+
+    // Check Faults tab exposes DISK_FAILURE / CLOCK_SKEW on message_queue
+    await page.getByRole("tab", { name: "Faults", exact: true }).click();
+    await expect(page.locator("#fault-node-action option[value='DISK_FAILURE']")).toHaveCount(1);
+    await expect(page.locator("#fault-node-action option[value='CLOCK_SKEW']")).toHaveCount(1);
+
+    // 2. Reload starter 01 topology and enable Retry Policy + Circuit Breaker + Idempotency
+    await page
+      .locator("li.item-card", { hasText: "01 — Healthy 3-Tier Baseline" })
+      .getByRole("button", { name: /Load Lab|Reload Lab/i })
+      .click();
+    await page.locator(".rf-infra-node", { hasText: "client-1" }).click();
+    await page.getByRole("tab", { name: "Config", exact: true }).click();
+    await page.locator("#node-client-1-retry-enabled").check();
+    await page.locator("#node-client-1-cb-enabled").check();
+
+    // Select db-1 on canvas and enable idempotency deduplication
+    await page.locator(".rf-infra-node", { hasText: "db-1" }).click();
+    await page.locator("#node-db-1-idem-enabled").check();
+
+    // Run simulation with checkpointing so we can observe Live Resilience Monitor + charts + fork
+    await page.locator("#auto-checkpoint-select").selectOption("INTERVAL_1000MS");
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await page.locator("#auto-checkpoint-select").selectOption("OFF");
+
+    // 3. Check Live State tab shows Resilience Monitor Summary card and Metrics & Timeline shows resilience charts
+    await page.getByRole("tab", { name: "Live State", exact: true }).click();
+    await expect(page.getByTestId("resilience-monitor-card")).toBeVisible();
+
+    await page.getByRole("tab", { name: /Metrics & Timeline/i }).click();
+    await expect(page.getByRole("figure", { name: /Transport Attempts & Retries/i })).toBeVisible();
+
+    // 4. Fork with Update Retry Policy & Budget mutation and inspect Resilience Comparison table
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await page
+      .getByTestId("checkpoints-list")
+      .locator("li.item-card")
+      .first()
+      .getByRole("button", { name: "Fork & Mutate", exact: true })
+      .click();
+    await expect(page.getByRole("heading", { name: /Fork & Mutate Experiment Branch/i })).toBeVisible();
+    await page.locator("#fork-branch-name-input").fill("Retry Budget Fork");
+    await page.locator("#mutation-category-select").selectOption("retry_policy");
+    await page.locator("#fork-retry-retry-attempts").fill("5");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+    await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
+    await expect(page.getByRole("heading", { name: /Fork & Mutate Experiment Branch/i })).toBeHidden();
+
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    await page
+      .getByTestId("branches-list")
+      .locator("li.item-card", { hasText: "Retry Budget Fork" })
+      .getByRole("button", { name: "Compare vs Trunk", exact: true })
+      .click();
+    await expect(page.getByTestId("compare-resilience-section")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("compare-resilience-section")).toContainText("Attempt Amplification");
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("executes curated 1.2.0 resilience labs (12–19) in Chromium Worker, injects live clock skew, forks Lab 19 counterfactuals, and reloads IndexedDB v3 cleanly", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    const externalRequests: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("request", (request) => {
+      const url = request.url();
+      if (
+        !url.startsWith("http://127.0.0.1:4173/") &&
+        !url.startsWith("blob:") &&
+        !url.startsWith("data:")
+      ) {
+        externalRequests.push(url);
+      }
+    });
+
+    await page.goto("/");
+
+    // 1. Load Lab 12 (Bounded Queue Saturation & Backpressure), run to completion, inspect MQ preview card
+    const lab12Card = page.locator("li.item-card", {
+      hasText: "12 — Bounded Queue Saturation & Backpressure"
+    });
+    await lab12Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await page.locator(".rf-infra-node", { hasText: "mq-1" }).click();
+    await page.getByRole("tab", { name: "Live State", exact: true }).click();
+    await expect(page.getByTestId("resilience-monitor-card")).toBeVisible();
+    await expect(page.getByTestId("mq-inspection-card")).toBeVisible();
+
+    // 2. Load Lab 17 (Disk Failure + Replication Durability), run in Worker, verify Node hash parity & IndexedDB v3 save/reload
+    const lab17Card = page.locator("li.item-card", {
+      hasText: "17 — Disk I/O Faults & Replication Durability Matrix"
+    });
+    await lab17Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    const lab17ExpectedHash = hydrateExperiment(
+      LAB_RESIL_DISK_FAILURE_DURABILITY.definition
+    ).engine.runToCompletion().canonicalStateHash;
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-canonical-hash",
+      lab17ExpectedHash
+    );
+    await expect(page.getByTestId("replication-monitor-card")).toBeVisible();
+    await expect(page.getByTestId("resilience-monitor-card")).toBeVisible();
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const savedLab17 = page
+      .locator("section", { hasText: "Local Saved (IndexedDB)" })
+      .locator("li.item-card", {
+        hasText: "17 — Disk I/O Faults & Replication Durability Matrix"
+      });
+    await expect(savedLab17).toBeVisible();
+    await page.reload();
+    await expect(savedLab17).toBeVisible();
+    await savedLab17.getByRole("button", { name: "Load", exact: true }).click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-canonical-hash",
+      lab17ExpectedHash,
+      { timeout: 20_000 }
+    );
+
+    // 3. Load Lab 16 -> pause -> inject live CLOCK_SKEW command on mq-1 -> finish
+    const lab16Card = page.locator("li.item-card", {
+      hasText: "16 — Component-Local Clock Skew & Lease / TTL Anomalies"
+    });
+    await lab16Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+    for (let i = 0; i < 4; i += 1) {
+      await page.getByRole("button", { name: "Step", exact: true }).click();
+    }
+    await page.getByRole("tab", { name: "Faults", exact: true }).click();
+    await page.locator("#fault-node-select").selectOption("mq-1");
+    await page.locator("#fault-node-action").selectOption("CLOCK_SKEW");
+    await page.locator("#fault-clock-offset").fill("450");
+    await page.getByRole("button", { name: "Inject Live Fault Now" }).click();
+    await expect(page.locator(".rf-infra-node", { hasText: "mq-1" })).toContainText("SKEW");
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    // 4. Load Lab 19 (Counterfactual Resilience), checkpoint, fork with idempotency + retry budget + CB, and verify negative duplicate delta
+    const lab19Card = page.locator("li.item-card", {
+      hasText: "19 — Counterfactual Resilience Comparison (Divergence)"
+    });
+    await lab19Card.getByRole("button", { name: /Load Lab|Reload Lab/i }).click();
+    await page.locator("#auto-checkpoint-select").selectOption("INTERVAL_1000MS");
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await page.locator("#auto-checkpoint-select").selectOption("OFF");
+
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await page
+      .getByTestId("checkpoints-list")
+      .locator("li.item-card")
+      .first()
+      .getByRole("button", { name: "Fork & Mutate", exact: true })
+      .click();
+    await page.locator("#fork-branch-name-input").fill("Resilience Fix");
+    await page.locator("#mutation-category-select").selectOption("retry_policy");
+    await page.locator("#fork-retry-attach-idem-key").check();
+    await page.locator("#fork-retry-retry-backoff").selectOption("EXPONENTIAL");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+
+    await page.locator("#mutation-category-select").selectOption("idempotency_policy");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+
+    await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    await page
+      .getByTestId("branches-list")
+      .locator("li.item-card", { hasText: "Resilience Fix" })
+      .getByRole("button", { name: "Compare vs Trunk", exact: true })
+      .click();
+    await expect(page.getByTestId("compare-resilience-section")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("compare-resilience-section")).toContainText(
+      "Duplicate Mutations Executed"
+    );
+
+    expect(externalRequests).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
 });

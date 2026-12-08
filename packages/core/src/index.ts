@@ -53,7 +53,7 @@ export {
   type TraceRecorder
 } from "./types.js";
 
-export const PARADOX_CORE_VERSION = "0.3.0" as const;
+export const PARADOX_CORE_VERSION = "0.4.0" as const;
 export const PARADOX_SNAPSHOT_FORMAT_VERSION = 2 as const;
 
 export const CORE_BOUNDARY = {

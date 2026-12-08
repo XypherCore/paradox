@@ -3,7 +3,8 @@ import {
   BidirectionalNetworkLinkComponent,
   ClientWorkloadComponent,
   DatabaseComponent,
-  LoadBalancerComponent
+  LoadBalancerComponent,
+  MessageQueueComponent
 } from "@paradox/components";
 import { ParadoxError, deepCloneJson, msToUs, type SimTimeUs } from "@paradox/core";
 import {
@@ -13,6 +14,7 @@ import {
   type ScheduledFault
 } from "@paradox/faults";
 import { ReplicatedPrimaryComponent, ReplicatedReplicaComponent } from "@paradox/protocols";
+import type { RetryPolicyConfig } from "@paradox/resilience";
 import {
   createNodeComponent,
   validateExperiment,
@@ -29,6 +31,42 @@ function toScheduledFault(fault: ExperimentScheduledFault): ScheduledFault {
       return { id: fault.id, atTimeMs: fault.atTimeMs, type: "NODE_CRASH", targetId: fault.targetId };
     case "NODE_RECOVER":
       return { id: fault.id, atTimeMs: fault.atTimeMs, type: "NODE_RECOVER", targetId: fault.targetId };
+    case "CLOCK_SKEW":
+      return {
+        id: fault.id,
+        atTimeMs: fault.atTimeMs,
+        type: "CLOCK_SKEW",
+        targetId: fault.targetId,
+        offsetMs: fault.offsetMs,
+        ...(fault.driftPpm !== undefined ? { driftPpm: fault.driftPpm } : {}),
+        ...(fault.durationMs !== undefined ? { durationMs: fault.durationMs } : {})
+      };
+    case "CLOCK_SKEW_RESET":
+      return { id: fault.id, atTimeMs: fault.atTimeMs, type: "CLOCK_SKEW_RESET", targetId: fault.targetId };
+    case "DISK_SLOW_IO":
+      return {
+        id: fault.id,
+        atTimeMs: fault.atTimeMs,
+        type: "DISK_SLOW_IO",
+        targetId: fault.targetId,
+        addedLatencyMs: fault.addedLatencyMs,
+        ...(fault.jitterMs !== undefined ? { jitterMs: fault.jitterMs } : {}),
+        ...(fault.ioScope !== undefined ? { ioScope: fault.ioScope } : {}),
+        ...(fault.durationMs !== undefined ? { durationMs: fault.durationMs } : {})
+      };
+    case "DISK_SLOW_IO_RESTORE":
+      return { id: fault.id, atTimeMs: fault.atTimeMs, type: "DISK_SLOW_IO_RESTORE", targetId: fault.targetId };
+    case "DISK_FAILURE":
+      return {
+        id: fault.id,
+        atTimeMs: fault.atTimeMs,
+        type: "DISK_FAILURE",
+        targetId: fault.targetId,
+        ...(fault.mode !== undefined ? { mode: fault.mode } : {}),
+        ...(fault.durationMs !== undefined ? { durationMs: fault.durationMs } : {})
+      };
+    case "DISK_RECOVER":
+      return { id: fault.id, atTimeMs: fault.atTimeMs, type: "DISK_RECOVER", targetId: fault.targetId };
     case "LINK_DISCONNECT":
       return {
         id: fault.id,
@@ -103,7 +141,26 @@ function summarizeMutation(mutation: BranchMutation): string {
       return `${mutation.targetId}: updated replication policy`;
     case "UPDATE_READ_CONSISTENCY":
       return `${mutation.targetId}: updated read consistency / routing`;
+    case "UPDATE_RETRY_POLICY":
+      return `${mutation.targetId}: updated retry policy`;
+    case "UPDATE_CIRCUIT_BREAKER":
+      return `${mutation.targetId}: updated circuit breaker policy`;
+    case "UPDATE_RATE_LIMITER":
+      return `${mutation.targetId}: updated ingress rate limiter`;
+    case "UPDATE_QUEUE_CONFIG":
+      return `${mutation.targetId}: updated message queue configuration`;
+    case "UPDATE_IDEMPOTENCY_POLICY":
+      return `${mutation.targetId}: updated idempotency cache policy`;
   }
+}
+
+function toMutableRetryConfig(policy: RetryPolicyConfig) {
+  const { retryableFailureReasons, retryBudget, ...rest } = deepCloneJson(policy);
+  return {
+    ...rest,
+    ...(retryableFailureReasons !== undefined ? { retryableFailureReasons: [...retryableFailureReasons] } : {}),
+    ...(retryBudget !== undefined ? { retryBudget: { ...retryBudget } } : {})
+  };
 }
 
 function patchLinkDirectionConfig(
@@ -410,6 +467,25 @@ function mutateEffectiveConfigOnly(
             }
           }
         }
+        if (
+          removedNode.kind === "app_server" ||
+          removedNode.kind === "database" ||
+          removedNode.kind === "replicated_primary"
+        ) {
+          for (let nIdx = 0; nIdx < nodes.length; nIdx++) {
+            const candidate = nodes[nIdx]!;
+            if (candidate.kind === "message_queue" && candidate.config.consumerIds.includes(mutation.targetId)) {
+              const nextConsumers = candidate.config.consumerIds.filter((c) => c !== mutation.targetId);
+              nodes[nIdx] = {
+                ...candidate,
+                config: {
+                  ...candidate.config,
+                  consumerIds: nextConsumers
+                }
+              };
+            }
+          }
+        }
         // Strip future un-fired faults referencing the removed node from effectiveConfig; past faults already fired stay historical.
         faults = faults.filter(
           (f) => f.targetId !== mutation.targetId || Boolean(scheduler?.hasFired(f.id)) || msToUs(f.atTimeMs) < nowVirtualTimeUs
@@ -528,6 +604,189 @@ function mutateEffectiveConfigOnly(
           throw new ParadoxError(
             "INVALID_BRANCH_MUTATION",
             `Node "${mutation.targetId}" of kind "${node.kind}" does not support UPDATE_READ_CONSISTENCY`
+          );
+        }
+        break;
+      }
+
+      case "UPDATE_RETRY_POLICY": {
+        const idx = nodes.findIndex((n) => n.id === mutation.targetId);
+        if (idx === -1) {
+          throw new ParadoxError("INVALID_BRANCH_MUTATION", `Target node "${mutation.targetId}" not found`);
+        }
+        const node = nodes[idx]!;
+        if (node.kind === "client") {
+          if (mutation.downstreamRetryPolicy !== undefined) {
+            throw new ParadoxError(
+              "INVALID_BRANCH_MUTATION",
+              `UPDATE_RETRY_POLICY for client "${mutation.targetId}" accepts retryPolicy and attachIdempotencyKey only`
+            );
+          }
+          const nextCfg = { ...node.config };
+          if (mutation.retryPolicy !== undefined) {
+            nextCfg.retryPolicy = toMutableRetryConfig(mutation.retryPolicy);
+          }
+          if (mutation.attachIdempotencyKey !== undefined) {
+            nextCfg.attachIdempotencyKey = mutation.attachIdempotencyKey;
+          }
+          nodes[idx] = { ...node, config: nextCfg };
+        } else if (node.kind === "app_server") {
+          if (mutation.retryPolicy !== undefined) {
+            throw new ParadoxError(
+              "INVALID_BRANCH_MUTATION",
+              `UPDATE_RETRY_POLICY for app_server "${mutation.targetId}" accepts downstreamRetryPolicy and attachIdempotencyKey only`
+            );
+          }
+          const nextCfg = { ...node.config };
+          if (mutation.downstreamRetryPolicy !== undefined) {
+            nextCfg.downstreamRetryPolicy = toMutableRetryConfig(mutation.downstreamRetryPolicy);
+          }
+          if (mutation.attachIdempotencyKey !== undefined) {
+            nextCfg.attachIdempotencyKey = mutation.attachIdempotencyKey;
+          }
+          nodes[idx] = { ...node, config: nextCfg };
+        } else {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `Node "${mutation.targetId}" of kind "${node.kind}" does not support UPDATE_RETRY_POLICY`
+          );
+        }
+        break;
+      }
+
+      case "UPDATE_CIRCUIT_BREAKER": {
+        const idx = nodes.findIndex((n) => n.id === mutation.targetId);
+        if (idx === -1) {
+          throw new ParadoxError("INVALID_BRANCH_MUTATION", `Target node "${mutation.targetId}" not found`);
+        }
+        const node = nodes[idx]!;
+        if (node.kind === "client") {
+          if (mutation.downstreamCircuitBreaker !== undefined) {
+            throw new ParadoxError(
+              "INVALID_BRANCH_MUTATION",
+              `UPDATE_CIRCUIT_BREAKER for client "${mutation.targetId}" accepts circuitBreaker only`
+            );
+          }
+          if (mutation.circuitBreaker === undefined && node.config.circuitBreaker === undefined) {
+            throw new ParadoxError(
+              "INVALID_BRANCH_MUTATION",
+              `Client "${mutation.targetId}" requires circuitBreaker config on UPDATE_CIRCUIT_BREAKER`
+            );
+          }
+          const nextCfg = { ...node.config };
+          if (mutation.circuitBreaker !== undefined) {
+            nextCfg.circuitBreaker = deepCloneJson(mutation.circuitBreaker);
+          }
+          nodes[idx] = { ...node, config: nextCfg };
+        } else if (node.kind === "app_server") {
+          if (mutation.circuitBreaker !== undefined) {
+            throw new ParadoxError(
+              "INVALID_BRANCH_MUTATION",
+              `UPDATE_CIRCUIT_BREAKER for app_server "${mutation.targetId}" accepts downstreamCircuitBreaker only`
+            );
+          }
+          if (
+            mutation.downstreamCircuitBreaker === undefined &&
+            node.config.downstreamCircuitBreaker === undefined
+          ) {
+            throw new ParadoxError(
+              "INVALID_BRANCH_MUTATION",
+              `ApplicationServer "${mutation.targetId}" requires downstreamCircuitBreaker config on UPDATE_CIRCUIT_BREAKER`
+            );
+          }
+          const nextCfg = { ...node.config };
+          if (mutation.downstreamCircuitBreaker !== undefined) {
+            nextCfg.downstreamCircuitBreaker = deepCloneJson(mutation.downstreamCircuitBreaker);
+          }
+          nodes[idx] = { ...node, config: nextCfg };
+        } else {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `Node "${mutation.targetId}" of kind "${node.kind}" does not support UPDATE_CIRCUIT_BREAKER`
+          );
+        }
+        break;
+      }
+
+      case "UPDATE_RATE_LIMITER": {
+        const idx = nodes.findIndex((n) => n.id === mutation.targetId);
+        if (idx === -1) {
+          throw new ParadoxError("INVALID_BRANCH_MUTATION", `Target node "${mutation.targetId}" not found`);
+        }
+        const node = nodes[idx]!;
+        if (
+          node.kind === "app_server" ||
+          node.kind === "database" ||
+          node.kind === "replicated_primary" ||
+          node.kind === "message_queue"
+        ) {
+          nodes[idx] = {
+            ...node,
+            config: {
+              ...node.config,
+              rateLimiter: deepCloneJson(mutation.rateLimiter)
+            }
+          } as ExperimentDefinitionV1["nodes"][number];
+        } else {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `Node "${mutation.targetId}" of kind "${node.kind}" does not support UPDATE_RATE_LIMITER`
+          );
+        }
+        break;
+      }
+
+      case "UPDATE_QUEUE_CONFIG": {
+        const idx = nodes.findIndex((n) => n.id === mutation.targetId);
+        if (idx === -1) {
+          throw new ParadoxError("INVALID_BRANCH_MUTATION", `Target node "${mutation.targetId}" not found`);
+        }
+        const node = nodes[idx]!;
+        if (node.kind !== "message_queue") {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `Node "${mutation.targetId}" of kind "${node.kind}" does not support UPDATE_QUEUE_CONFIG`
+          );
+        }
+        nodes[idx] = {
+          ...node,
+          config: {
+            ...node.config,
+            ...(mutation.maxQueueDepth !== undefined ? { maxQueueDepth: mutation.maxQueueDepth } : {}),
+            ...(mutation.maxInFlightDeliveries !== undefined
+              ? { maxInFlightDeliveries: mutation.maxInFlightDeliveries }
+              : {}),
+            ...(mutation.maxDeliveries !== undefined ? { maxDeliveries: mutation.maxDeliveries } : {}),
+            ...(mutation.ackTimeoutMs !== undefined ? { ackTimeoutMs: mutation.ackTimeoutMs } : {}),
+            ...(mutation.overflowPolicy !== undefined ? { overflowPolicy: mutation.overflowPolicy } : {}),
+            ...(mutation.consumerIds !== undefined ? { consumerIds: [...mutation.consumerIds] } : {})
+          }
+        };
+        break;
+      }
+
+      case "UPDATE_IDEMPOTENCY_POLICY": {
+        const idx = nodes.findIndex((n) => n.id === mutation.targetId);
+        if (idx === -1) {
+          throw new ParadoxError("INVALID_BRANCH_MUTATION", `Target node "${mutation.targetId}" not found`);
+        }
+        const node = nodes[idx]!;
+        if (
+          node.kind === "database" ||
+          node.kind === "replicated_primary" ||
+          node.kind === "message_queue"
+        ) {
+          nodes[idx] = {
+            ...node,
+            config: {
+              ...node.config,
+              idempotency: deepCloneJson(mutation.idempotency)
+            }
+          } as ExperimentDefinitionV1["nodes"][number];
+        } else {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `Node "${mutation.targetId}" of kind "${node.kind}" does not support UPDATE_IDEMPOTENCY_POLICY`
           );
         }
         break;
@@ -758,10 +1017,20 @@ export function applyBranchMutationBatch(input: {
         }
 
         case "ADD_NODE": {
+          const queueNodeIds = new Set<string>(
+            [...input.sim.nodes.entries()]
+              .filter(([, c]) => c instanceof MessageQueueComponent)
+              .map(([id]) => id)
+          );
+          if (mutation.node.kind === "message_queue") {
+            queueNodeIds.add(mutation.node.id);
+          }
           const comp = createNodeComponent(mutation.node, {
             linkDirectory: input.sim.linkDirectory,
             metrics: input.sim.metrics,
-            replicationMonitor: input.sim.replicationMonitor
+            replicationMonitor: input.sim.replicationMonitor,
+            resilienceMonitor: input.sim.resilienceMonitor,
+            queueNodeIds
           });
           input.sim.nodes.set(comp.id, comp);
           input.sim.engine.registerDynamicComponent(comp);
@@ -834,6 +1103,11 @@ export function applyBranchMutationBatch(input: {
                   });
                 }
               }
+            } else if (candidate instanceof MessageQueueComponent && candidate.id !== mutation.targetId) {
+              const projMq = normalizedConfig.nodes.find((n) => n.id === candidate.id);
+              if (projMq?.kind === "message_queue") {
+                candidate.reconfigureQueue({ consumerIds: projMq.config.consumerIds }, ctx);
+              }
             }
           }
           nodeComp.onRemoved(ctx);
@@ -894,6 +1168,110 @@ export function applyBranchMutationBatch(input: {
                 ? { downstreamReadTargets: mutation.downstreamReadTargets }
                 : {})
             });
+          } else {
+            throw new ParadoxError("UNKNOWN_COMPONENT", `Target component "${mutation.targetId}" missing`);
+          }
+          break;
+        }
+
+        case "UPDATE_RETRY_POLICY": {
+          const comp = input.sim.nodes.get(mutation.targetId);
+          if (comp instanceof ClientWorkloadComponent) {
+            comp.reconfigureResilience({
+              ...(mutation.retryPolicy !== undefined ? { retryPolicy: mutation.retryPolicy } : {}),
+              ...(mutation.attachIdempotencyKey !== undefined
+                ? { attachIdempotencyKey: mutation.attachIdempotencyKey }
+                : {})
+            });
+          } else if (comp instanceof ApplicationServerComponent) {
+            comp.reconfigureResilience(
+              {
+                ...(mutation.downstreamRetryPolicy !== undefined
+                  ? { downstreamRetryPolicy: mutation.downstreamRetryPolicy }
+                  : {}),
+                ...(mutation.attachIdempotencyKey !== undefined
+                  ? { attachIdempotencyKey: mutation.attachIdempotencyKey }
+                  : {})
+              },
+              ctx
+            );
+          } else {
+            throw new ParadoxError("UNKNOWN_COMPONENT", `Target component "${mutation.targetId}" missing`);
+          }
+          break;
+        }
+
+        case "UPDATE_CIRCUIT_BREAKER": {
+          const comp = input.sim.nodes.get(mutation.targetId);
+          const projNode = normalizedConfig.nodes.find((n) => n.id === mutation.targetId);
+          if (comp instanceof ClientWorkloadComponent && projNode?.kind === "client") {
+            const effectiveBreaker = mutation.circuitBreaker ?? projNode.config.circuitBreaker;
+            comp.reconfigureResilience({
+              ...(effectiveBreaker !== undefined ? { circuitBreaker: effectiveBreaker } : {}),
+              ...(mutation.forceResetCircuitBreaker !== undefined
+                ? { forceResetCircuitBreaker: mutation.forceResetCircuitBreaker }
+                : {})
+            });
+          } else if (comp instanceof ApplicationServerComponent && projNode?.kind === "app_server") {
+            const effectiveBreaker = mutation.downstreamCircuitBreaker ?? projNode.config.downstreamCircuitBreaker;
+            comp.reconfigureResilience(
+              {
+                ...(effectiveBreaker !== undefined ? { downstreamCircuitBreaker: effectiveBreaker } : {}),
+                ...(mutation.forceResetCircuitBreaker !== undefined
+                  ? { forceResetCircuitBreaker: mutation.forceResetCircuitBreaker }
+                  : {})
+              },
+              ctx
+            );
+          } else {
+            throw new ParadoxError("UNKNOWN_COMPONENT", `Target component "${mutation.targetId}" missing`);
+          }
+          break;
+        }
+
+        case "UPDATE_RATE_LIMITER": {
+          const comp = input.sim.nodes.get(mutation.targetId);
+          if (comp instanceof MessageQueueComponent) {
+            comp.reconfigureRateLimiter(mutation.rateLimiter, ctx);
+          } else if (
+            comp instanceof ApplicationServerComponent ||
+            comp instanceof DatabaseComponent ||
+            comp instanceof ReplicatedPrimaryComponent
+          ) {
+            comp.reconfigureResilience({ rateLimiter: mutation.rateLimiter }, ctx);
+          } else {
+            throw new ParadoxError("UNKNOWN_COMPONENT", `Target component "${mutation.targetId}" missing`);
+          }
+          break;
+        }
+
+        case "UPDATE_QUEUE_CONFIG": {
+          const comp = input.sim.nodes.get(mutation.targetId);
+          if (!(comp instanceof MessageQueueComponent)) {
+            throw new ParadoxError("UNKNOWN_COMPONENT", `MessageQueue "${mutation.targetId}" missing`);
+          }
+          comp.reconfigureQueue(
+            {
+              ...(mutation.maxQueueDepth !== undefined ? { maxQueueDepth: mutation.maxQueueDepth } : {}),
+              ...(mutation.maxInFlightDeliveries !== undefined
+                ? { maxInFlightDeliveries: mutation.maxInFlightDeliveries }
+                : {}),
+              ...(mutation.maxDeliveries !== undefined ? { maxDeliveries: mutation.maxDeliveries } : {}),
+              ...(mutation.ackTimeoutMs !== undefined ? { ackTimeoutMs: mutation.ackTimeoutMs } : {}),
+              ...(mutation.overflowPolicy !== undefined ? { overflowPolicy: mutation.overflowPolicy } : {}),
+              ...(mutation.consumerIds !== undefined ? { consumerIds: mutation.consumerIds } : {})
+            },
+            ctx
+          );
+          break;
+        }
+
+        case "UPDATE_IDEMPOTENCY_POLICY": {
+          const comp = input.sim.nodes.get(mutation.targetId);
+          if (comp instanceof MessageQueueComponent) {
+            comp.reconfigureIdempotency(mutation.idempotency);
+          } else if (comp instanceof DatabaseComponent || comp instanceof ReplicatedPrimaryComponent) {
+            comp.reconfigureResilience({ idempotency: mutation.idempotency }, ctx);
           } else {
             throw new ParadoxError("UNKNOWN_COMPONENT", `Target component "${mutation.targetId}" missing`);
           }

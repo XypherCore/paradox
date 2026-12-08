@@ -8,7 +8,7 @@ import {
 } from "@paradox/schema";
 import type { CheckpointManager } from "./checkpoint-manager.js";
 import { applyBranchMutationBatch } from "./mutations.js";
-import { extractReplicationStats, verifyAndRestoreSnapshotV2 } from "./snapshot-v2.js";
+import { extractReplicationStats, extractResilienceStats, verifyAndRestoreSnapshotV2 } from "./snapshot-v2.js";
 import { buildForkBoundary, type TraceLineageStore } from "./trace-lineage.js";
 import {
   BRANCHING_LIMITS,
@@ -218,6 +218,7 @@ export class BranchManager {
     let outcomeSummary: BranchOutcomeSummary | undefined = branch.outcomeSummary;
     if (status === "COMPLETED_BY_CONDITION" || status === "ABORTED_LIMIT_EXCEEDED") {
       const repStats = extractReplicationStats(sim);
+      const resStats = extractResilienceStats(sim);
       outcomeSummary = {
         status,
         endTimeUs: virtualTimeUs,
@@ -229,7 +230,8 @@ export class BranchManager {
               replicationSummary: repStats.summary,
               maxReplicaLagEntries: repStats.maxReplicaLagEntries
             }
-          : {})
+          : {}),
+        ...(resStats ? { resilienceSummary: resStats } : {})
       };
     }
 
@@ -373,15 +375,26 @@ export class BranchManager {
       lastVirtualTimeUs: forkTimeUs,
       lastEventsProcessed: forkEventsProcessed,
       ...(forkStatus === "COMPLETED_BY_CONDITION" || forkStatus === "ABORTED_LIMIT_EXCEEDED"
-        ? {
-            outcomeSummary: {
-              status: forkStatus,
-              endTimeUs: forkTimeUs,
-              eventsProcessed: forkEventsProcessed,
-              canonicalStateHash: sim.engine.getCanonicalStateHash(),
-              metrics: deepCloneJson(sim.metrics.getSummary(forkTimeUs))
-            }
-          }
+        ? (() => {
+            const forkRep = extractReplicationStats(sim);
+            const forkRes = extractResilienceStats(sim);
+            return {
+              outcomeSummary: {
+                status: forkStatus,
+                endTimeUs: forkTimeUs,
+                eventsProcessed: forkEventsProcessed,
+                canonicalStateHash: sim.engine.getCanonicalStateHash(),
+                metrics: deepCloneJson(sim.metrics.getSummary(forkTimeUs)),
+                ...(forkRep
+                  ? {
+                      replicationSummary: forkRep.summary,
+                      maxReplicaLagEntries: forkRep.maxReplicaLagEntries
+                    }
+                  : {}),
+                ...(forkRes ? { resilienceSummary: forkRes } : {})
+              }
+            };
+          })()
         : {})
     };
 

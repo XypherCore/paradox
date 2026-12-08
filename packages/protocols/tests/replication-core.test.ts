@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   EventPriority,
+  PARADOX_CORE_VERSION,
   ParadoxError,
   SimulationEngine,
   asSimTimeUs,
@@ -253,7 +254,7 @@ function buildReplicationHarness(opts: ProtocolHarnessOptions = {}) {
   }
 
   const engine = new SimulationEngine({
-    engineVersion: "0.3.0",
+    engineVersion: PARADOX_CORE_VERSION,
     experimentSchemaVersion: "1.1.0",
     masterSeed: opts.seed ?? "protocols-core-test",
     termination: {

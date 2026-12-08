@@ -164,6 +164,32 @@ export function createDefaultNode(
         }
       };
     }
+    case "message_queue": {
+      const id = nextUniqueId("mq", existingIds);
+      const firstConsumer = existingNodes.find(
+        (n) => n.kind === "app_server" || n.kind === "database" || n.kind === "replicated_primary"
+      );
+      return {
+        id,
+        kind: "message_queue",
+        label: `Message Queue ${id.replace("mq-", "#")}`,
+        position: defaultPos,
+        config: {
+          consumerIds: [firstConsumer?.id ?? "app-1"],
+          deliveryGuarantee: "AT_LEAST_ONCE",
+          producerAckMode: "ON_ENQUEUE",
+          maxQueueDepth: 128,
+          maxInFlightDeliveries: 16,
+          maxDeliveries: 3,
+          ackTimeoutMs: 500,
+          redeliveryDelayMs: 25,
+          maxDlqDepth: 64,
+          dlqRetentionPolicy: "DROP_OLDEST_DLQ",
+          overflowPolicy: "REJECT_NEW",
+          durabilityMode: "DURABLE_LOG"
+        }
+      };
+    }
   }
 }
 

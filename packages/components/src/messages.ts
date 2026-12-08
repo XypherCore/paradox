@@ -44,6 +44,20 @@ export interface ReplicationEnvelopeMeta {
   readonly mismatch?: boolean | undefined;
   readonly staleRejected?: boolean | undefined;
   readonly uncertainTimeout?: boolean | undefined;
+  readonly attemptNumber?: number | undefined;
+  readonly maxAttempts?: number | undefined;
+  readonly attemptTag?: string | undefined;
+  readonly logicalDeadlineUs?: SimTimeUs | undefined;
+  readonly idempotencyKey?: string | undefined;
+  readonly idempotencyFingerprint?: string | undefined;
+  readonly idempotentReplay?: boolean | undefined;
+  readonly queueSeq?: number | undefined;
+  readonly queueItemId?: string | undefined;
+  readonly deliveryAttempt?: number | undefined;
+  readonly deliveryAttemptId?: string | undefined;
+  readonly enqueuedAtLocalUs?: number | undefined;
+  readonly senderLocalTimeUs?: number | undefined;
+  readonly uncertainOutcome?: boolean | undefined;
 }
 
 export type MessageKind =
@@ -57,7 +71,12 @@ export type MessageKind =
   | "REPL_APPEND_ACK"
   | "REPL_NACK_GAP"
   | "REPL_FORWARD_READ"
-  | "REPL_FORWARD_RESP";
+  | "REPL_FORWARD_RESP"
+  | "MQ_ENQUEUE"
+  | "MQ_ENQUEUE_ACK"
+  | "MQ_DELIVER"
+  | "MQ_ACK"
+  | "MQ_NACK";
 
 export interface NetworkEnvelope {
   readonly messageId: string;
@@ -128,7 +147,8 @@ export interface NodeTelemetrySnapshot {
     | "app_server"
     | "database"
     | "replicated_primary"
-    | "replicated_replica";
+    | "replicated_replica"
+    | "message_queue";
   readonly availability: "HEALTHY" | "CRASHED";
   readonly activeSlots: number;
   readonly maxSlots: number;
@@ -214,7 +234,12 @@ const VALID_MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "REPL_APPEND_ACK",
   "REPL_NACK_GAP",
   "REPL_FORWARD_READ",
-  "REPL_FORWARD_RESP"
+  "REPL_FORWARD_RESP",
+  "MQ_ENQUEUE",
+  "MQ_ENQUEUE_ACK",
+  "MQ_DELIVER",
+  "MQ_ACK",
+  "MQ_NACK"
 ]);
 
 /**
@@ -263,7 +288,10 @@ export function sendOverLink(
       envelope.kind === "HEALTH_PROBE_ACK" ||
       envelope.kind === "REPL_APPEND_ACK" ||
       envelope.kind === "REPL_NACK_GAP" ||
-      envelope.kind === "REPL_FORWARD_RESP";
+      envelope.kind === "REPL_FORWARD_RESP" ||
+      envelope.kind === "MQ_ENQUEUE_ACK" ||
+      envelope.kind === "MQ_ACK" ||
+      envelope.kind === "MQ_NACK";
     if (
       links.wasRemoved(envelope.sourceNodeId, envelope.targetNodeId) ||
       isReplyPacket ||

@@ -9,10 +9,22 @@ import {
 } from "@paradox/core";
 import { validateReplicationPolicyConfig } from "@paradox/protocols";
 import {
+  assessAggregateResilienceBudget,
+  validateClockSkewParams,
+  validateRetryPolicyConfig,
+  type CircuitBreakerConfig,
+  type IdempotencyCacheConfig,
+  type RetryPolicyConfig,
+  type TokenBucketConfig
+} from "@paradox/resilience";
+import { classifyFaultTargetScope } from "@paradox/faults";
+import {
   EXPERIMENT_SCHEMA_VERSION_1_1,
+  EXPERIMENT_SCHEMA_VERSION_1_2,
   EXPERIMENT_SCHEMA_VERSIONS,
   ExperimentDefinitionV1Schema,
   REPLICATION_ENGINE_COMPATIBILITY,
+  RESILIENCE_ENGINE_COMPATIBILITY,
   SUPPORTED_ENGINE_COMPATIBILITY,
   type ExperimentDefinitionV1,
   type ExperimentLink,
@@ -98,28 +110,34 @@ export function assessExperimentEngineCompatibility(
     };
   }
 
-  const v010: SemverTuple = [0, 1, 0];
-  const v020: SemverTuple = [0, 2, 0];
-  const v030: SemverTuple = [0, 3, 0];
-  const isLegacyGenesis =
-    compareSemver(engineTuple, v020) >= 0 &&
-    satisfiesRange(v010, declared) === true &&
-    declared.includes("<0.2.0");
-  const isLegacyDivergence =
-    compareSemver(engineTuple, v030) >= 0 &&
-    satisfiesRange(v020, declared) === true &&
-    declared.includes("<0.3.0");
+  const legacyRungs: readonly {
+    readonly label: string;
+    readonly probeVersion: SemverTuple;
+    readonly minEngine: SemverTuple;
+    readonly maxBoundToken: string;
+  }[] = [
+    { label: "v0.3.0", probeVersion: [0, 3, 0], minEngine: [0, 4, 0], maxBoundToken: "<0.4.0" },
+    { label: "v0.2.0", probeVersion: [0, 2, 0], minEngine: [0, 3, 0], maxBoundToken: "<0.3.0" },
+    { label: "v0.1.0", probeVersion: [0, 1, 0], minEngine: [0, 2, 0], maxBoundToken: "<0.2.0" }
+  ];
 
-  if (nativeMatch === false && (isLegacyGenesis || isLegacyDivergence)) {
-    const legacyLabel = isLegacyDivergence && !isLegacyGenesis ? "v0.2.0" : "v0.1.0";
-    return {
-      compatible: true,
-      legacyGenesisRange: true,
-      exactRuntimeMatch: false,
-      declaredRange: declared,
-      currentEngineVersion,
-      advisoryNotice: `Experiment declares ${legacyLabel} compatibility (${declared}). Declarative definition imports cleanly on engine ${currentEngineVersion}, without guaranteeing identical cross-version digests to ${legacyLabel}.`
-    };
+  if (nativeMatch === false) {
+    for (const rung of legacyRungs) {
+      if (
+        compareSemver(engineTuple, rung.minEngine) >= 0 &&
+        satisfiesRange(rung.probeVersion, declared) === true &&
+        declared.includes(rung.maxBoundToken)
+      ) {
+        return {
+          compatible: true,
+          legacyGenesisRange: true,
+          exactRuntimeMatch: false,
+          declaredRange: declared,
+          currentEngineVersion,
+          advisoryNotice: `Experiment declares ${rung.label} compatibility (${declared}). Declarative definition imports cleanly on engine ${currentEngineVersion}, without guaranteeing identical cross-version digests to ${rung.label}.`
+        };
+      }
+    }
   }
 
   return {
@@ -132,7 +150,8 @@ export function assessExperimentEngineCompatibility(
 }
 
 /**
- * Deterministically upgrades a validated Genesis v0.1.0 ExperimentDefinitionV1 metadata range to v0.2.0 compatibility.
+ * Deterministically upgrades a validated legacy ExperimentDefinitionV1 compatibility range to current bounds
+ * while preserving schema capability floor (1.0.0 generic vs 1.1.0 replication).
  */
 export function migrateLegacyExperimentToCurrentEngine(def: ExperimentDefinitionV1): ExperimentDefinitionV1 {
   const cloned = deepCloneJson(def);
@@ -143,9 +162,15 @@ export function migrateLegacyExperimentToCurrentEngine(def: ExperimentDefinition
       `Cannot migrate experiment with incompatible engineCompatibility "${cloned.engineCompatibility}"`
     );
   }
+  const targetCompat =
+    cloned.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_2 || hasResilienceFeatures(cloned)
+      ? RESILIENCE_ENGINE_COMPATIBILITY
+      : cloned.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_1 || hasReplicationFeatures(cloned)
+        ? REPLICATION_ENGINE_COMPATIBILITY
+        : SUPPORTED_ENGINE_COMPATIBILITY;
   return {
     ...cloned,
-    engineCompatibility: SUPPORTED_ENGINE_COMPATIBILITY
+    engineCompatibility: targetCompat
   };
 }
 
@@ -247,6 +272,191 @@ export function hasReplicationFeatures(def: Pick<ExperimentDefinitionV1, "nodes"
   return false;
 }
 
+const RESILIENCE_FAULT_TYPES = new Set<string>([
+  "CLOCK_SKEW",
+  "CLOCK_SKEW_RESET",
+  "DISK_SLOW_IO",
+  "DISK_SLOW_IO_RESTORE",
+  "DISK_FAILURE",
+  "DISK_RECOVER"
+]);
+
+const DISK_FAULT_TYPES = new Set<string>([
+  "DISK_SLOW_IO",
+  "DISK_SLOW_IO_RESTORE",
+  "DISK_FAILURE",
+  "DISK_RECOVER"
+]);
+
+const CLOCK_FAULT_TYPES = new Set<string>(["CLOCK_SKEW", "CLOCK_SKEW_RESET"]);
+
+const DISK_SUPPORTED_NODE_KINDS = new Set<ExperimentNode["kind"]>([
+  "database",
+  "replicated_primary",
+  "replicated_replica",
+  "message_queue"
+]);
+
+/**
+ * Determines whether an experiment defines message queues, resilience policies, or clock/disk faults.
+ */
+export function hasResilienceFeatures(
+  def: Pick<ExperimentDefinitionV1, "nodes" | "faults" | "recordedCommands">
+): boolean {
+  for (const node of def.nodes) {
+    if (node.kind === "message_queue") {
+      return true;
+    }
+    if (
+      node.kind === "client" &&
+      (node.config.retryPolicy !== undefined ||
+        node.config.circuitBreaker !== undefined ||
+        node.config.attachIdempotencyKey !== undefined)
+    ) {
+      return true;
+    }
+    if (
+      node.kind === "app_server" &&
+      (node.config.rateLimiter !== undefined ||
+        node.config.downstreamCircuitBreaker !== undefined ||
+        node.config.downstreamRetryPolicy !== undefined ||
+        node.config.attachIdempotencyKey !== undefined ||
+        node.config.downstreamQueueTarget !== undefined)
+    ) {
+      return true;
+    }
+    if (
+      (node.kind === "database" || node.kind === "replicated_primary") &&
+      (node.config.rateLimiter !== undefined || node.config.idempotency !== undefined)
+    ) {
+      return true;
+    }
+  }
+  for (const fault of def.faults) {
+    if (RESILIENCE_FAULT_TYPES.has(fault.type)) {
+      return true;
+    }
+  }
+  for (const cmd of def.recordedCommands) {
+    if (RESILIENCE_FAULT_TYPES.has(cmd.action.kind)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateRetryPolicySemantic(
+  policy: RetryPolicyConfig | undefined,
+  fieldPath: string,
+  entityId: string,
+  issues: ValidationIssue[]
+): void {
+  if (!policy) return;
+  try {
+    validateRetryPolicyConfig(policy);
+  } catch (error) {
+    issues.push({
+      code: "INVALID_RETRY_POLICY",
+      severity: "error",
+      message: error instanceof Error ? error.message : String(error),
+      entityId,
+      fieldPath
+    });
+  }
+  checkQuantizableMs(
+    policy.perAttemptTimeoutMs,
+    HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+    `${fieldPath}.perAttemptTimeoutMs`,
+    entityId,
+    issues
+  );
+  checkQuantizableMs(
+    policy.baseBackoffMs,
+    HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+    `${fieldPath}.baseBackoffMs`,
+    entityId,
+    issues
+  );
+  checkQuantizableMs(
+    policy.maxBackoffMs,
+    HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+    `${fieldPath}.maxBackoffMs`,
+    entityId,
+    issues
+  );
+  if (policy.retryBudget) {
+    checkQuantizableMs(
+      policy.retryBudget.windowMs,
+      HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+      `${fieldPath}.retryBudget.windowMs`,
+      entityId,
+      issues
+    );
+  }
+}
+
+function validateCircuitBreakerSemantic(
+  cfg: CircuitBreakerConfig | undefined,
+  fieldPath: string,
+  entityId: string,
+  issues: ValidationIssue[]
+): void {
+  if (!cfg) return;
+  if (
+    cfg.halfOpenSuccessThreshold !== undefined &&
+    cfg.halfOpenSuccessThreshold > cfg.halfOpenMaxCalls
+  ) {
+    issues.push({
+      code: "INVALID_CIRCUIT_BREAKER_CONFIG",
+      severity: "error",
+      message: `CircuitBreaker halfOpenSuccessThreshold (${String(cfg.halfOpenSuccessThreshold)}) cannot exceed halfOpenMaxCalls (${String(cfg.halfOpenMaxCalls)})`,
+      entityId,
+      fieldPath: `${fieldPath}.halfOpenSuccessThreshold`
+    });
+  }
+  checkQuantizableMs(
+    cfg.openDurationMs,
+    HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+    `${fieldPath}.openDurationMs`,
+    entityId,
+    issues
+  );
+}
+
+function validateTokenBucketSemantic(
+  cfg: TokenBucketConfig | undefined,
+  fieldPath: string,
+  entityId: string,
+  issues: ValidationIssue[]
+): void {
+  if (!cfg) return;
+  if (cfg.tokensPerRequest !== undefined && cfg.tokensPerRequest > cfg.bucketCapacity) {
+    issues.push({
+      code: "INVALID_RATE_LIMITER_CONFIG",
+      severity: "error",
+      message: `TokenBucket tokensPerRequest (${String(cfg.tokensPerRequest)}) cannot exceed bucketCapacity (${String(cfg.bucketCapacity)})`,
+      entityId,
+      fieldPath: `${fieldPath}.tokensPerRequest`
+    });
+  }
+}
+
+function validateIdempotencySemantic(
+  cfg: IdempotencyCacheConfig | undefined,
+  fieldPath: string,
+  entityId: string,
+  issues: ValidationIssue[]
+): void {
+  if (!cfg) return;
+  checkQuantizableMs(
+    cfg.ttlMs,
+    HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+    `${fieldPath}.ttlMs`,
+    entityId,
+    issues
+  );
+}
+
 /**
  * Performs structural Zod validation plus semantic distributed-topology verification.
  */
@@ -309,11 +519,14 @@ export function validateExperiment(input: unknown): ValidationResult {
 
   const usesReplication = hasReplicationFeatures(def);
   if (usesReplication) {
-    if (def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1) {
+    if (
+      def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1 &&
+      def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2
+    ) {
       issues.push({
         code: "REPLICATION_REQUIRES_SCHEMA_1_1",
         severity: "error",
-        message: `Replication nodes and consistency policies require schemaVersion "${EXPERIMENT_SCHEMA_VERSION_1_1}" (got "${def.schemaVersion}")`,
+        message: `Replication nodes and consistency policies require schemaVersion "${EXPERIMENT_SCHEMA_VERSION_1_1}" or "${EXPERIMENT_SCHEMA_VERSION_1_2}" (got "${def.schemaVersion}")`,
         fieldPath: "schemaVersion"
       });
     }
@@ -321,8 +534,134 @@ export function validateExperiment(input: unknown): ValidationResult {
       issues.push({
         code: "INCOMPATIBLE_REPLICATION_ENGINE_METADATA",
         severity: "error",
-        message: `Replication schema "${EXPERIMENT_SCHEMA_VERSION_1_1}" requires engineCompatibility excluding pre-v0.3.0 engines (e.g. "${REPLICATION_ENGINE_COMPATIBILITY}")`,
+        message: `Replication schema requires engineCompatibility excluding pre-v0.3.0 engines (e.g. "${REPLICATION_ENGINE_COMPATIBILITY}")`,
         fieldPath: "engineCompatibility"
+      });
+    }
+  }
+
+  const usesResilience = hasResilienceFeatures(def);
+  if (usesResilience) {
+    if (def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2) {
+      issues.push({
+        code: "RESILIENCE_REQUIRES_SCHEMA_1_2",
+        severity: "error",
+        message: `Message queues, resilience policies, and clock/disk faults require schemaVersion "${EXPERIMENT_SCHEMA_VERSION_1_2}" (got "${def.schemaVersion}")`,
+        fieldPath: "schemaVersion"
+      });
+    }
+    if (
+      satisfiesRange([0, 3, 0], def.engineCompatibility) === true ||
+      satisfiesRange([0, 2, 0], def.engineCompatibility) === true ||
+      satisfiesRange([0, 1, 0], def.engineCompatibility) === true
+    ) {
+      issues.push({
+        code: "INCOMPATIBLE_RESILIENCE_ENGINE_METADATA",
+        severity: "error",
+        message: `Resilience schema "${EXPERIMENT_SCHEMA_VERSION_1_2}" requires engineCompatibility excluding pre-v0.4.0 engines (e.g. "${RESILIENCE_ENGINE_COMPATIBILITY}")`,
+        fieldPath: "engineCompatibility"
+      });
+    }
+  }
+
+  if (def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_2 || usesResilience) {
+    let totalMaxQueueDepth = 0;
+    let totalMaxDlqDepth = 0;
+    let totalMaxRateLimiterQueueDepth = 0;
+    let totalMaxIdempotencyEntries = 0;
+
+    for (let i = 0; i < def.nodes.length; i++) {
+      const node = def.nodes[i]!;
+      if (node.kind === "client") {
+        validateRetryPolicySemantic(node.config.retryPolicy, `nodes.${String(i)}.config.retryPolicy`, node.id, issues);
+        validateCircuitBreakerSemantic(
+          node.config.circuitBreaker,
+          `nodes.${String(i)}.config.circuitBreaker`,
+          node.id,
+          issues
+        );
+      } else if (node.kind === "app_server") {
+        validateTokenBucketSemantic(node.config.rateLimiter, `nodes.${String(i)}.config.rateLimiter`, node.id, issues);
+        validateCircuitBreakerSemantic(
+          node.config.downstreamCircuitBreaker,
+          `nodes.${String(i)}.config.downstreamCircuitBreaker`,
+          node.id,
+          issues
+        );
+        validateRetryPolicySemantic(
+          node.config.downstreamRetryPolicy,
+          `nodes.${String(i)}.config.downstreamRetryPolicy`,
+          node.id,
+          issues
+        );
+        if (node.config.rateLimiter?.enabled) {
+          totalMaxRateLimiterQueueDepth += node.config.rateLimiter.maxQueueDepth ?? 128;
+        }
+      } else if (node.kind === "database" || node.kind === "replicated_primary") {
+        validateTokenBucketSemantic(node.config.rateLimiter, `nodes.${String(i)}.config.rateLimiter`, node.id, issues);
+        validateIdempotencySemantic(node.config.idempotency, `nodes.${String(i)}.config.idempotency`, node.id, issues);
+        if (node.config.rateLimiter?.enabled) {
+          totalMaxRateLimiterQueueDepth += node.config.rateLimiter.maxQueueDepth ?? 128;
+        }
+        if (node.config.idempotency?.enabled) {
+          totalMaxIdempotencyEntries += node.config.idempotency.maxEntries;
+        }
+      } else if (node.kind === "message_queue") {
+        if (node.config.deliveryGuarantee === "EXACTLY_ONCE") {
+          issues.push({
+            code: "UNVERIFIED_EXACTLY_ONCE_REJECTED",
+            severity: "error",
+            message: `MessageQueue "${node.id}" rejects EXACTLY_ONCE delivery: PARADOX v0.4.0 explicitly models AT_MOST_ONCE and AT_LEAST_ONCE only`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.deliveryGuarantee`
+          });
+        }
+        checkQuantizableMs(
+          node.config.ackTimeoutMs,
+          HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+          `nodes.${String(i)}.config.ackTimeoutMs`,
+          node.id,
+          issues
+        );
+        checkQuantizableMs(
+          node.config.redeliveryDelayMs,
+          HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+          `nodes.${String(i)}.config.redeliveryDelayMs`,
+          node.id,
+          issues
+        );
+        checkQuantizableMs(
+          node.config.messageTtlMs,
+          HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+          `nodes.${String(i)}.config.messageTtlMs`,
+          node.id,
+          issues
+        );
+        validateTokenBucketSemantic(node.config.rateLimiter, `nodes.${String(i)}.config.rateLimiter`, node.id, issues);
+        validateIdempotencySemantic(node.config.idempotency, `nodes.${String(i)}.config.idempotency`, node.id, issues);
+        totalMaxQueueDepth += node.config.maxQueueDepth;
+        totalMaxDlqDepth += node.config.maxDlqDepth;
+        if (node.config.rateLimiter?.enabled) {
+          totalMaxRateLimiterQueueDepth += node.config.rateLimiter.maxQueueDepth ?? 128;
+        }
+        if (node.config.idempotency?.enabled) {
+          totalMaxIdempotencyEntries += node.config.idempotency.maxEntries;
+        }
+      }
+    }
+
+    const budget = assessAggregateResilienceBudget({
+      totalMaxQueueDepth,
+      totalMaxDlqDepth,
+      totalMaxRateLimiterQueueDepth,
+      totalMaxIdempotencyEntries
+    });
+    if (!budget.withinBudget) {
+      issues.push({
+        code: "RESOURCE_LIMIT_EXCEEDED",
+        severity: "error",
+        message: budget.violations.join("; "),
+        fieldPath: "nodes"
       });
     }
   }
@@ -525,7 +864,7 @@ export function validateExperiment(input: unknown): ValidationResult {
           fieldPath: `nodes.${String(i)}.config.targetId`
         });
       } else {
-        if (target.kind !== "load_balancer" && target.kind !== "app_server") {
+        if (target.kind !== "load_balancer" && target.kind !== "app_server" && target.kind !== "message_queue") {
           issues.push({
             code: "INVALID_CLIENT_TARGET_KIND",
             severity: "error",
@@ -648,14 +987,27 @@ export function validateExperiment(input: unknown): ValidationResult {
           if (
             db.kind !== "database" &&
             db.kind !== "replicated_primary" &&
-            db.kind !== "replicated_replica"
+            db.kind !== "replicated_replica" &&
+            db.kind !== "message_queue"
           ) {
             issues.push({
               code: "INVALID_DOWNSTREAM_TARGET_KIND",
               severity: "error",
-              message: `ApplicationServer "${node.id}" downstream target "${db.id}" must be database, replicated_primary, or replicated_replica, got "${db.kind}"`,
+              message: `ApplicationServer "${node.id}" downstream target "${db.id}" must be database, replicated_primary, replicated_replica, or message_queue, got "${db.kind}"`,
               entityId: node.id,
               fieldPath: `nodes.${String(i)}.config.downstreamTargetId`
+            });
+          } else if (
+            node.config.downstreamQueueTarget === true &&
+            db.kind !== "message_queue" &&
+            node.config.downstreamWriteTargetId === undefined
+          ) {
+            issues.push({
+              code: "INVALID_DOWNSTREAM_TARGET_KIND",
+              severity: "error",
+              message: `ApplicationServer "${node.id}" sets downstreamQueueTarget=true but downstreamTargetId "${db.id}" is "${db.kind}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.downstreamQueueTarget`
             });
           }
           if (!pairSet.has(undirectedPairKey(node.id, db.id))) {
@@ -680,11 +1032,15 @@ export function validateExperiment(input: unknown): ValidationResult {
             fieldPath: `nodes.${String(i)}.config.downstreamWriteTargetId`
           });
         } else {
-          if (writeTarget.kind !== "database" && writeTarget.kind !== "replicated_primary") {
+          if (
+            writeTarget.kind !== "database" &&
+            writeTarget.kind !== "replicated_primary" &&
+            writeTarget.kind !== "message_queue"
+          ) {
             issues.push({
               code: "INVALID_WRITE_TARGET_KIND",
               severity: "error",
-              message: `ApplicationServer "${node.id}" write target "${writeTarget.id}" must be database or replicated_primary, got "${writeTarget.kind}"`,
+              message: `ApplicationServer "${node.id}" write target "${writeTarget.id}" must be database, replicated_primary, or message_queue, got "${writeTarget.kind}"`,
               entityId: node.id,
               fieldPath: `nodes.${String(i)}.config.downstreamWriteTargetId`
             });
@@ -926,6 +1282,64 @@ export function validateExperiment(input: unknown): ValidationResult {
           });
         }
       }
+    } else if (node.kind === "message_queue") {
+      if (node.config.maxQueueDepth > limits.maxQueueDepthPerComponent) {
+        issues.push({
+          code: "QUEUE_LIMIT_EXCEEDED",
+          severity: "error",
+          message: `MessageQueue "${node.id}" maxQueueDepth (${String(node.config.maxQueueDepth)}) exceeds limit (${String(limits.maxQueueDepthPerComponent)})`,
+          entityId: node.id,
+          fieldPath: `nodes.${String(i)}.config.maxQueueDepth`
+        });
+      }
+      const seenConsumers = new Set<string>();
+      for (let cIdx = 0; cIdx < node.config.consumerIds.length; cIdx++) {
+        const consumerId = node.config.consumerIds[cIdx]!;
+        if (seenConsumers.has(consumerId)) {
+          issues.push({
+            code: "DUPLICATE_QUEUE_CONSUMER",
+            severity: "error",
+            message: `MessageQueue "${node.id}" lists duplicate consumer "${consumerId}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.consumerIds.${String(cIdx)}`
+          });
+          continue;
+        }
+        seenConsumers.add(consumerId);
+        const consumerNode = nodeMap.get(consumerId);
+        if (!consumerNode) {
+          issues.push({
+            code: "MISSING_TARGET_NODE",
+            severity: "error",
+            message: `MessageQueue "${node.id}" references missing consumer "${consumerId}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.consumerIds.${String(cIdx)}`
+          });
+        } else {
+          if (
+            consumerNode.kind !== "app_server" &&
+            consumerNode.kind !== "database" &&
+            consumerNode.kind !== "replicated_primary"
+          ) {
+            issues.push({
+              code: "INVALID_QUEUE_CONSUMER_KIND",
+              severity: "error",
+              message: `MessageQueue "${node.id}" consumer "${consumerId}" must be app_server, database, or replicated_primary, got "${consumerNode.kind}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.consumerIds.${String(cIdx)}`
+            });
+          }
+          if (!pairSet.has(undirectedPairKey(node.id, consumerNode.id))) {
+            issues.push({
+              code: "MISSING_LINK_FOR_ROUTE",
+              severity: "error",
+              message: `No bidirectional network link connects MessageQueue "${node.id}" to consumer "${consumerId}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.consumerIds.${String(cIdx)}`
+            });
+          }
+        }
+      }
     }
   }
 
@@ -958,8 +1372,8 @@ export function validateExperiment(input: unknown): ValidationResult {
       });
     }
 
-    const isNodeFault = fault.type === "NODE_CRASH" || fault.type === "NODE_RECOVER";
-    if (isNodeFault) {
+    const faultScope = classifyFaultTargetScope(fault.type);
+    if (faultScope === "node") {
       const targetNode = nodeMap.get(fault.targetId);
       if (!targetNode) {
         issues.push({
@@ -977,8 +1391,75 @@ export function validateExperiment(input: unknown): ValidationResult {
           entityId: fault.id,
           fieldPath: `faults.${String(i)}.targetId`
         });
+      } else if (DISK_FAULT_TYPES.has(fault.type) && !DISK_SUPPORTED_NODE_KINDS.has(targetNode.kind)) {
+        issues.push({
+          code: "INVALID_FAULT_TARGET_KIND",
+          severity: "error",
+          message: `Disk fault "${fault.type}" cannot target node "${targetNode.id}" of kind "${targetNode.kind}"`,
+          entityId: fault.id,
+          fieldPath: `faults.${String(i)}.targetId`
+        });
+      } else if (CLOCK_FAULT_TYPES.has(fault.type) && targetNode.kind === "load_balancer") {
+        issues.push({
+          code: "INVALID_FAULT_TARGET_KIND",
+          severity: "error",
+          message: `Clock fault "${fault.type}" cannot target stateless load_balancer "${targetNode.id}"`,
+          entityId: fault.id,
+          fieldPath: `faults.${String(i)}.targetId`
+        });
       }
-    } else {
+
+      if (fault.type === "CLOCK_SKEW") {
+        try {
+          validateClockSkewParams({ offsetMs: fault.offsetMs, driftPpm: fault.driftPpm });
+        } catch (error) {
+          issues.push({
+            code: "INVALID_FAULT_PARAMS",
+            severity: "error",
+            message: error instanceof Error ? error.message : String(error),
+            entityId: fault.id,
+            fieldPath: `faults.${String(i)}`
+          });
+        }
+        checkQuantizableMs(
+          fault.durationMs,
+          HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+          `faults.${String(i)}.durationMs`,
+          fault.id,
+          issues
+        );
+      } else if (fault.type === "DISK_SLOW_IO") {
+        checkQuantizableMs(
+          fault.addedLatencyMs,
+          HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+          `faults.${String(i)}.addedLatencyMs`,
+          fault.id,
+          issues
+        );
+        checkQuantizableMs(
+          fault.jitterMs,
+          HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+          `faults.${String(i)}.jitterMs`,
+          fault.id,
+          issues
+        );
+        checkQuantizableMs(
+          fault.durationMs,
+          HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+          `faults.${String(i)}.durationMs`,
+          fault.id,
+          issues
+        );
+      } else if (fault.type === "DISK_FAILURE") {
+        checkQuantizableMs(
+          fault.durationMs,
+          HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+          `faults.${String(i)}.durationMs`,
+          fault.id,
+          issues
+        );
+      }
+    } else if (faultScope === "link") {
       if (!linkMap.has(fault.targetId)) {
         issues.push({
           code: "UNKNOWN_FAULT_TARGET",
@@ -997,6 +1478,14 @@ export function validateExperiment(input: unknown): ValidationResult {
           issues
         );
       }
+    } else {
+      issues.push({
+        code: "UNSUPPORTED_FAULT_TYPE",
+        severity: "error",
+        message: `Unsupported fault type "${String(fault.type)}"`,
+        entityId: fault.id,
+        fieldPath: `faults.${String(i)}.type`
+      });
     }
   }
 
@@ -1023,14 +1512,222 @@ export function validateExperiment(input: unknown): ValidationResult {
     prevCmdSeq = cmd.commandSeq;
     prevAfterSeq = cmd.afterSeq;
 
-    const isNodeCmd = cmd.action.kind === "NODE_CRASH" || cmd.action.kind === "NODE_RECOVER";
-    if (isNodeCmd ? !nodeMap.has(cmd.action.targetId) : !linkMap.has(cmd.action.targetId)) {
+    const cmdScope = classifyFaultTargetScope(cmd.action.kind);
+    if (cmdScope === null) {
       issues.push({
-        code: "UNKNOWN_COMMAND_TARGET",
+        code: "UNSUPPORTED_COMMAND_KIND",
         severity: "error",
-        message: `Recorded command ${String(cmd.commandSeq)} references missing target "${cmd.action.targetId}"`,
-        fieldPath: `recordedCommands.${String(i)}.action.targetId`
+        message: `Recorded command ${String(cmd.commandSeq)} has unsupported action kind "${cmd.action.kind}"`,
+        fieldPath: `recordedCommands.${String(i)}.action.kind`
       });
+      continue;
+    }
+
+    if (cmdScope === "node") {
+      const targetNode = nodeMap.get(cmd.action.targetId);
+      if (!targetNode) {
+        issues.push({
+          code: "UNKNOWN_COMMAND_TARGET",
+          severity: "error",
+          message: `Recorded command ${String(cmd.commandSeq)} references missing node "${cmd.action.targetId}"`,
+          fieldPath: `recordedCommands.${String(i)}.action.targetId`
+        });
+      } else if (targetNode.kind === "client") {
+        issues.push({
+          code: "INVALID_COMMAND_TARGET_KIND",
+          severity: "error",
+          message: `Recorded command "${cmd.action.kind}" cannot target Client generator "${targetNode.id}"`,
+          fieldPath: `recordedCommands.${String(i)}.action.targetId`
+        });
+      } else if (DISK_FAULT_TYPES.has(cmd.action.kind) && !DISK_SUPPORTED_NODE_KINDS.has(targetNode.kind)) {
+        issues.push({
+          code: "INVALID_COMMAND_TARGET_KIND",
+          severity: "error",
+          message: `Recorded command "${cmd.action.kind}" cannot target node "${targetNode.id}" of kind "${targetNode.kind}"`,
+          fieldPath: `recordedCommands.${String(i)}.action.targetId`
+        });
+      } else if (CLOCK_FAULT_TYPES.has(cmd.action.kind) && targetNode.kind === "load_balancer") {
+        issues.push({
+          code: "INVALID_COMMAND_TARGET_KIND",
+          severity: "error",
+          message: `Recorded command "${cmd.action.kind}" cannot target stateless load_balancer "${targetNode.id}"`,
+          fieldPath: `recordedCommands.${String(i)}.action.targetId`
+        });
+      }
+
+      const params = cmd.action.params;
+      if (cmd.action.kind === "CLOCK_SKEW") {
+        if (typeof params.offsetMs !== "number" || !Number.isFinite(params.offsetMs)) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} CLOCK_SKEW requires finite offsetMs`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.offsetMs`
+          });
+        } else {
+          try {
+            validateClockSkewParams({
+              offsetMs: params.offsetMs,
+              ...(typeof params.driftPpm === "number" ? { driftPpm: params.driftPpm } : {})
+            });
+          } catch (error) {
+            issues.push({
+              code: "INVALID_COMMAND_PARAMS",
+              severity: "error",
+              message: error instanceof Error ? error.message : String(error),
+              fieldPath: `recordedCommands.${String(i)}.action.params`
+            });
+          }
+        }
+        if (
+          params.durationMs !== undefined &&
+          (typeof params.durationMs !== "number" || !Number.isFinite(params.durationMs) || params.durationMs <= 0)
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} durationMs must be finite > 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.durationMs`
+          });
+        }
+      } else if (cmd.action.kind === "DISK_SLOW_IO") {
+        if (
+          typeof params.addedLatencyMs !== "number" ||
+          !Number.isFinite(params.addedLatencyMs) ||
+          params.addedLatencyMs < 0
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} DISK_SLOW_IO requires finite addedLatencyMs >= 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.addedLatencyMs`
+          });
+        }
+        if (
+          params.jitterMs !== undefined &&
+          (typeof params.jitterMs !== "number" || !Number.isFinite(params.jitterMs) || params.jitterMs < 0)
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} DISK_SLOW_IO jitterMs must be finite >= 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.jitterMs`
+          });
+        }
+        if (params.ioScope !== undefined && params.ioScope !== "WRITES_ONLY" && params.ioScope !== "ALL_IO") {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} DISK_SLOW_IO has invalid ioScope "${String(params.ioScope)}"`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.ioScope`
+          });
+        }
+        if (
+          params.durationMs !== undefined &&
+          (typeof params.durationMs !== "number" || !Number.isFinite(params.durationMs) || params.durationMs <= 0)
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} durationMs must be finite > 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.durationMs`
+          });
+        }
+      } else if (cmd.action.kind === "DISK_FAILURE") {
+        if (params.mode !== undefined && params.mode !== "FAIL_WRITES" && params.mode !== "FAIL_ALL_IO") {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} DISK_FAILURE has invalid mode "${String(params.mode)}"`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.mode`
+          });
+        }
+        if (
+          params.durationMs !== undefined &&
+          (typeof params.durationMs !== "number" || !Number.isFinite(params.durationMs) || params.durationMs <= 0)
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} durationMs must be finite > 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.durationMs`
+          });
+        }
+      }
+    } else {
+      if (!linkMap.has(cmd.action.targetId)) {
+        issues.push({
+          code: "UNKNOWN_COMMAND_TARGET",
+          severity: "error",
+          message: `Recorded command ${String(cmd.commandSeq)} references missing link "${cmd.action.targetId}"`,
+          fieldPath: `recordedCommands.${String(i)}.action.targetId`
+        });
+      }
+      const params = cmd.action.params;
+      if (
+        params.direction !== undefined &&
+        params.direction !== "BOTH" &&
+        params.direction !== "FORWARD" &&
+        params.direction !== "REVERSE"
+      ) {
+        issues.push({
+          code: "INVALID_COMMAND_PARAMS",
+          severity: "error",
+          message: `Recorded command ${String(cmd.commandSeq)} has invalid direction "${String(params.direction)}"`,
+          fieldPath: `recordedCommands.${String(i)}.action.params.direction`
+        });
+      }
+      if (cmd.action.kind === "LINK_LATENCY_SPIKE") {
+        if (
+          typeof params.addedLatencyMs !== "number" ||
+          !Number.isFinite(params.addedLatencyMs) ||
+          params.addedLatencyMs < 0
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} LINK_LATENCY_SPIKE requires finite addedLatencyMs >= 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.addedLatencyMs`
+          });
+        }
+        if (
+          params.durationMs !== undefined &&
+          (typeof params.durationMs !== "number" || !Number.isFinite(params.durationMs) || params.durationMs <= 0)
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} durationMs must be finite > 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.durationMs`
+          });
+        }
+      }
+      if (cmd.action.kind === "LINK_PACKET_LOSS") {
+        if (
+          typeof params.packetLossRate !== "number" ||
+          !Number.isFinite(params.packetLossRate) ||
+          params.packetLossRate < 0 ||
+          params.packetLossRate > 1
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} LINK_PACKET_LOSS requires packetLossRate in [0, 1]`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.packetLossRate`
+          });
+        }
+        if (
+          params.durationMs !== undefined &&
+          (typeof params.durationMs !== "number" || !Number.isFinite(params.durationMs) || params.durationMs <= 0)
+        ) {
+          issues.push({
+            code: "INVALID_COMMAND_PARAMS",
+            severity: "error",
+            message: `Recorded command ${String(cmd.commandSeq)} durationMs must be finite > 0`,
+            fieldPath: `recordedCommands.${String(i)}.action.params.durationMs`
+          });
+        }
+      }
     }
   }
 
