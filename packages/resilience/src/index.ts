@@ -49,6 +49,7 @@ export {
   type ResilienceModelDocEntry
 } from "./model-docs.js";
 export {
+  RESILIENCE_MONITOR_ID,
   ResilienceMonitor,
   type ResilienceCountersSummary,
   type ResilienceMonitorOptions,

@@ -1,5 +1,14 @@
-import { ParadoxError, assertSafeJsonStructure } from "@paradox/core";
+import {
+  ParadoxError,
+  assertSafeJsonStructure,
+  deepCloneJson,
+  type SimulationComponent,
+  type SimulationContext,
+  type SimulationEvent
+} from "@paradox/core";
 import { RESILIENCE_LIMIT_CEILINGS } from "./resource-budgets.js";
+
+export const RESILIENCE_MONITOR_ID = "__paradox_resilience_monitor__" as const;
 
 export interface ResilienceCountersSummary {
   // Logical request conservation & end-to-end client outcome
@@ -69,7 +78,9 @@ export interface ResilienceMonitorOptions {
  * Deterministic cross-component resilience monitor separating logical request completion,
  * transport attempts, broker enqueue acceptance, consumer execution, and bounded duplicate-write auditing.
  */
-export class ResilienceMonitor {
+export class ResilienceMonitor implements SimulationComponent {
+  public readonly id = RESILIENCE_MONITOR_ID;
+  public readonly kind = "resilience_monitor";
   private readonly maxAuditWriteKeys: number;
   private counters: ResilienceCountersSummary;
   private writeAuditCounts = new Map<string, number>();
@@ -148,6 +159,10 @@ export class ResilienceMonitor {
       [key]: this.counters[key] + delta
     };
   }
+
+  public init(_ctx: SimulationContext): void {}
+
+  public onEvent(_event: SimulationEvent, _ctx: SimulationContext): void {}
 
   public recordLogicalRequestStarted(): void {
     this.bump("logicalRequestsStarted");
@@ -329,7 +344,7 @@ export class ResilienceMonitor {
     if (snap.writeAuditEntries.length > this.maxAuditWriteKeys) {
       throw new ParadoxError("SNAPSHOT_INTEGRITY_FAILED", "ResilienceMonitor audit log exceeds cap");
     }
-    this.counters = { ...snap.counters };
+    this.counters = deepCloneJson(snap.counters);
     this.writeAuditCounts = new Map();
     const rawAuditEntries: readonly unknown[] = snap.writeAuditEntries;
     for (const pair of rawAuditEntries) {
