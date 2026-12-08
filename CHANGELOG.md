@@ -8,6 +8,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased — `release/v0.4.0` (Resilience)]
 
+### Added / Changed (`v0.4.0` — Resilience on `release/v0.4.0`, Phase P4.5 Reference Labs `12`–`19`, Verification & Release Hardening)
+- **Eight Curated Resilience Reference Labs (`@paradox/labs`, Schema `"1.2.0"`):**
+  - Linked `@paradox/resilience` offline (`pnpm-lock.yaml`, zero new external dependencies) and implemented labs `12`–`19` (`EXPORT REFERENCE_LABS` expanded `11 -> 19`): `12-resil-queue-backpressure`, `13-resil-retry-storm-backoff`, `14-resil-circuit-breaker-recovery`, `15-resil-rate-limiter-shaping`, `16-resil-clock-skew-anomalies`, `17-resil-disk-failure-durability`, `18-resil-cascading-overload`, and `19-resil-counterfactual-comparison`.
+- **Invariants, Scale Benchmarks, Rolldown Bundle Split & Chromium E2E (`@paradox/labs`, `@paradox/studio`):**
+  - Added `packages/labs/tests/resilience-labs.test.ts` (`12` suites covering behavioral invariants, counterfactual `WorkspaceBundleV2` round-trip, 4-way determinism including live `DISK_FAILURE`+`CLOCK_SKEW` command replay & `3x` restores, `1,200 RPS` adversarial storm containment, and `100k+`-event scale benchmarks at `115,509 events/sec`), updated `worker-parity.test.ts` (`19/19` Node vs `@vitest/web-worker` canonical & trace SHA-256 parity), added `paradox-labs` chunk split in `packages/studio/vite.config.ts` (`12` dist assets, all client chunks `< 500 kB`, `0` `.js.map` files), and extended `packages/studio/e2e/studio.spec.ts` (`18/18` Chromium E2E specs).
+- **Normative Specification, Audits & Synchronized Docs:**
+  - Published [`docs/RESILIENCE_SPEC.md`](./docs/RESILIENCE_SPEC.md) and [`docs/VERIFICATION_REPORT_v0.4.0.md`](./docs/VERIFICATION_REPORT_v0.4.0.md) (empirical snapshot/benchmark/license/bundle metrics), and synchronized `README.md`, `NOTICE`, `CHANGELOG.md`, `docs/*` ahead of maintainer release approval (`42/42` Vitest files / `147/147` tests, `18/18` Chromium E2E).
+
 ### Added / Changed (`v0.4.0` — Resilience on `release/v0.4.0`, Phase P4.4 Studio Resilience & Queue Workbench + Chunking)
 - **Worker Resilience Telemetry & Store Sync (`@paradox/components`, `@paradox/protocols`, `@paradox/studio`):**
   - Added read-only resilience/clock/disk metrics to `getTelemetry().extra` across `ClientWorkloadComponent`, `ApplicationServerComponent`, `DatabaseComponent`, `MessageQueueComponent`, `ReplicatedPrimaryComponent`, and `ReplicatedReplicaComponent`.

@@ -73,6 +73,11 @@ Algorithmic & Academic Reference Attributions
   literature cited in `docs/REPLICATION_CONSISTENCY_SPEC.md` and
   `docs/DECISIONS.md` (Kleppmann 2017; Terry et al., PDIS 1994; Ongaro &
   Ousterhout, USENIX ATC 2014).
+- Distributed Systems Resilience, Queueing, Clock & Fault Models: Based on
+  published literature and technical notes cited in `docs/RESILIENCE_SPEC.md`
+  and `@paradox/resilience` (`RESILIENCE_MODEL_DOCS`) (Kleppmann 2017; Brooker
+  2015 Exponential Backoff And Jitter; Beyer et al. SRE 2016; Nygard 2018;
+  Turner 1986; Helland 2012; Lamport 1978; Zheng et al. OSDI 2014).
 
 --------------------------------------------------------------------------------
 Development & Verification Tooling Notices (Non-Distributed)

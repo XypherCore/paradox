@@ -1,9 +1,9 @@
 # PARADOX — Infrastructure Component & Protocol Model Specifications
 
-**Last Updated:** 2026-12-03  
+**Last Updated:** 2026-12-08  
 **Principle:** Every component explicitly documents **What It Models**, **What It Intentionally Abstracts Away**, **Concurrency/State Semantics**, and **Failure Semantics**. Do not represent abstract component models as commercial database or broker products.
 
-*`v0.2.0` / `v0.3.0` Extensions & Branch Reconfiguration Support:* All 5 core components plus `v0.3.0` replication components support deterministic post-fork parameter mutations (`reconfigureWorkload`, `reconfigure` LB targets, `reconfigureCapacity` with FIFO scale-up backfill and non-destructive capacity scale-down, `reconfigureProcessing`, `reconfigureDirectionParams`, `reconfigureReplicationPolicy`, `reconfigureReadConsistency`, `reconfigureReadSplit`) and safe `onRemoved` causal entity drain (`REMOVED` metrics/downtime freezing + `BRANCH_MUTATION_PACKET_DROPPED` handling in `LinkDirectory.sendOverLink` without fabricating historical state). `ClientWorkloadComponent` additionally maintains per-session replication watermarks (`highestAckedWriteEpoch/Lsn`, `highestCompletedReadEpoch/Lsn`, optional `keySpaceSize`/`sessionCount`/`operationConsistency`), and `ApplicationServerComponent` supports read/write target separation (`downstreamWriteTargetId`, `downstreamReadTargets[]`, `readRoutingPolicy`).
+*`v0.2.0` / `v0.3.0` / `v0.4.0` Extensions & Branch Reconfiguration Support:* All 5 core components plus `v0.3.0` replication components and `v0.4.0` `MessageQueueComponent` support deterministic post-fork parameter mutations (`reconfigureWorkload`, `reconfigure` LB targets, `reconfigureCapacity` with FIFO scale-up backfill and non-destructive capacity scale-down, `reconfigureProcessing`, `reconfigureDirectionParams`, `reconfigureReplicationPolicy`, `reconfigureReadConsistency`, `reconfigureReadSplit`, plus `UPDATE_RETRY_POLICY`, `UPDATE_CIRCUIT_BREAKER`, `UPDATE_RATE_LIMITER`, `UPDATE_QUEUE_CONFIG`, and `UPDATE_IDEMPOTENCY_POLICY`) and safe `onRemoved` causal entity drain (`REMOVED` metrics/downtime freezing + `BRANCH_MUTATION_PACKET_DROPPED` handling in `LinkDirectory.sendOverLink` without fabricating historical or pre-fork retroactive state). `ClientWorkloadComponent` maintains per-session replication watermarks (`highestAckedWriteEpoch/Lsn`, `highestCompletedReadEpoch/Lsn`, optional `keySpaceSize`/`sessionCount`/`operationConsistency`) alongside resilient retry/circuit-breaker/idempotency tracking, and `ApplicationServerComponent` supports read/write target separation (`downstreamWriteTargetId`, `downstreamReadTargets[]`, `readRoutingPolicy`) and queue consumer delivery (`MQ_DELIVER`).
 
 ---
 
@@ -153,14 +153,24 @@ Implemented in full inside `@paradox/protocols` (see detailed behavioral rules, 
 
 ---
 
-## 3. Post-`v0.3.0` Protocol Roadmap (`v0.4.0`–`v0.5.0`)
+## 3. `v0.4.0` Resilience & Queue Models (`@paradox/resilience`, `@paradox/components`, `@paradox/protocols`)
 
-*(Interfaces deferred strictly to corresponding future version branches per [docs/RELEASES.md](./RELEASES.md).)*
+*(Full normative behavioral specification in [docs/RESILIENCE_SPEC.md](./RESILIENCE_SPEC.md) governed by `DEC-029`.)*
 
-- **`v0.4.0` — Resilience & Queues (`@paradox/protocols`):**
-  - `MessageQueueComponent` (bounded FIFO, `ackTimeoutMs`, redelivery attempts, DLQ).
-  - `RetryPolicy` (exponential backoff + seeded full/equal jitter + retry budget).
-  - `CircuitBreaker` (`CLOSED`/`OPEN`/`HALF_OPEN` state machine preventing calls while `OPEN`).
-  - `TokenBucketRateLimiter` (lazy virtual-time token refill).
+- **Shared Layer 1.5 Primitives (`@paradox/resilience`):**
+  - `TokenBucketRateLimiter`: Exact `BigInt` micro-token arithmetic (`refillNumeratorRemainder`) preventing cumulative truncation drift across arbitrary intervals up to `24h`, paired with bounded admission queues enforcing token acquisition strictly prior to execution.
+  - `CircuitBreaker`: Deterministic `CLOSED`/`OPEN`/`HALF_OPEN` state machine with monotonic `generation` probe correlation rejecting obsolete stale outcomes (`CIRCUIT_BREAKER_STALE_OUTCOME_IGNORED`).
+  - `RetryPolicyEngine` & `RetryBudgetTracker`: Logical-request vs transport-attempt separation, isolated PRNG jitter streams (`NONE`/`FULL`/`EQUAL`/`DECORRELATED`), `10`-bucket `O(1)` sliding retry budget, and explicit blocking of non-idempotent/uncertain-timeout retries (`logicalRetriesSuppressedForSafety`) unless explicitly enabled.
+  - `BoundedIdempotencyCache`: Fingerprint-validated composite keys, concurrent `IN_FLIGHT` protection (`COALESCE_WAITERS` or `IDEMPOTENCY_IN_FLIGHT_409`), atomic abort on storage error, `PERSISTENT` vs `VOLATILE` crash durability, and bounded duplicate-write audit LRU disclosing truncation explicitly.
+  - `LocalClockModel` & `DiskIoFaultModel`: Canonical-clock-decoupled `BigInt` node-local skew/drift (`CLOCK_SKEW*`), timer rescheduling, auto-restore precedence, and explicit slow/failing storage faults (`DISK_SLOW_IO*`, `DISK_FAILURE`, `DISK_RECOVER`).
+  - `ResilienceMonitor` & `assertAggregateResilienceBudget`: Disjoint lifecycle metrics (`RESILIENCE_MONITOR_ID`) and workspace-wide aggregate memory ceiling enforcement (`4 MiB`).
+- **`MessageQueueComponent` (`@paradox/components`):** Bounded FIFO broker supporting `AT_MOST_ONCE` and lease-bounded `AT_LEAST_ONCE` (explicitly rejecting unverified `EXACTLY_ONCE`), `ON_ENQUEUE` / `ON_CONSUMER_ACK` modes, unique `deliveryAttemptId` lease correlation, `REJECT_NEW`/`DROP_OLDEST`/`DEAD_LETTER_NEW` overflow, bounded DLQ, high-watermark backpressure, local-clock lease rescheduling, and `IN_MEMORY` vs `DURABLE_LOG` crash/disk settlement behavior.
+
+---
+
+## 4. Post-`v0.4.0` Protocol Roadmap (`v0.5.0`)
+
+*(Interfaces deferred strictly to `release/v0.5.0` per [docs/RELEASES.md](./RELEASES.md).)*
+
 - **`v0.5.0` — Coordination & Consensus (`@paradox/protocols`):**
   - `RaftNodeComponent`: explicit terms, persistent `currentTerm`/`votedFor`/`log[]` preserved across crashes, `RequestVote`/`AppendEntries` RPCs over bidirectional links, Election Safety / Log Matching / Leader Completeness / State Machine Safety property checks. Never misrepresent simplified voting as Raft or Paxos.

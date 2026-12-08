@@ -1,6 +1,6 @@
 # PARADOX — Product Release Charters
 
-**Last Updated:** 2026-12-03  
+**Last Updated:** 2026-12-08  
 This document defines the authoritative release charters across PARADOX's planned version sequence. No version begins implementation until the preceding release gate is approved and its explicit scope, non-goals, dependencies, phases, and release criteria are locked.
 
 ---
@@ -12,8 +12,9 @@ This document defines the authoritative release charters across PARADOX's planne
 | **`v0.0.1`** | `release/v0.0.1` | Internal Milestone | Architecture, specifications, governance, verified dependency/hosting research | Merged & Tagged (`v0.0.1`, `docs-v1`) |
 | **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | Deterministic DES core, 5 core components, directional faults, Studio, local persistence, labs | Merged & Tagged (`v0.1.0` @ `3d284eb`) |
 | **`v0.2.0`** | `release/v0.2.0` | Pre-Release / Feature Release | Checkpoints (`v2`), state restoration, experiment branching (`@paradox/branching`), mutations, comparison | Merged & Tagged (`v0.2.0` @ `497bac3`) |
-| **`v0.3.0`** | `release/v0.3.0` | Feature Release | Primary-replica replication, epoch log recovery, consistency models, Studio workbench & pinned `$0` CI | Complete on `release/v0.3.0` (Phases P3.1–P3.5; Pending Maintainer Approval) |
-| **`v0.4.0`** | `release/v0.4.0` | Feature Release | Message queues, retry/backoff, circuit breakers, rate limiting, clock skew & disk faults | Planned |
+| **`v0.3.0`** | `release/v0.3.0` | Feature Release | Primary-replica replication, epoch log recovery, consistency models, Studio workbench & pinned `$0` CI | Merged & Tagged (`v0.3.0` @ `97a42c0`) |
+| **`v0.3.1`** | `release/v0.3.1` | Maintenance Hotfix | Studio IndexedDB `v3` bijective scoped storage isolation, atomic migration & `schemaVersion` repair | Merged (`8174797`, PR #5) |
+| **`v0.4.0`** | `release/v0.4.0` | Feature Release | `@paradox/resilience`, `MessageQueue`, retries/budgets, circuit breakers, rate limiting, clock skew & disk faults | Complete on `release/v0.4.0` (`P4.1`–`P4.5`; Pending Maintainer Approval) |
 | **`v0.5.0`** | `release/v0.5.0` | Provisional Release | Leader election and verifiable consensus algorithms (Raft/Paxos) | Provisional |
 
 ---
@@ -69,11 +70,11 @@ This document defines the authoritative release charters across PARADOX's planne
 
 ## `v0.4.0` — Advanced Resilience & Extended Faults
 
-- **Branch:** `release/v0.4.0`
-- **Dependencies:** `v0.3.0` merged on `main`.
-- **Scope:** `@paradox/protocols` Wave 2 & Extended Faults: Dedicated `MessageQueue` component (bounded queue, ack timeout/redelivery, dead-letter queue), client/service `Retry` + exponential backoff with deterministic seeded jitter, `CircuitBreaker` (`CLOSED`/`OPEN`/`HALF_OPEN`), `RateLimiter` (token bucket), plus advanced fault models (`CLOCK_SKEW` affecting virtual timestamps/lease checks where explicitly modeled, `DISK_FAILURE` / `STORAGE_IO_DEGRADATION`).
-- **Explicit Non-Goals:** Distributed consensus/leader election (`v0.5.0`), external message broker wire protocols (Kafka/RabbitMQ emulation).
-- **Release Gate Criteria:** Automated safety/liveness checks prove circuit breaker prevents downstream calls while `OPEN`, backoff + jitter mitigates synchronized retry storms, token bucket bounds steady-state throughput, and DLQ captures max-attempt overflows.
+- **Branch:** `release/v0.4.0` (branched off synchronized `main` @ `8174797`)
+- **Dependencies:** `v0.3.0`, Apache-2.0 (`7e1168f`), and `v0.3.1` (`8174797`) merged on `main`.
+- **Scope:** 11th zero-dep package `@paradox/resilience` (`TokenBucketRateLimiter` with exact `BigInt` remainder preservation, generation-aware `CircuitBreaker`, `RetryPolicyEngine` + `RetryBudgetTracker`, `BoundedIdempotencyCache`, `LocalClockModel`, `DiskIoFaultModel`, `ResilienceMonitor`, `assertAggregateResilienceBudget`), `MessageQueueComponent` (`AT_MOST_ONCE`/`AT_LEAST_ONCE`), client/app/database/primary/replica resilience integration, schema `"1.2.0"`, 5 counterfactual resilience branch mutations & `BranchResilienceComparison`, Studio queue/resilience UI & Rolldown bundle split, and `8` deterministic resilience labs (`12`–`19`). See [`docs/RESILIENCE_SPEC.md`](./RESILIENCE_SPEC.md).
+- **Explicit Non-Goals:** Unverified `EXACTLY_ONCE` queue claims, distributed consensus/leader election (`v0.5.0`), external message broker wire protocols (Kafka/RabbitMQ emulation), cloud DBs, auth, or paid infra.
+- **Release Gate Criteria:** Zero canonical-hash drift on `"1.0.0"`/`"1.1.0"`, all invariant/adversarial/scale checks (`12`–`19`), `19/19` Node vs Web Worker parity, Playwright Chromium E2E (`18/18`), clean offline `--frozen-lockfile` CI gates, and maintainer merge approval.
 
 ---
 
