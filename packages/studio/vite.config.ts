@@ -74,8 +74,12 @@ export default defineConfig({
               test: /[/\\]node_modules[/\\]zod[/\\]/
             },
             {
+              name: "paradox-labs",
+              test: /[/\\]packages[/\\]labs[/\\]/
+            },
+            {
               name: "paradox-engine",
-              test: /[/\\]packages[/\\](core|trace|metrics|faults|resilience|components|protocols|schema|branching|labs)[/\\]/
+              test: /[/\\]packages[/\\](core|trace|metrics|faults|resilience|components|protocols|schema|branching)[/\\]/
             }
           ]
         }

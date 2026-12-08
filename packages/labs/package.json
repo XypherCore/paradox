@@ -23,6 +23,7 @@
     "@paradox/faults": "workspace:*",
     "@paradox/metrics": "workspace:*",
     "@paradox/protocols": "workspace:*",
+    "@paradox/resilience": "workspace:*",
     "@paradox/schema": "workspace:*",
     "@paradox/trace": "workspace:*"
   }
