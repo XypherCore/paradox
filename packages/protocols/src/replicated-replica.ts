@@ -291,7 +291,14 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
         duplicateEntriesIgnored: this.duplicateEntriesIgnored,
         staleMessagesRejected: this.staleMessagesRejected,
         divergentTailsTruncated: this.divergentTailsTruncated,
-        pendingConsistencyWaiters: this.pendingWaiters.size
+        pendingConsistencyWaiters: this.pendingWaiters.size,
+        ...(this.localClockUsed && this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {}),
+        ...(this.diskModelUsed && this.diskModel
+          ? {
+              diskFailureMode: this.diskModel.getFailureMode(),
+              diskSlowActive: this.diskModel.isSlowActive()
+            }
+          : {})
       }
     };
   }

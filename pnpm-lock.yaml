@@ -391,6 +391,9 @@ importers:
       '@paradox/protocols':
         specifier: workspace:*
         version: link:../protocols
+      '@paradox/resilience':
+        specifier: workspace:*
+        version: link:../resilience
       '@paradox/schema':
         specifier: workspace:*
         version: link:../schema

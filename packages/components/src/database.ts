@@ -223,11 +223,20 @@ export class DatabaseComponent implements SimulationComponent {
         ...(this.rateLimiter
           ? {
               rateLimiterTokens: this.rateLimiter.getRemainingTokens(),
-              rateLimiterWaitQueue: this.rateLimiter.getQueueLength()
+              rateLimiterWaitQueue: this.rateLimiter.getQueueLength(),
+              rateLimiterRejected: this.rateLimiter.getRejectedCount()
             }
           : {}),
         ...(this.idempotencyCache
-          ? { idempotencyEntries: this.idempotencyCache.getStats().entriesCount }
+          ? (() => {
+              const idStats = this.idempotencyCache.getStats();
+              return {
+                idempotencyEntries: idStats.entriesCount,
+                idempotencyReplaysServed: idStats.replaysServed,
+                idempotencyEvictions: idStats.evictions,
+                idempotencyConflicts: idStats.fingerprintConflicts
+              };
+            })()
           : {}),
         ...(this.localClockUsed && this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {}),
         ...(this.diskModelUsed && this.diskModel

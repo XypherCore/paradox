@@ -406,9 +406,12 @@ export class ClientWorkloadComponent implements SimulationComponent {
         ...(this.circuitBreaker
           ? {
               circuitBreakerState: this.circuitBreaker.getState(),
-              circuitBreakerGeneration: this.circuitBreaker.getGeneration()
+              circuitBreakerGeneration: this.circuitBreaker.getGeneration(),
+              circuitBreakerFailureRate: this.circuitBreaker.getFailureRate(),
+              circuitBreakerRejections: this.circuitBreaker.getRejectionsCount()
             }
-          : {})
+          : {}),
+        ...(this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {})
       }
     };
   }

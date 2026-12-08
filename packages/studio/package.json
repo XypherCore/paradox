@@ -18,6 +18,7 @@
     "@paradox/labs": "workspace:*",
     "@paradox/metrics": "workspace:*",
     "@paradox/protocols": "workspace:*",
+    "@paradox/resilience": "workspace:*",
     "@paradox/schema": "workspace:*",
     "@paradox/trace": "workspace:*",
     "@tanstack/react-virtual": "3.14.29",

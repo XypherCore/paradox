@@ -316,13 +316,16 @@ export class ApplicationServerComponent implements SimulationComponent {
         ...(this.rateLimiter
           ? {
               rateLimiterTokens: this.rateLimiter.getRemainingTokens(),
-              rateLimiterWaitQueue: this.rateLimiter.getQueueLength()
+              rateLimiterWaitQueue: this.rateLimiter.getQueueLength(),
+              rateLimiterRejected: this.rateLimiter.getRejectedCount()
             }
           : {}),
         ...(this.downstreamCircuitBreaker
           ? {
               circuitBreakerState: this.downstreamCircuitBreaker.getState(),
-              circuitBreakerGeneration: this.downstreamCircuitBreaker.getGeneration()
+              circuitBreakerGeneration: this.downstreamCircuitBreaker.getGeneration(),
+              circuitBreakerFailureRate: this.downstreamCircuitBreaker.getFailureRate(),
+              circuitBreakerRejections: this.downstreamCircuitBreaker.getRejectionsCount()
             }
           : {}),
         ...(this.localClockUsed && this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {})

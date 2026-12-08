@@ -326,6 +326,28 @@ export class MessageQueueComponent implements SimulationComponent {
         backpressureActive: this.backpressureActive,
         durabilityMode: this.durabilityMode,
         deliveryGuarantee: this.deliveryGuarantee,
+        producerAckMode: this.producerAckMode,
+        overflowPolicy: this.overflowPolicy,
+        dlqDroppedCount: this.dlqDroppedCount,
+        messagesLostOnCrash: this.messagesLostOnCrash,
+        ...(this.rateLimiter
+          ? {
+              rateLimiterTokens: this.rateLimiter.getRemainingTokens(),
+              rateLimiterWaitQueue: this.rateLimiter.getQueueLength(),
+              rateLimiterRejected: this.rateLimiter.getRejectedCount()
+            }
+          : {}),
+        ...(this.idempotencyCache
+          ? (() => {
+              const idStats = this.idempotencyCache.getStats();
+              return {
+                idempotencyEntries: idStats.entriesCount,
+                idempotencyReplaysServed: idStats.replaysServed,
+                idempotencyEvictions: idStats.evictions,
+                idempotencyConflicts: idStats.fingerprintConflicts
+              };
+            })()
+          : {}),
         clockOffsetMs: this.localClock.getOffsetMs(),
         diskFailureMode: this.diskModel.getFailureMode(),
         diskSlowActive: this.diskModel.isSlowActive()

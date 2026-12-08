@@ -451,7 +451,32 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         standbyAckStage: this.standbyAckStage,
         pendingWriteAcks: this.pendingWriteAcks.size,
         maxLagEntries,
-        replicas: progresses
+        replicas: progresses,
+        ...(this.rateLimiter
+          ? {
+              rateLimiterTokens: this.rateLimiter.getRemainingTokens(),
+              rateLimiterWaitQueue: this.rateLimiter.getQueueLength(),
+              rateLimiterRejected: this.rateLimiter.getRejectedCount()
+            }
+          : {}),
+        ...(this.idempotencyCache
+          ? (() => {
+              const idStats = this.idempotencyCache.getStats();
+              return {
+                idempotencyEntries: idStats.entriesCount,
+                idempotencyReplaysServed: idStats.replaysServed,
+                idempotencyEvictions: idStats.evictions,
+                idempotencyConflicts: idStats.fingerprintConflicts
+              };
+            })()
+          : {}),
+        ...(this.localClockUsed && this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {}),
+        ...(this.diskModelUsed && this.diskModel
+          ? {
+              diskFailureMode: this.diskModel.getFailureMode(),
+              diskSlowActive: this.diskModel.isSlowActive()
+            }
+          : {})
       }
     };
   }
