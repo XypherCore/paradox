@@ -12,7 +12,9 @@ import { LAB_DB_SATURATION_CASCADE, LAB_HEALTHY_THREE_TIER } from "@paradox/labs
 import {
   EXPERIMENT_SCHEMA_VERSION,
   EXPERIMENT_SCHEMA_VERSION_1_1,
+  EXPERIMENT_SCHEMA_VERSION_1_2,
   REPLICATION_ENGINE_COMPATIBILITY,
+  RESILIENCE_ENGINE_COMPATIBILITY,
   type ExperimentDefinitionV1
 } from "@paradox/schema";
 import { createStudioStore } from "../src/state/studio-store.js";
@@ -1206,5 +1208,74 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
         err instanceof StudioStorageError && err.message.includes("cannot be recovered by v0.3.1")
     );
     expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(3);
+  });
+
+  it("upgrades IDLE drafts to schema 1.2.0 when adding message_queue or resilience policies and cleans consumerIds on node deletion", () => {
+    const repo = new IndexedDbExperimentRepository(createMultiStoreFakeIdbFactory().factory);
+    const store = createStudioStore({ repository: repo });
+
+    // Adding MessageQueue auto-upgrades schemaVersion to 1.2.0 with resilience compatibility range
+    expect(store.getState().addNode("message_queue", { x: 420, y: 200 }).ok).toBe(true);
+    expect(store.getState().draftExperiment.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_2);
+    expect(store.getState().draftExperiment.engineCompatibility).toBe(RESILIENCE_ENGINE_COMPATIBILITY);
+
+    // Add a second consumer app server and attach both to message_queue consumerIds
+    expect(store.getState().addNode("app_server", { x: 600, y: 200 }).ok).toBe(true);
+    const secondApp = store
+      .getState()
+      .draftExperiment.nodes.filter((n) => n.kind === "app_server")
+      .at(-1)!;
+    const mqNode = store.getState().draftExperiment.nodes.find((n) => n.kind === "message_queue")!;
+    const dbNode = store.getState().draftExperiment.nodes.find((n) => n.kind === "database")!;
+    expect(
+      store.getState().updateNode(mqNode.id, (n) =>
+        n.kind === "message_queue"
+          ? {
+              ...n,
+              config: {
+                ...n.config,
+                consumerIds: [dbNode.id, secondApp.id]
+              }
+            }
+          : n
+      ).ok
+    ).toBe(true);
+
+    // Deleting second consumer cleans its ID from message_queue consumerIds while retaining dbNode.id
+    expect(store.getState().deleteNode(secondApp.id).ok).toBe(true);
+    const mqAfterDelete = store
+      .getState()
+      .draftExperiment.nodes.find((n) => n.id === mqNode.id);
+    expect(mqAfterDelete?.kind === "message_queue" ? mqAfterDelete.config.consumerIds : []).toEqual([
+      dbNode.id
+    ]);
+
+    // Enabling retryPolicy on a 1.0.0 client node also auto-upgrades draft to 1.2.0
+    const plainStore = createStudioStore({ repository: repo });
+    expect(plainStore.getState().draftExperiment.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION);
+    const clientNode = plainStore.getState().draftExperiment.nodes.find((n) => n.kind === "client")!;
+    expect(
+      plainStore.getState().updateNode(clientNode.id, (n) =>
+        n.kind === "client"
+          ? {
+              ...n,
+              config: {
+                ...n.config,
+                retryPolicy: {
+                  maxAttempts: 3,
+                  backoffStrategy: "EXPONENTIAL",
+                  baseBackoffMs: 25,
+                  maxBackoffMs: 200,
+                  jitterMode: "FULL"
+                }
+              }
+            }
+          : n
+      ).ok
+    ).toBe(true);
+    expect(plainStore.getState().draftExperiment.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_2);
+    expect(plainStore.getState().draftExperiment.engineCompatibility).toBe(
+      RESILIENCE_ENGINE_COMPATIBILITY
+    );
   });
 });

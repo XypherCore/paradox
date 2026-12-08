@@ -1,7 +1,7 @@
 # PARADOX — System Architecture Specification
 
 **Last Updated:** 2026-12-08  
-**Baseline Status:** `v0.3.1` Merged (`main` @ `8174797`) · `v0.4.0` Phase `P4.3` Complete on `release/v0.4.0`
+**Baseline Status:** `v0.3.1` Merged (`main` @ `8174797`) · `v0.4.0` Phase `P4.4` Complete on `release/v0.4.0`
 
 ---
 
@@ -72,7 +72,7 @@ flowchart TD
 
 ## 2. Monorepo Package DAG (`11` Packages — Acyclic)
 
-### Active `v0.4.0` (Phase `P4.3`) Workspace Packages
+### Active `v0.4.0` (Phase `P4.4`) Workspace Packages
 | Package | Internal Dependencies | External Runtime Dependencies | Responsibility |
 | :--- | :--- | :--- | :--- |
 | **`@paradox/core`** | *(none)* | *(none)* | Virtual clock, indexed binary min-heap, SFC32 PRNG, `canonicalStringify`/`sha256Hex`/`IncrementalSha256`, engine loop, snapshots, error types |
@@ -85,10 +85,10 @@ flowchart TD
 | **`@paradox/schema`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/resilience`, `@paradox/components`, `@paradox/protocols` | `zod` | Versioned JSON schema (`"1.0.0"` / `"1.1.0"` / `"1.2.0"`), security sanitization, semantic topology/fault/command/aggregate-budget validation, shared hydrator & conditional `ResilienceMonitor` |
 | **`@paradox/branching`** *(v0.2.0+)* | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/resilience`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema` | `zod` | `CheckpointManager`, `BranchManager`, immutable trace segments, allowlisted mutations (`19` kinds including resilience policies & `MessageQueue`), cooperative sliced comparative analytics (`BranchReplicationComparison` & `BranchResilienceComparison`) |
 | **`@paradox/labs`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching` | *(none)* | `11` deterministic reference experiments (`01`–`04` core, `05`–`11` replication & Divergence; `12`–`19` resilience in `P4.5`) |
-| **`@paradox/studio`** | `@paradox/core`..`@paradox/labs` | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB `v3` scoped adapter, React Flow canvas, inspectors, replication & branching workbench (`P4.4` adds queue/resilience UI) |
+| **`@paradox/studio`** | `@paradox/core`..`@paradox/labs` | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB `v3` scoped adapter, React Flow canvas, inspectors, replication, resilience/queue UI & charts, branching workbench, Rolldown split bundles |
 
-### Capabilities Deferred to `P4.4`–`P4.5` & `v0.5.0`
-- `v0.4.0` `P4.4`–`P4.5`: Studio queue/resilience UI & worker telemetry (`P4.4`) and reference labs `12`–`19` (`P4.5`).
+### Capabilities Deferred to `P4.5` & `v0.5.0`
+- `v0.4.0` `P4.5`: Eight curated resilience reference labs (`12`–`19`), full scale benchmarks, and release verification.
 - `v0.5.0`: Raft leader election & verifiable consensus.
 
 *Note on DAG cleanliness:* Keeping `@paradox/core` at Layer 0 with zero workspace or npm dependencies ensures the core simulation kernel can run in any ECMAScript runtime and prepares cleanly for potential future open-core extraction without touching UI dependencies.

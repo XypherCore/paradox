@@ -43,6 +43,10 @@ function strExtra(extra: Readonly<Record<string, unknown>> | undefined, key: str
   return typeof val === "string" && val.length > 0 ? val : null;
 }
 
+function boolExtra(extra: Readonly<Record<string, unknown>> | undefined, key: string): boolean {
+  return extra?.[key] === true;
+}
+
 export const InfrastructureNode = memo(function InfrastructureNode({ data, selected }: NodeProps<InfraFlowNode>) {
   const { nodeDef, telemetry, hasErrorIssue, isMutated, replicaLagEntries, hasConsistencyViolation } = data;
   const availability = telemetry?.availability ?? "HEALTHY";
@@ -82,6 +86,35 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
     strExtra(extra, "defaultReadConsistency") ??
     (nodeDef.kind === "replicated_replica" ? nodeDef.config.defaultReadConsistency : null);
 
+  const mqDlqDepth = numExtra(extra, "dlqDepth") ?? 0;
+  const mqBackpressure = boolExtra(extra, "backpressureActive");
+  const mqGuarantee =
+    strExtra(extra, "deliveryGuarantee") ??
+    (nodeDef.kind === "message_queue" ? nodeDef.config.deliveryGuarantee : null);
+  const mqDurability =
+    strExtra(extra, "durabilityMode") ??
+    (nodeDef.kind === "message_queue" ? nodeDef.config.durabilityMode : null);
+
+  const breakerState = strExtra(extra, "circuitBreakerState");
+  const rateLimiterRejected = numExtra(extra, "rateLimiterRejected");
+  const clockOffsetMs = numExtra(extra, "clockOffsetMs");
+  const diskFailureMode = strExtra(extra, "diskFailureMode");
+  const diskSlowActive = boolExtra(extra, "diskSlowActive");
+  const hasDiskFailure = diskFailureMode !== null && diskFailureMode !== "NONE";
+  const hasClockSkew = clockOffsetMs !== null && Math.abs(clockOffsetMs) >= 0.01;
+  const hasResilienceAlert =
+    breakerState === "OPEN" || hasDiskFailure || mqBackpressure;
+  if (!isCrashed && !hasConsistencyViolation && hasResilienceAlert) {
+    cardClass += " rf-infra-node-repl-alert";
+  }
+  const hasAnyResiliencePill =
+    breakerState !== null ||
+    (rateLimiterRejected !== null && rateLimiterRejected > 0) ||
+    hasClockSkew ||
+    hasDiskFailure ||
+    diskSlowActive ||
+    mqBackpressure;
+
   return (
     <div className={cardClass}>
       <Handle type="target" position={Position.Left} />
@@ -100,16 +133,28 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
         {nodeDef.id}
         {nodeDef.kind === "replicated_primary" && primaryMode ? ` · ${primaryMode}` : ""}
         {nodeDef.kind === "replicated_replica" && replicaConsistency ? ` · ${replicaConsistency}` : ""}
+        {nodeDef.kind === "message_queue" && mqGuarantee ? ` · ${mqGuarantee}` : ""}
       </div>
 
       <div className="rf-infra-node-metrics mono">
         <span>
-          Slots: {activeSlots}/{maxSlots > 0 ? maxSlots : "-"}
+          {nodeDef.kind === "message_queue" ? "InFlight" : "Slots"}: {activeSlots}/
+          {maxSlots > 0 ? maxSlots : "-"}
         </span>
         <span>
-          Queue: {queueDepth}/{maxQueueDepth > 0 ? maxQueueDepth : "-"}
+          {nodeDef.kind === "message_queue" ? "Depth" : "Queue"}: {queueDepth}/
+          {maxQueueDepth > 0 ? maxQueueDepth : "-"}
         </span>
       </div>
+
+      {nodeDef.kind === "message_queue" && (
+        <div className="rf-infra-node-repl mono">
+          <span>{mqDurability ?? "IN_MEMORY"}</span>
+          <span className={mqDlqDepth > 0 || mqBackpressure ? "text-warn-soft" : undefined}>
+            DLQ:{mqDlqDepth}
+          </span>
+        </div>
+      )}
 
       {nodeDef.kind === "replicated_primary" && (
         <div className="rf-infra-node-repl mono">
@@ -132,6 +177,39 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
             Lag:{replicaLagEntries ?? 0}
             {(replicaOooCount ?? 0) > 0 ? ` · OOO:${String(replicaOooCount)}` : ""}
           </span>
+        </div>
+      )}
+
+      {hasAnyResiliencePill && (
+        <div className="rf-infra-node-pills mono">
+          {breakerState !== null && (
+            <span
+              className={
+                breakerState === "OPEN"
+                  ? "badge badge-error badge-pill-sm"
+                  : breakerState === "HALF_OPEN"
+                    ? "badge badge-warn badge-pill-sm"
+                    : "badge badge-pill-sm"
+              }
+            >
+              CB:{breakerState === "HALF_OPEN" ? "HALF" : breakerState}
+            </span>
+          )}
+          {rateLimiterRejected !== null && rateLimiterRejected > 0 && (
+            <span className="badge badge-warn badge-pill-sm">RL:-{rateLimiterRejected}</span>
+          )}
+          {hasClockSkew && clockOffsetMs !== null && (
+            <span className="badge badge-warn badge-pill-sm">
+              SKEW:{clockOffsetMs > 0 ? `+${String(Math.round(clockOffsetMs))}` : String(Math.round(clockOffsetMs))}ms
+            </span>
+          )}
+          {hasDiskFailure && (
+            <span className="badge badge-error badge-pill-sm">
+              DISK:{diskFailureMode === "FAIL_ALL_IO" ? "FAIL_ALL" : "FAIL_WR"}
+            </span>
+          )}
+          {diskSlowActive && <span className="badge badge-warn badge-pill-sm">DISK:SLOW</span>}
+          {mqBackpressure && <span className="badge badge-warn badge-pill-sm">BACKPRESSURE</span>}
         </div>
       )}
 

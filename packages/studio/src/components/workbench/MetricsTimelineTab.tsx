@@ -160,6 +160,8 @@ export function MetricsTimelineTab() {
   const metrics = useStudioStore((s) => s.metrics);
   const replicationSummary = useStudioStore((s) => s.replicationSummary);
   const replicationTimeSeries = useStudioStore((s) => s.replicationTimeSeries);
+  const resilienceSummary = useStudioStore((s) => s.resilienceSummary);
+  const resilienceTimeSeries = useStudioStore((s) => s.resilienceTimeSeries);
   const faultMarkers = useStudioStore((s) => s.faultMarkers);
   const checkpoints = useStudioStore((s) => s.checkpoints);
   const activeBranchId = useStudioStore((s) => s.activeBranchId);
@@ -167,6 +169,7 @@ export function MetricsTimelineTab() {
   const branchCheckpoints = checkpoints.filter((c) => c.branchId === activeBranchId);
   const points = metrics?.timeSeries ?? [];
   const showReplicationCharts = replicationSummary !== null || replicationTimeSeries.length > 0;
+  const showResilienceCharts = resilienceSummary !== null || resilienceTimeSeries.length > 0;
 
   return (
     <div className="charts-scroll">
@@ -247,6 +250,64 @@ export function MetricsTimelineTab() {
                 { label: "Enforced Violations", color: "#ef4444", accessor: (p) => p.totalViolations },
                 { label: "Expected Stale", color: "#f59e0b", accessor: (p) => p.expectedStaleReads },
                 { label: "Acked Lost", color: "#f43f5e", accessor: (p) => p.ackedWritesLost }
+              ]}
+            />
+          </>
+        )}
+
+        {showResilienceCharts && (
+          <>
+            <SvgMetricChart
+              title="Transport Attempts & Retries"
+              unit="count"
+              points={resilienceTimeSeries}
+              faultMarkers={faultMarkers}
+              checkpointMarkers={branchCheckpoints}
+              series={[
+                {
+                  label: "Total Attempts",
+                  color: "#38bdf8",
+                  accessor: (p) => p.totalTransportAttempts
+                },
+                {
+                  label: "Retry Attempts",
+                  color: "#f59e0b",
+                  accessor: (p) => p.retryAttemptsSent
+                }
+              ]}
+            />
+
+            <SvgMetricChart
+              title="Resilience Drops & Queue Depth"
+              unit="count"
+              points={resilienceTimeSeries}
+              faultMarkers={faultMarkers}
+              checkpointMarkers={branchCheckpoints}
+              series={[
+                { label: "Queue Depth", color: "#818cf8", accessor: (p) => p.queueDepthTotal },
+                { label: "DLQ Moved", color: "#f43f5e", accessor: (p) => p.dlqMovedTotal },
+                { label: "RL 429", color: "#fb923c", accessor: (p) => p.rateLimitRejected },
+                { label: "CB Rej", color: "#ef4444", accessor: (p) => p.circuitBreakerRejections }
+              ]}
+            />
+
+            <SvgMetricChart
+              title="Clock & Disk Fault Signals"
+              unit="count"
+              points={resilienceTimeSeries}
+              faultMarkers={faultMarkers}
+              checkpointMarkers={branchCheckpoints}
+              series={[
+                {
+                  label: "Skew Anomalies",
+                  color: "#facc15",
+                  accessor: (p) => p.clockSkewAnomalies
+                },
+                {
+                  label: "Disk IO Errors",
+                  color: "#fb7185",
+                  accessor: (p) => p.diskIoErrors
+                }
               ]}
             />
           </>

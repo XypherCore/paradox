@@ -32,6 +32,16 @@ function packetColor(kind: string, direction: "FORWARD" | "REVERSE"): string {
     case "REPL_FORWARD_READ":
     case "REPL_FORWARD_RESP":
       return "#f472b6";
+    case "MQ_ENQUEUE":
+      return "#818cf8";
+    case "MQ_ENQUEUE_ACK":
+      return "#60a5fa";
+    case "MQ_DELIVER":
+      return "#a855f7";
+    case "MQ_ACK":
+      return "#34d399";
+    case "MQ_NACK":
+      return "#fb7185";
     default:
       return direction === "FORWARD" ? "#38bdf8" : "#22c55e";
   }

@@ -579,6 +579,153 @@ function ComparisonReportView({
         </section>
       )}
 
+      {report.resilience && (
+        <section className="item-card" data-testid="compare-resilience-section">
+          <h3 className="item-card-title">Resilience &amp; Fault Tolerance Comparison</h3>
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Resilience counterfactual comparison"
+            className="table-wrapper"
+          >
+            <table className="kv-table compare-table">
+              <thead>
+                <tr>
+                  <th scope="col">Metric</th>
+                  <th scope="col">{branchNameA} (A)</th>
+                  <th scope="col">{branchNameB} (B)</th>
+                  <th scope="col">Delta (B - A)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Logical Requests Succeeded</th>
+                  <td>{report.resilience.branchA?.logicalRequestsSucceeded ?? "-"}</td>
+                  <td>{report.resilience.branchB?.logicalRequestsSucceeded ?? "-"}</td>
+                  <td className={deltaToneClass(report.resilience.deltas.logicalRequestsSucceededDelta, false)}>
+                    {formatDelta(report.resilience.deltas.logicalRequestsSucceededDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Logical Requests Failed</th>
+                  <td>{report.resilience.branchA?.logicalRequestsFailed ?? "-"}</td>
+                  <td>{report.resilience.branchB?.logicalRequestsFailed ?? "-"}</td>
+                  <td className={deltaToneClass(report.resilience.deltas.logicalRequestsFailedDelta, true)}>
+                    {formatDelta(report.resilience.deltas.logicalRequestsFailedDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Total Transport Attempts</th>
+                  <td>{report.resilience.branchA?.totalTransportAttempts ?? "-"}</td>
+                  <td>{report.resilience.branchB?.totalTransportAttempts ?? "-"}</td>
+                  <td className={deltaToneClass(report.resilience.deltas.totalTransportAttemptsDelta, true)}>
+                    {formatDelta(report.resilience.deltas.totalTransportAttemptsDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Retry Attempts Sent</th>
+                  <td>{report.resilience.branchA?.retryAttemptsSent ?? "-"}</td>
+                  <td>{report.resilience.branchB?.retryAttemptsSent ?? "-"}</td>
+                  <td className={deltaToneClass(report.resilience.deltas.retryAttemptsSentDelta, true)}>
+                    {formatDelta(report.resilience.deltas.retryAttemptsSentDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Attempt Amplification (x)</th>
+                  <td>
+                    {report.resilience.deltas.attemptAmplificationA !== null
+                      ? `${report.resilience.deltas.attemptAmplificationA.toFixed(2)}x`
+                      : "-"}
+                  </td>
+                  <td>
+                    {report.resilience.deltas.attemptAmplificationB !== null
+                      ? `${report.resilience.deltas.attemptAmplificationB.toFixed(2)}x`
+                      : "-"}
+                  </td>
+                  <td className={deltaToneClass(report.resilience.deltas.attemptAmplificationDelta, true)}>
+                    {formatDelta(report.resilience.deltas.attemptAmplificationDelta, 2)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Retries Suppressed by Budget</th>
+                  <td>{report.resilience.branchA?.retriesSuppressedByBudget ?? "-"}</td>
+                  <td>{report.resilience.branchB?.retriesSuppressedByBudget ?? "-"}</td>
+                  <td>{formatDelta(report.resilience.deltas.retriesSuppressedByBudgetDelta, 0)}</td>
+                </tr>
+                <tr>
+                  <th scope="row">Broker Accepted / Full Rejected</th>
+                  <td>
+                    {report.resilience.branchA
+                      ? `${String(report.resilience.branchA.brokerAccepted)} / ${String(report.resilience.branchA.brokerRejectedFull)}`
+                      : "-"}
+                  </td>
+                  <td>
+                    {report.resilience.branchB
+                      ? `${String(report.resilience.branchB.brokerAccepted)} / ${String(report.resilience.branchB.brokerRejectedFull)}`
+                      : "-"}
+                  </td>
+                  <td className={deltaToneClass(report.resilience.deltas.brokerRejectedFullDelta, true)}>
+                    Full {formatDelta(report.resilience.deltas.brokerRejectedFullDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Dead-Lettered Total</th>
+                  <td>{report.resilience.branchA?.dlqMovedTotal ?? "-"}</td>
+                  <td>{report.resilience.branchB?.dlqMovedTotal ?? "-"}</td>
+                  <td className={deltaToneClass(report.resilience.deltas.dlqMovedTotalDelta, true)}>
+                    {formatDelta(report.resilience.deltas.dlqMovedTotalDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Duplicate Mutations Executed</th>
+                  <td>{report.resilience.branchA?.duplicateMutationsExecuted ?? "-"}</td>
+                  <td>{report.resilience.branchB?.duplicateMutationsExecuted ?? "-"}</td>
+                  <td className={deltaToneClass(report.resilience.deltas.duplicateMutationsExecutedDelta, true)}>
+                    {formatDelta(report.resilience.deltas.duplicateMutationsExecutedDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Idempotent Replays Served</th>
+                  <td>{report.resilience.branchA?.idempotentReplaysServed ?? "-"}</td>
+                  <td>{report.resilience.branchB?.idempotentReplaysServed ?? "-"}</td>
+                  <td className={deltaToneClass(report.resilience.deltas.idempotentReplaysServedDelta, false)}>
+                    {formatDelta(report.resilience.deltas.idempotentReplaysServedDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Circuit Breaker Rejections</th>
+                  <td>{report.resilience.branchA?.circuitBreakerRejections ?? "-"}</td>
+                  <td>{report.resilience.branchB?.circuitBreakerRejections ?? "-"}</td>
+                  <td>{formatDelta(report.resilience.deltas.circuitBreakerRejectionsDelta, 0)}</td>
+                </tr>
+                <tr>
+                  <th scope="row">Rate Limit Rejections (429)</th>
+                  <td>{report.resilience.branchA?.rateLimitRejected ?? "-"}</td>
+                  <td>{report.resilience.branchB?.rateLimitRejected ?? "-"}</td>
+                  <td>{formatDelta(report.resilience.deltas.rateLimitRejectedDelta, 0)}</td>
+                </tr>
+                <tr>
+                  <th scope="row">Clock Skew Anomalies</th>
+                  <td>{report.resilience.branchA?.clockSkewAnomalies ?? "-"}</td>
+                  <td>{report.resilience.branchB?.clockSkewAnomalies ?? "-"}</td>
+                  <td className={deltaToneClass(report.resilience.deltas.clockSkewAnomaliesDelta, true)}>
+                    {formatDelta(report.resilience.deltas.clockSkewAnomaliesDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Disk I/O Errors</th>
+                  <td>{report.resilience.branchA?.diskIoErrors ?? "-"}</td>
+                  <td>{report.resilience.branchB?.diskIoErrors ?? "-"}</td>
+                  <td className={deltaToneClass(report.resilience.deltas.diskIoErrorsDelta, true)}>
+                    {formatDelta(report.resilience.deltas.diskIoErrorsDelta, 0)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {d.componentDeltas.length > 0 && (
         <table className="kv-table compare-table" data-testid="compare-component-deltas-table">
           <thead>

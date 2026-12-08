@@ -1,7 +1,43 @@
 import { useState } from "react";
 import type { FaultDirection, LiveFaultInput } from "@paradox/faults";
+import {
+  MAX_CLOCK_DRIFT_PPM,
+  MAX_CLOCK_OFFSET_MS,
+  MIN_CLOCK_DRIFT_PPM,
+  MIN_CLOCK_OFFSET_MS,
+  type DiskIoScope
+} from "@paradox/resilience";
 import { selectEffectiveExperiment, useStudioStore } from "../../state/studio-store.js";
 import { formatSimTimeMs } from "../../state/topology-templates.js";
+
+type NodeFaultAction =
+  | "NODE_CRASH"
+  | "NODE_RECOVER"
+  | "CLOCK_SKEW"
+  | "CLOCK_SKEW_RESET"
+  | "DISK_SLOW_IO"
+  | "DISK_SLOW_IO_RESTORE"
+  | "DISK_FAILURE"
+  | "DISK_RECOVER";
+
+type LinkFaultAction =
+  | "LINK_DISCONNECT"
+  | "LINK_RECONNECT"
+  | "LINK_LATENCY_SPIKE"
+  | "LINK_PACKET_LOSS";
+
+function isStorageTargetKind(kind: string | undefined): boolean {
+  return (
+    kind === "database" ||
+    kind === "replicated_primary" ||
+    kind === "replicated_replica" ||
+    kind === "message_queue"
+  );
+}
+
+function isClockSkewTargetKind(kind: string | undefined): boolean {
+  return kind !== undefined && kind !== "client" && kind !== "load_balancer";
+}
 
 export function FaultInjectionPanel() {
   const draftExperiment = useStudioStore(selectEffectiveExperiment);
@@ -17,13 +53,16 @@ export function FaultInjectionPanel() {
   const selectLink = useStudioStore((s) => s.selectLink);
 
   const [fallbackMode, setFallbackMode] = useState<"node" | "link">(selectedLinkId ? "link" : "node");
-  const [nodeAction, setNodeAction] = useState<"NODE_CRASH" | "NODE_RECOVER">("NODE_CRASH");
-  const [linkAction, setLinkAction] = useState<
-    "LINK_DISCONNECT" | "LINK_RECONNECT" | "LINK_LATENCY_SPIKE" | "LINK_PACKET_LOSS"
-  >("LINK_DISCONNECT");
+  const [nodeAction, setNodeAction] = useState<NodeFaultAction>("NODE_CRASH");
+  const [linkAction, setLinkAction] = useState<LinkFaultAction>("LINK_DISCONNECT");
   const [direction, setDirection] = useState<FaultDirection>("BOTH");
   const [addedLatencyMs, setAddedLatencyMs] = useState<number>(250);
   const [packetLossRate, setPacketLossRate] = useState<number>(0.5);
+  const [clockOffsetMs, setClockOffsetMs] = useState<number>(500);
+  const [clockDriftPpm, setClockDriftPpm] = useState<number>(0);
+  const [diskJitterMs, setDiskJitterMs] = useState<number>(10);
+  const [diskIoScope, setDiskIoScope] = useState<DiskIoScope>("WRITES_ONLY");
+  const [diskFailureMode, setDiskFailureMode] = useState<"FAIL_WRITES" | "FAIL_ALL_IO">("FAIL_WRITES");
   const [durationMs, setDurationMs] = useState<string>("");
   const [scheduledAtTimeMs, setScheduledAtTimeMs] = useState<number>(2000);
 
@@ -33,10 +72,24 @@ export function FaultInjectionPanel() {
     selectedNodeId && faultableNodes.some((n) => n.id === selectedNodeId)
       ? selectedNodeId
       : (faultableNodes[0]?.id ?? "");
+  const effectiveNodeKind = faultableNodes.find((n) => n.id === effectiveNodeId)?.kind;
   const effectiveLinkId =
     selectedLinkId && draftExperiment.links.some((l) => l.id === selectedLinkId)
       ? selectedLinkId
       : (draftExperiment.links[0]?.id ?? "");
+
+  const isClockValidForTarget = isClockSkewTargetKind(effectiveNodeKind);
+  const isDiskValidForTarget = isStorageTargetKind(effectiveNodeKind);
+  const effectiveNodeAction: NodeFaultAction =
+    (nodeAction === "CLOCK_SKEW" || nodeAction === "CLOCK_SKEW_RESET") && !isClockValidForTarget
+      ? "NODE_CRASH"
+      : (nodeAction === "DISK_SLOW_IO" ||
+            nodeAction === "DISK_SLOW_IO_RESTORE" ||
+            nodeAction === "DISK_FAILURE" ||
+            nodeAction === "DISK_RECOVER") &&
+          !isDiskValidForTarget
+        ? "NODE_CRASH"
+        : nodeAction;
 
   const isIdle = runStatus === "IDLE";
   const isLive = runStatus === "RUNNING" || runStatus === "PAUSED";
@@ -46,20 +99,7 @@ export function FaultInjectionPanel() {
     runStatus === "ABORTED_SAFETY_TIMEOUT" ||
     runStatus === "ABORTED_USER_CANCEL";
 
-  const buildFaultInput = ():
-    | Extract<
-        LiveFaultInput,
-        {
-          type:
-            | "NODE_CRASH"
-            | "NODE_RECOVER"
-            | "LINK_DISCONNECT"
-            | "LINK_RECONNECT"
-            | "LINK_LATENCY_SPIKE"
-            | "LINK_PACKET_LOSS";
-        }
-      >
-    | null => {
+  const buildFaultInput = (): LiveFaultInput | null => {
     const parsedDuration =
       durationMs.trim().length > 0 && Number.isFinite(Number(durationMs)) && Number(durationMs) > 0
         ? Number(durationMs)
@@ -67,10 +107,45 @@ export function FaultInjectionPanel() {
 
     if (effectiveTargetMode === "node") {
       if (!effectiveNodeId) return null;
-      return {
-        type: nodeAction,
-        targetId: effectiveNodeId
-      };
+      switch (effectiveNodeAction) {
+        case "NODE_CRASH":
+          return { type: "NODE_CRASH", targetId: effectiveNodeId };
+        case "NODE_RECOVER":
+          return { type: "NODE_RECOVER", targetId: effectiveNodeId };
+        case "CLOCK_SKEW":
+          return {
+            type: "CLOCK_SKEW",
+            targetId: effectiveNodeId,
+            offsetMs: Math.min(MAX_CLOCK_OFFSET_MS, Math.max(MIN_CLOCK_OFFSET_MS, clockOffsetMs)),
+            driftPpm: Math.min(
+              MAX_CLOCK_DRIFT_PPM,
+              Math.max(MIN_CLOCK_DRIFT_PPM, Math.trunc(clockDriftPpm))
+            ),
+            ...(parsedDuration !== undefined ? { durationMs: parsedDuration } : {})
+          };
+        case "CLOCK_SKEW_RESET":
+          return { type: "CLOCK_SKEW_RESET", targetId: effectiveNodeId };
+        case "DISK_SLOW_IO":
+          return {
+            type: "DISK_SLOW_IO",
+            targetId: effectiveNodeId,
+            addedLatencyMs: Math.max(0, addedLatencyMs),
+            jitterMs: Math.max(0, diskJitterMs),
+            ioScope: diskIoScope,
+            ...(parsedDuration !== undefined ? { durationMs: parsedDuration } : {})
+          };
+        case "DISK_SLOW_IO_RESTORE":
+          return { type: "DISK_SLOW_IO_RESTORE", targetId: effectiveNodeId };
+        case "DISK_FAILURE":
+          return {
+            type: "DISK_FAILURE",
+            targetId: effectiveNodeId,
+            mode: diskFailureMode,
+            ...(parsedDuration !== undefined ? { durationMs: parsedDuration } : {})
+          };
+        case "DISK_RECOVER":
+          return { type: "DISK_RECOVER", targetId: effectiveNodeId };
+      }
     }
 
     if (!effectiveLinkId) return null;
@@ -189,15 +264,185 @@ export function FaultInjectionPanel() {
               <select
                 id="fault-node-action"
                 className="select-field"
-                value={nodeAction}
+                value={effectiveNodeAction}
                 onChange={(e) => {
-                  setNodeAction(e.target.value as "NODE_CRASH" | "NODE_RECOVER");
+                  setNodeAction(e.target.value as NodeFaultAction);
                 }}
               >
                 <option value="NODE_CRASH">Crash Node (NODE_CRASH)</option>
                 <option value="NODE_RECOVER">Recover Node (NODE_RECOVER)</option>
+                {isClockValidForTarget && (
+                  <>
+                    <option value="CLOCK_SKEW">Clock Skew / Drift (CLOCK_SKEW)</option>
+                    <option value="CLOCK_SKEW_RESET">Reset Clock Skew (CLOCK_SKEW_RESET)</option>
+                  </>
+                )}
+                {isDiskValidForTarget && (
+                  <>
+                    <option value="DISK_SLOW_IO">Slow Disk I/O (DISK_SLOW_IO)</option>
+                    <option value="DISK_SLOW_IO_RESTORE">Restore Disk Latency (DISK_SLOW_IO_RESTORE)</option>
+                    <option value="DISK_FAILURE">Disk Failure (DISK_FAILURE)</option>
+                    <option value="DISK_RECOVER">Recover Disk (DISK_RECOVER)</option>
+                  </>
+                )}
               </select>
             </div>
+
+            {effectiveNodeAction === "CLOCK_SKEW" && (
+              <div className="form-row-2col">
+                <div className="form-row">
+                  <label htmlFor="fault-clock-offset" className="form-label">
+                    Clock Offset (ms)
+                  </label>
+                  <input
+                    id="fault-clock-offset"
+                    type="number"
+                    min={MIN_CLOCK_OFFSET_MS}
+                    max={MAX_CLOCK_OFFSET_MS}
+                    className="input-field mono"
+                    value={clockOffsetMs}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val)) setClockOffsetMs(val);
+                    }}
+                  />
+                </div>
+                <div className="form-row">
+                  <label htmlFor="fault-clock-drift" className="form-label">
+                    Drift (ppm)
+                  </label>
+                  <input
+                    id="fault-clock-drift"
+                    type="number"
+                    min={MIN_CLOCK_DRIFT_PPM}
+                    max={MAX_CLOCK_DRIFT_PPM}
+                    className="input-field mono"
+                    value={clockDriftPpm}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val)) setClockDriftPpm(Math.trunc(val));
+                    }}
+                  />
+                </div>
+                <div className="form-row">
+                  <label htmlFor="fault-clock-duration" className="form-label">
+                    Duration (ms, opt.)
+                  </label>
+                  <input
+                    id="fault-clock-duration"
+                    type="number"
+                    min={1}
+                    className="input-field mono"
+                    value={durationMs}
+                    onChange={(e) => {
+                      setDurationMs(e.target.value);
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {effectiveNodeAction === "DISK_SLOW_IO" && (
+              <div className="form-row-2col">
+                <div className="form-row">
+                  <label htmlFor="fault-disk-lat" className="form-label">
+                    Added Disk Latency (ms)
+                  </label>
+                  <input
+                    id="fault-disk-lat"
+                    type="number"
+                    min={0}
+                    className="input-field mono"
+                    value={addedLatencyMs}
+                    onChange={(e) => {
+                      setAddedLatencyMs(Math.max(0, Number(e.target.value) || 0));
+                    }}
+                  />
+                </div>
+                <div className="form-row">
+                  <label htmlFor="fault-disk-jitter" className="form-label">
+                    Disk Jitter (ms)
+                  </label>
+                  <input
+                    id="fault-disk-jitter"
+                    type="number"
+                    min={0}
+                    className="input-field mono"
+                    value={diskJitterMs}
+                    onChange={(e) => {
+                      setDiskJitterMs(Math.max(0, Number(e.target.value) || 0));
+                    }}
+                  />
+                </div>
+                <div className="form-row">
+                  <label htmlFor="fault-disk-scope" className="form-label">
+                    I/O Scope
+                  </label>
+                  <select
+                    id="fault-disk-scope"
+                    className="select-field mono"
+                    value={diskIoScope}
+                    onChange={(e) => {
+                      setDiskIoScope(e.target.value as DiskIoScope);
+                    }}
+                  >
+                    <option value="WRITES_ONLY">WRITES_ONLY</option>
+                    <option value="ALL_IO">ALL_IO</option>
+                  </select>
+                </div>
+                <div className="form-row">
+                  <label htmlFor="fault-disk-duration" className="form-label">
+                    Duration (ms, opt.)
+                  </label>
+                  <input
+                    id="fault-disk-duration"
+                    type="number"
+                    min={1}
+                    className="input-field mono"
+                    value={durationMs}
+                    onChange={(e) => {
+                      setDurationMs(e.target.value);
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {effectiveNodeAction === "DISK_FAILURE" && (
+              <div className="form-row-2col">
+                <div className="form-row">
+                  <label htmlFor="fault-disk-mode" className="form-label">
+                    Disk Failure Mode
+                  </label>
+                  <select
+                    id="fault-disk-mode"
+                    className="select-field mono"
+                    value={diskFailureMode}
+                    onChange={(e) => {
+                      setDiskFailureMode(e.target.value as "FAIL_WRITES" | "FAIL_ALL_IO");
+                    }}
+                  >
+                    <option value="FAIL_WRITES">FAIL_WRITES</option>
+                    <option value="FAIL_ALL_IO">FAIL_ALL_IO</option>
+                  </select>
+                </div>
+                <div className="form-row">
+                  <label htmlFor="fault-disk-fail-duration" className="form-label">
+                    Duration (ms, opt.)
+                  </label>
+                  <input
+                    id="fault-disk-fail-duration"
+                    type="number"
+                    min={1}
+                    className="input-field mono"
+                    value={durationMs}
+                    onChange={(e) => {
+                      setDurationMs(e.target.value);
+                    }}
+                  />
+                </div>
+              </div>
+            )}
           </>
         ) : (
           <>

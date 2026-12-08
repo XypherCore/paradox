@@ -8,6 +8,17 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased — `release/v0.4.0` (Resilience)]
 
+### Added / Changed (`v0.4.0` — Resilience on `release/v0.4.0`, Phase P4.4 Studio Resilience & Queue Workbench + Chunking)
+- **Worker Resilience Telemetry & Store Sync (`@paradox/components`, `@paradox/protocols`, `@paradox/studio`):**
+  - Added read-only resilience/clock/disk metrics to `getTelemetry().extra` across `ClientWorkloadComponent`, `ApplicationServerComponent`, `DatabaseComponent`, `MessageQueueComponent`, `ReplicatedPrimaryComponent`, and `ReplicatedReplicaComponent`.
+  - Linked `@paradox/resilience` into `@paradox/studio` cleanly offline (`pnpm-lock.yaml`), extended `worker-protocol.ts` and `simulation.worker.ts` with `resilienceSummary`, 50 ms virtual-time `resilienceTimeSeries`, and bounded `resilienceNodeDetails` (`MessageQueueComponent.getQueueInspection(24)`), isolated replication vs resilience series reset guards, added `"1.2.0"` (`RESILIENCE_ENGINE_COMPATIBILITY`) `IDLE` draft auto-upgrade, and scrubbed deleted consumers from `message_queue.config.consumerIds` in `studio-store.ts`.
+- **Resilience Studio UI, Fault Injection & Counterfactual Workbench (`@paradox/studio`):**
+  - Added `+ Message Queue` palette card (`LeftSidebar`), `IN_FLIGHT`/`DLQ`/`BACKPRESSURE`/`CB`/`RL`/`SKEW`/`DISK` canvas pills (`InfrastructureNode`), distinct `MQ_*` packet colors (`NetworkLinkEdge`), modular `ResilienceConfigEditors.tsx` + `resilience-defaults.ts` + `NodeConfigForm.tsx` panels, `RESILIENCE_MODEL_DOCS` integration with `v0.4.0 — Resilience` header in `ModelDocsModal`, and target-validated `CLOCK_SKEW*`/`DISK_SLOW_IO*`/`DISK_FAILURE`/`DISK_RECOVER` injection in `FaultInjectionPanel`.
+  - Added `Resilience Monitor Summary` + keyboard-scrollable `.table-wrapper` queue/DLQ preview tables (`RightInspector`), `3` conditional resilience SVG charts (`MetricsTimelineTab`), `Resilience & Fault Tolerance Comparison` table (`BranchCompareTab`), and `5` resilience mutation categories + clock/disk future faults + `ADD_MESSAGE_QUEUE` in `ForkMutateModal`.
+- **Vite 8 Rolldown Bundle Splitting (`UQ-016`) & Verification:**
+  - Configured `build.rolldownOptions.output.codeSplitting` in `vite.config.ts` (`zod-vendor` `91.80 kB`, `react-vendor` `218.23 kB`, `index` `269.17 kB`, `xyflow-vendor` `284.67 kB`, `paradox-engine` `492.47 kB` / `105.29 kB` gzip; worker `573.34 kB`; zero `.js.map` files).
+  - Extended `studio-store.test.ts`, `worker-simulation.test.ts`, and `packages/studio/e2e/studio.spec.ts` (`41/41` Vitest files / `135/135` tests + `17/17` Chromium E2E specs).
+
 ### Added / Changed (`v0.4.0` — Resilience on `release/v0.4.0`, Phase P4.3 Schema `"1.2.0"` & Branching Integration)
 - **`@paradox/resilience` & Hydrated Snapshot Wiring:**
   - Implemented `SimulationComponent` interface on `ResilienceMonitor` (`RESILIENCE_MONITOR_ID = "__paradox_resilience_monitor__"`) so `"1.2.0"` simulations snapshot and restore resilience/duplicate-write telemetry atomically inside `SimulationSnapshotV2` without perturbing legacy `"1.0.0"`/`"1.1.0"` digests.

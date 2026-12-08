@@ -40,6 +40,11 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
     kind: "replicated_replica",
     title: "Read Replica",
     description: "Standby replica enforcing contiguous prefix apply, OOO gap buffering, and configurable read consistency."
+  },
+  {
+    kind: "message_queue",
+    title: "Message Queue",
+    description: "Bounded FIFO broker supporting AT_MOST_ONCE / AT_LEAST_ONCE delivery, ack leases, DLQ & backpressure."
   }
 ] as const;
 

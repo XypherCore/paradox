@@ -15,6 +15,15 @@ function numExtra(extra: Readonly<Record<string, unknown>>, key: string, fallbac
   return typeof val === "number" && Number.isFinite(val) ? val : fallback;
 }
 
+function strExtra(extra: Readonly<Record<string, unknown>>, key: string): string | null {
+  const val = extra[key];
+  return typeof val === "string" && val.length > 0 ? val : null;
+}
+
+function boolExtra(extra: Readonly<Record<string, unknown>>, key: string): boolean {
+  return extra[key] === true;
+}
+
 export function RightInspector() {
   const effectiveExperiment = useStudioStore(selectEffectiveExperiment);
   const activeBranchId = useStudioStore((s) => s.activeBranchId);
@@ -31,6 +40,8 @@ export function RightInspector() {
   const metrics = useStudioStore((s) => s.metrics);
   const replicationSummary = useStudioStore((s) => s.replicationSummary);
   const replicationNodeDetails = useStudioStore((s) => s.replicationNodeDetails);
+  const resilienceSummary = useStudioStore((s) => s.resilienceSummary);
+  const resilienceNodeDetails = useStudioStore((s) => s.resilienceNodeDetails);
   const canonicalStateHash = useStudioStore((s) => s.canonicalStateHash);
 
   const setInspectorTab = useStudioStore((s) => s.setInspectorTab);
@@ -71,6 +82,7 @@ export function RightInspector() {
   const linkTelemetry = selectedLink ? linkTelemetryById[selectedLink.id] : undefined;
   const componentMetric = selectedNode && metrics ? metrics.components[selectedNode.id] : undefined;
   const replNodeDetail = selectedNode ? replicationNodeDetails[selectedNode.id] : undefined;
+  const mqDetail = selectedNode ? resilienceNodeDetails[selectedNode.id] : undefined;
   const primaryReplicas =
     nodeTelemetry?.kind === "replicated_primary" && Array.isArray(nodeTelemetry.extra?.replicas)
       ? (nodeTelemetry.extra.replicas as ReadonlyArray<{
@@ -334,8 +346,230 @@ export function RightInspector() {
                         </tr>
                       </>
                     )}
+                    {nodeTelemetry.kind === "message_queue" && nodeTelemetry.extra && (
+                      <>
+                        <tr>
+                          <th scope="row">Guarantee / Prod Ack</th>
+                          <td>
+                            {strExtra(nodeTelemetry.extra, "deliveryGuarantee") ?? "N/A"} /{" "}
+                            {strExtra(nodeTelemetry.extra, "producerAckMode") ?? "ON_ENQUEUE"}
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Overflow / Durability</th>
+                          <td>
+                            {strExtra(nodeTelemetry.extra, "overflowPolicy") ?? "REJECT_NEW"} /{" "}
+                            {strExtra(nodeTelemetry.extra, "durabilityMode") ?? "DURABLE_LOG"}
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">DLQ Depth / Dropped / Crash Loss</th>
+                          <td>
+                            {numExtra(nodeTelemetry.extra, "dlqDepth", 0)} /{" "}
+                            {numExtra(nodeTelemetry.extra, "dlqDroppedCount", 0)} /{" "}
+                            {numExtra(nodeTelemetry.extra, "messagesLostOnCrash", 0)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Backpressure Active</th>
+                          <td>{boolExtra(nodeTelemetry.extra, "backpressureActive") ? "YES" : "NO"}</td>
+                        </tr>
+                      </>
+                    )}
+                    {nodeTelemetry.extra && strExtra(nodeTelemetry.extra, "circuitBreakerState") !== null && (
+                      <tr>
+                        <th scope="row">Circuit Breaker</th>
+                        <td>
+                          {strExtra(nodeTelemetry.extra, "circuitBreakerState")} (gen{" "}
+                          {numExtra(nodeTelemetry.extra, "circuitBreakerGeneration", 0)} · rej{" "}
+                          {numExtra(nodeTelemetry.extra, "circuitBreakerRejections", 0)})
+                        </td>
+                      </tr>
+                    )}
+                    {nodeTelemetry.extra &&
+                      (typeof nodeTelemetry.extra.rateLimiterTokens === "number" ||
+                        typeof nodeTelemetry.extra.rateLimiterRejected === "number") && (
+                        <tr>
+                          <th scope="row">Rate Limiter (Tok / Q / Rej)</th>
+                          <td>
+                            {numExtra(nodeTelemetry.extra, "rateLimiterTokens", 0).toFixed(1)} /{" "}
+                            {numExtra(nodeTelemetry.extra, "rateLimiterQueueDepth", 0)} /{" "}
+                            {numExtra(nodeTelemetry.extra, "rateLimiterRejected", 0)}
+                          </td>
+                        </tr>
+                      )}
+                    {nodeTelemetry.extra &&
+                      (typeof nodeTelemetry.extra.idempotencyEntries === "number" ||
+                        typeof nodeTelemetry.extra.idempotencyReplaysServed === "number") && (
+                        <tr>
+                          <th scope="row">Idempotency (Ent / Rep / 409)</th>
+                          <td>
+                            {numExtra(nodeTelemetry.extra, "idempotencyEntries", 0)} /{" "}
+                            {numExtra(nodeTelemetry.extra, "idempotencyReplaysServed", 0)} /{" "}
+                            {numExtra(nodeTelemetry.extra, "idempotencyConflicts", 0)}
+                          </td>
+                        </tr>
+                      )}
+                    {nodeTelemetry.extra &&
+                      typeof nodeTelemetry.extra.clockOffsetMs === "number" &&
+                      Math.abs(nodeTelemetry.extra.clockOffsetMs) >= 0.01 && (
+                        <tr>
+                          <th scope="row">Local Clock Offset</th>
+                          <td>{nodeTelemetry.extra.clockOffsetMs.toFixed(1)} ms</td>
+                        </tr>
+                      )}
+                    {nodeTelemetry.extra &&
+                      (strExtra(nodeTelemetry.extra, "diskFailureMode") !== null &&
+                        strExtra(nodeTelemetry.extra, "diskFailureMode") !== "NONE" ||
+                        boolExtra(nodeTelemetry.extra, "diskSlowActive")) && (
+                        <tr>
+                          <th scope="row">Disk I/O Faults</th>
+                          <td>
+                            {strExtra(nodeTelemetry.extra, "diskFailureMode") ?? "NONE"}
+                            {boolExtra(nodeTelemetry.extra, "diskSlowActive") ? " · SLOW_IO" : ""}
+                          </td>
+                        </tr>
+                      )}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {resilienceSummary && (
+              <div className="item-card" data-testid="resilience-monitor-card">
+                <h3 className="item-card-title">Resilience Monitor Summary</h3>
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Resilience monitor summary metrics"
+                  className="table-wrapper"
+                >
+                  <table className="kv-table mono">
+                    <tbody>
+                      <tr>
+                        <th scope="row">Logical Ok / Fail</th>
+                        <td>
+                          {resilienceSummary.logicalRequestsSucceeded} /{" "}
+                          {resilienceSummary.logicalRequestsFailed}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Attempts (Total / Retries)</th>
+                        <td>
+                          {resilienceSummary.totalTransportAttempts} /{" "}
+                          {resilienceSummary.retryAttemptsSent}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Retries Budget-Suppressed</th>
+                        <td>{resilienceSummary.retriesSuppressedByBudget}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Broker (Accept / Reject Full / DLQ)</th>
+                        <td>
+                          {resilienceSummary.brokerAccepted} / {resilienceSummary.brokerRejectedFull} /{" "}
+                          {resilienceSummary.dlqMovedTotal}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Dup Writes / Idem Replays</th>
+                        <td>
+                          {resilienceSummary.duplicateMutationsExecuted} /{" "}
+                          {resilienceSummary.idempotentReplaysServed}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">CB Open Rej / Rate Limit 429</th>
+                        <td>
+                          {resilienceSummary.circuitBreakerRejections} /{" "}
+                          {resilienceSummary.rateLimitRejected}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Skew Anomalies / Disk I/O Errors</th>
+                        <td>
+                          {resilienceSummary.clockSkewAnomalies} / {resilienceSummary.diskIoErrors}
+                        </td>
+                      </tr>
+                      {resilienceSummary.writeAuditTruncated && (
+                        <tr>
+                          <th scope="row">Audit Note</th>
+                          <td className="text-warn-soft">Write-key duplicate audit cap reached</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {mqDetail && (
+              <div className="item-card" data-testid="mq-inspection-card">
+                <h3 className="item-card-title">
+                  Queue Buffer &amp; DLQ ({mqDetail.queueDepth} queued · {mqDetail.inFlightCount} in-flight)
+                </h3>
+                {mqDetail.queuedPreview.length === 0 ? (
+                  <p className="item-card-meta">Queue buffer currently empty.</p>
+                ) : (
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Queued messages preview"
+                    className="table-wrapper"
+                  >
+                    <table className="kv-table mono inspector-repl-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Seq</th>
+                          <th scope="col">Req ID</th>
+                          <th scope="col">Deliveries</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {mqDetail.queuedPreview.map((item) => (
+                          <tr key={`${item.requestId}-${String(item.queueSeq)}`}>
+                            <th scope="row">{item.queueSeq}</th>
+                            <td>{item.requestId}</td>
+                            <td>{item.deliveryCount}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <div className="mt-6">
+                  <h4 className="form-label">Dead-Letter Queue ({mqDetail.dlqDepth})</h4>
+                  {mqDetail.dlqPreview.length === 0 ? (
+                    <p className="item-card-meta">No dead-lettered messages.</p>
+                  ) : (
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Dead-letter queue preview"
+                      className="table-wrapper"
+                    >
+                      <table className="kv-table mono inspector-repl-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Req ID</th>
+                            <th scope="col">Reason</th>
+                            <th scope="col">Deliv</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {mqDetail.dlqPreview.map((dlq) => (
+                            <tr key={`${dlq.queueItemId}-${String(dlq.deadLetteredAtUs)}`}>
+                              <th scope="row">{dlq.requestId}</th>
+                              <td>{dlq.reason}</td>
+                              <td>{dlq.deliveryCount}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

@@ -206,7 +206,7 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
 
     await page.getByRole("button", { name: "Import / Export" }).click();
     await expect(page.getByRole("heading", { name: /Import & Export Experiment JSON/i })).toBeVisible();
-    await expect(page.locator("dialog[open]").getByRole("button", { name: /Close/i })).toHaveCount(1);
+    await expect(page.locator("dialog[open]").getByRole("button", { name: "Close", exact: true })).toHaveCount(1);
     await expect(page.getByText(/never enter confidential production topologies/i)).toBeVisible();
 
     const exportedJson = await page.getByRole("region", { name: "Exported experiment JSON" }).innerText();
@@ -271,7 +271,7 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await page.getByRole("banner").getByRole("button", { name: "Model Docs", exact: true }).click();
     const docsHeading = page.getByRole("heading", { name: /PARADOX Simulation Model Boundaries/i });
     await expect(docsHeading).toBeVisible();
-    await expect(page.locator("dialog[open]").getByRole("button", { name: /Close/i })).toHaveCount(1);
+    await expect(page.locator("dialog[open]").getByRole("button", { name: "Close", exact: true })).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(docsHeading).toBeHidden();
 
@@ -1276,6 +1276,97 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
     await migratedCard.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(migratedCard).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("configures Message Queue and resilience controls in Studio UI, renders Model Docs v0.4.0, live resilience telemetry, and counterfactual comparison", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    // 1. Add Message Queue from LeftSidebar palette -> auto-upgrades schemaVersion to 1.2.0
+    await page.locator("button.palette-card", { hasText: "+ Message Queue" }).click();
+    await expect(page.locator("#mq-guarantee-select")).toBeVisible();
+    await expect(page.locator("#mq-prod-ack-select")).toBeVisible();
+
+    // Open Model Docs straight from Message Queue node card & verify v0.4.0 resilience header/content
+    await page.locator("aside.zone-inspector").getByRole("button", { name: "Model Docs", exact: true }).click();
+    await expect(page.locator("#model-docs-title")).toContainText("v0.4.0 — Resilience");
+    await expect(page.getByRole("heading", { name: /Message Queue Broker/i })).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+
+    // Check Faults tab exposes DISK_FAILURE / CLOCK_SKEW on message_queue
+    await page.getByRole("tab", { name: "Faults", exact: true }).click();
+    await expect(page.locator("#fault-node-action option[value='DISK_FAILURE']")).toHaveCount(1);
+    await expect(page.locator("#fault-node-action option[value='CLOCK_SKEW']")).toHaveCount(1);
+
+    // 2. Reload starter 01 topology and enable Retry Policy + Circuit Breaker + Idempotency
+    await page
+      .locator("li.item-card", { hasText: "01 — Healthy 3-Tier Baseline" })
+      .getByRole("button", { name: /Load Lab|Reload Lab/i })
+      .click();
+    await page.locator(".rf-infra-node", { hasText: "client-1" }).click();
+    await page.getByRole("tab", { name: "Config", exact: true }).click();
+    await page.locator("#node-client-1-retry-enabled").check();
+    await page.locator("#node-client-1-cb-enabled").check();
+
+    // Select db-1 on canvas and enable idempotency deduplication
+    await page.locator(".rf-infra-node", { hasText: "db-1" }).click();
+    await page.locator("#node-db-1-idem-enabled").check();
+
+    // Run simulation with checkpointing so we can observe Live Resilience Monitor + charts + fork
+    await page.locator("#auto-checkpoint-select").selectOption("INTERVAL_1000MS");
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await page.locator("#auto-checkpoint-select").selectOption("OFF");
+
+    // 3. Check Live State tab shows Resilience Monitor Summary card and Metrics & Timeline shows resilience charts
+    await page.getByRole("tab", { name: "Live State", exact: true }).click();
+    await expect(page.getByTestId("resilience-monitor-card")).toBeVisible();
+
+    await page.getByRole("tab", { name: /Metrics & Timeline/i }).click();
+    await expect(page.getByRole("figure", { name: /Transport Attempts & Retries/i })).toBeVisible();
+
+    // 4. Fork with Update Retry Policy & Budget mutation and inspect Resilience Comparison table
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await page
+      .getByTestId("checkpoints-list")
+      .locator("li.item-card")
+      .first()
+      .getByRole("button", { name: "Fork & Mutate", exact: true })
+      .click();
+    await expect(page.getByRole("heading", { name: /Fork & Mutate Experiment Branch/i })).toBeVisible();
+    await page.locator("#fork-branch-name-input").fill("Retry Budget Fork");
+    await page.locator("#mutation-category-select").selectOption("retry_policy");
+    await page.locator("#fork-retry-retry-attempts").fill("5");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+    await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
+    await expect(page.getByRole("heading", { name: /Fork & Mutate Experiment Branch/i })).toBeHidden();
+
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    await page
+      .getByTestId("branches-list")
+      .locator("li.item-card", { hasText: "Retry Budget Fork" })
+      .getByRole("button", { name: "Compare vs Trunk", exact: true })
+      .click();
+    await expect(page.getByTestId("compare-resilience-section")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("compare-resilience-section")).toContainText("Attempt Amplification");
+
     expect(consoleErrors).toEqual([]);
   });
 });
