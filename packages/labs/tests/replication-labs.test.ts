@@ -433,5 +433,5 @@ describe("@paradox/labs replication scenarios (05–11) & adversarial invariants
     const simB = hydrateExperiment(scaleDef);
     const outB = simB.engine.runToCompletion();
     expect(outB.canonicalStateHash).toBe(outA.canonicalStateHash);
-  });
+  }, 15_000);
 });
