@@ -32,6 +32,39 @@ export {
   type WriteAckPolicy,
   type WriteTimeoutBehavior
 } from "./types.js";
+export {
+  RAFT_RESOURCE_CEILINGS,
+  computeMatchedThrough,
+  computeRaftCommandDigest,
+  computeSafeFollowerCommitIndex,
+  validateConsensusConfig,
+  type AppendEntriesRequest,
+  type AppendEntriesResponse,
+  type ConsensusConfigValidationInput,
+  type RaftClientOutcomeKind,
+  type RaftEntryKind,
+  type RaftInvariantId,
+  type RaftInvariantObservation,
+  type RaftInvariantViolation,
+  type RaftLogEntry,
+  type RaftPersistenceMode,
+  type RaftReadConsistencyPolicy,
+  type RaftRole,
+  type RequestVoteRequest,
+  type RequestVoteResponse
+} from "./raft/raft-types.js";
+export {
+  RaftInvariantMonitor,
+  type AppliedEntryRecord,
+  type ClusterInvariantReport,
+  type CommittedEntryRecord,
+  type DurableNodeBaseline,
+  type PersistenceOpRecord,
+  type RaftInvariantMonitorOptions,
+  type RaftInvariantMonitorSnapshot,
+  type RaftInvariantReport,
+  type SerializedClusterLedger
+} from "./raft/raft-invariants.js";
 
 export const PROTOCOLS_PACKAGE_INFO = {
   packageName: "@paradox/protocols",
