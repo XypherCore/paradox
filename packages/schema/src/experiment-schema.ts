@@ -20,9 +20,9 @@ export const EXPERIMENT_SCHEMA_VERSIONS = [
   EXPERIMENT_SCHEMA_VERSION_1_2
 ] as const;
 export type ExperimentSchemaVersion = (typeof EXPERIMENT_SCHEMA_VERSIONS)[number];
-export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.5.0" as const;
-export const REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.5.0" as const;
-export const RESILIENCE_ENGINE_COMPATIBILITY = ">=0.4.0 <0.5.0" as const;
+export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.6.0" as const;
+export const REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.6.0" as const;
+export const RESILIENCE_ENGINE_COMPATIBILITY = ">=0.4.0 <0.6.0" as const;
 
 export const ReplicationConsistencyModeSchema = z.enum([
   "EVENTUAL",

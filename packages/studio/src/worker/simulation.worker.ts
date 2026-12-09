@@ -1107,17 +1107,17 @@ function handleDeleteBranch(
 ): void {
   clearRunTimer();
   clearComparisonTask();
-  const deletingActive = cmd.branchId === activeBranchId;
-  if (deletingActive) {
-    restoreBranchIntoWorker("trunk");
-  }
   const deleted = branchManager.deleteBranch(cmd.branchId, {
     ...(cmd.cascade !== undefined ? { cascade: cmd.cascade } : {})
   });
   for (const id of deleted.deletedBranchIds) {
     branchLatestSnapshots.delete(id);
   }
-  emitTelemetry({ immediate: true, traceReset: deletingActive });
+  const activeWasDeleted = deleted.deletedBranchIds.includes(activeBranchId);
+  if (activeWasDeleted) {
+    restoreBranchIntoWorker("trunk");
+  }
+  emitTelemetry({ immediate: true, traceReset: activeWasDeleted });
   postOutbound({ type: "ACK", requestId });
 }
 

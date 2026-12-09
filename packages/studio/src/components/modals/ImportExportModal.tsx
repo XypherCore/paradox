@@ -167,7 +167,19 @@ export function ImportExportModal() {
 
   const handleImportSubmit = async () => {
     const rawPayload = uploadedFile ? uploadedFile.content : importText;
-    const looksLikeBundle = rawPayload.includes('"bundleVersion"');
+    const looksLikeBundle = (() => {
+      try {
+        const parsed = JSON.parse(rawPayload) as unknown;
+        return (
+          typeof parsed === "object" &&
+          parsed !== null &&
+          !Array.isArray(parsed) &&
+          "bundleVersion" in parsed
+        );
+      } catch {
+        return false;
+      }
+    })();
     if (looksLikeBundle) {
       const bundleResult = parseAndValidateWorkspaceBundleJson(rawPayload);
       if (!bundleResult.valid || !bundleResult.bundle) {
@@ -242,11 +254,11 @@ export function ImportExportModal() {
               }}
               data-testid="export-format-select"
             >
-              <option value="experiment-v1">Experiment JSON (Schema v1.0.0)</option>
+              <option value="experiment-v1">Experiment JSON (Schema v{draftExperiment.schemaVersion})</option>
               <option value="workspace-v2">
                 Workspace Bundle v2.0.0 ({branches.length} branches, {checkpoints.length} ckpts)
               </option>
-              <option value="active-branch-v1">Active Branch as v1.0.0 ({activeBranchId})</option>
+              <option value="active-branch-v1">Active Branch Experiment JSON ({activeBranchId})</option>
             </select>
           </div>
           <p className="item-card-meta">

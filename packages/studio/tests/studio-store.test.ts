@@ -670,6 +670,33 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
       ]
     };
 
+    // Simulate persisted v0.4.0 workspace carrying engineVersion="0.4.0" & >=0.4.0 <0.5.0 range
+    const legacyV4Exp: ExperimentDefinitionV1 = {
+      ...LAB_HEALTHY_THREE_TIER.definition,
+      metadata: { id: "legacy-v4-snapshot-exp", name: "Legacy v0.4.0 Snapshot Workspace" },
+      engineCompatibility: ">=0.4.0 <0.5.0"
+    };
+    const l4 = new TraceLineageStore();
+    const c4 = new CheckpointManager(l4);
+    const m4 = new BranchManager(c4, l4);
+    const { sim: sim4 } = m4.initTrunkWorkspace(legacyV4Exp);
+    sim4.engine.initialize();
+    for (let i = 0; i < 3; i++) sim4.engine.step();
+    m4.recordCheckpointOnBranch({ sim: sim4, effectiveConfig: legacyV4Exp, branchId: "trunk", kind: "MANUAL" });
+    const bundle4 = m4.exportWorkspaceBundle(legacyV4Exp, "2026-12-08T12:00:00.000Z");
+    const incompatibleV4Bundle = {
+      ...bundle4,
+      checkpoints: [
+        {
+          ...bundle4.checkpoints[0]!,
+          snapshot: {
+            ...bundle4.checkpoints[0]!.snapshot,
+            engineVersion: "0.4.0"
+          }
+        }
+      ]
+    };
+
     const futureExp = {
       ...LAB_HEALTHY_THREE_TIER.definition,
       metadata: {
@@ -706,18 +733,20 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     const repo = new IndexedDbExperimentRepository(fake.factory);
     await repo.saveWorkspace(incompatibleV2Bundle, "2026-12-01T12:00:00.000Z");
     await repo.saveWorkspace(incompatibleV3Bundle, "2026-12-03T12:00:00.000Z");
+    await repo.saveWorkspace(incompatibleV4Bundle, "2026-12-08T12:00:00.000Z");
 
     const store = createStudioStore({ repository: repo });
     await store.getState().refreshSavedExperiments();
 
-    // v0.2.0 & v0.3.0 declarative definitions import cleanly into list; future unreadable row stays hidden & untouched
+    // v0.2.0, v0.3.0 & v0.4.0 declarative definitions import cleanly into list; future unreadable row stays hidden & untouched
     expect(store.getState().savedExperiments.some((e) => e.id === legacyV2Exp.metadata.id)).toBe(true);
     expect(store.getState().savedExperiments.some((e) => e.id === legacyV3Exp.metadata.id)).toBe(true);
-    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(3);
-    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(3);
-    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(2);
+    expect(store.getState().savedExperiments.some((e) => e.id === legacyV4Exp.metadata.id)).toBe(true);
+    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(4);
+    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(4);
+    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(3);
 
-    // Loading incompatible v0.2.0 and v0.3.0 snapshots fails cleanly and preserves every IDB record
+    // Loading incompatible v0.2.0, v0.3.0 and v0.4.0 snapshots fails cleanly and preserves every IDB record
     await expect(repo.loadWorkspace(legacyV2Exp.metadata.id)).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof StudioStorageError &&
@@ -730,13 +759,19 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
         err.code === "INVALID_EXPERIMENT" &&
         err.message.includes("incompatible snapshot version")
     );
-    await store.getState().loadSavedExperiment(legacyV3Exp.metadata.id);
+    await expect(repo.loadWorkspace(legacyV4Exp.metadata.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof StudioStorageError &&
+        err.code === "INVALID_EXPERIMENT" &&
+        err.message.includes("incompatible snapshot version")
+    );
+    await store.getState().loadSavedExperiment(legacyV4Exp.metadata.id);
     expect(store.getState().storageStatusMessage).toContain("incompatible snapshot version");
     expect(store.getState().storageStatusMessage).toContain("preserved untouched");
 
-    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(3);
-    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(3);
-    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(2);
+    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(4);
+    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(4);
+    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(3);
 
     store.getState().dispose();
   });

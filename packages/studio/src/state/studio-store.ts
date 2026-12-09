@@ -18,7 +18,7 @@ import {
   EXPERIMENT_SCHEMA_VERSION_1_2,
   REPLICATION_ENGINE_COMPATIBILITY,
   RESILIENCE_ENGINE_COMPATIBILITY,
-  SUPPORTED_ENGINE_COMPATIBILITY,
+  assessExperimentEngineCompatibility,
   hasReplicationFeatures,
   hasResilienceFeatures,
   validateExperiment,
@@ -300,24 +300,24 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
       return { ok: false, reason };
     }
     const mutatedDraft = mutator(cloneExperimentDefinition(state.draftExperiment));
+    const compat = assessExperimentEngineCompatibility(mutatedDraft);
     const needsResilienceUpgrade =
       hasResilienceFeatures(mutatedDraft) &&
       (mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2 ||
-        mutatedDraft.engineCompatibility === SUPPORTED_ENGINE_COMPATIBILITY ||
-        mutatedDraft.engineCompatibility === REPLICATION_ENGINE_COMPATIBILITY ||
-        mutatedDraft.engineCompatibility === ">=0.1.0 <0.2.0" ||
-        mutatedDraft.engineCompatibility === ">=0.1.0 <0.3.0" ||
-        mutatedDraft.engineCompatibility === ">=0.1.0 <0.4.0" ||
-        mutatedDraft.engineCompatibility === ">=0.3.0 <0.4.0");
+        compat.legacyGenesisRange ||
+        !compat.compatible ||
+        assessExperimentEngineCompatibility(mutatedDraft, "0.3.0").compatible ||
+        assessExperimentEngineCompatibility(mutatedDraft, "0.2.0").compatible ||
+        assessExperimentEngineCompatibility(mutatedDraft, "0.1.0").compatible);
     const needsReplicationUpgrade =
       !needsResilienceUpgrade &&
       hasReplicationFeatures(mutatedDraft) &&
       mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2 &&
       (mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1 ||
-        mutatedDraft.engineCompatibility === SUPPORTED_ENGINE_COMPATIBILITY ||
-        mutatedDraft.engineCompatibility === ">=0.1.0 <0.2.0" ||
-        mutatedDraft.engineCompatibility === ">=0.1.0 <0.3.0" ||
-        mutatedDraft.engineCompatibility === ">=0.1.0 <0.4.0");
+        compat.legacyGenesisRange ||
+        !compat.compatible ||
+        assessExperimentEngineCompatibility(mutatedDraft, "0.2.0").compatible ||
+        assessExperimentEngineCompatibility(mutatedDraft, "0.1.0").compatible);
 
     const nextDraft = needsResilienceUpgrade
       ? {

@@ -13,7 +13,7 @@ import {
   type RetryPolicyConfig,
   type TokenBucketConfig
 } from "@paradox/resilience";
-import { selectEffectiveExperiment, useStudioStore } from "../../state/studio-store.js";
+import { selectEffectiveExperiment, studioStore, useStudioStore } from "../../state/studio-store.js";
 import { createDefaultLink, createDefaultNode, formatSimTimeMs } from "../../state/topology-templates.js";
 import type { CheckpointSummary } from "../../types/worker-protocol.js";
 import {
@@ -109,11 +109,7 @@ function ForkMutateDialogForm({
   const forkAndMutateBranch = useStudioStore((s) => s.forkAndMutateBranch);
 
   const capacityNodes = effectiveExperiment.nodes.filter(
-    (n) =>
-      n.kind === "app_server" ||
-      n.kind === "database" ||
-      n.kind === "replicated_primary" ||
-      n.kind === "replicated_replica"
+    (n) => n.kind === "app_server" || n.kind === "database"
   );
   const clientNodes = effectiveExperiment.nodes.filter((n) => n.kind === "client");
   const lbNodes = effectiveExperiment.nodes.filter((n) => n.kind === "load_balancer");
@@ -167,9 +163,7 @@ function ForkMutateDialogForm({
   const [capConcurrency, setCapConcurrency] = useState<string>(
     firstCap?.kind === "app_server"
       ? String(firstCap.config.maxConcurrency)
-      : firstCap?.kind === "database" ||
-          firstCap?.kind === "replicated_primary" ||
-          firstCap?.kind === "replicated_replica"
+      : firstCap?.kind === "database"
         ? String(firstCap.config.maxConnections)
         : "8"
   );
@@ -180,16 +174,12 @@ function ForkMutateDialogForm({
   const [procPrimaryMs, setProcPrimaryMs] = useState<string>(
     firstCap?.kind === "app_server"
       ? String(firstCap.config.serviceTimeMs)
-      : firstCap?.kind === "database" ||
-          firstCap?.kind === "replicated_primary" ||
-          firstCap?.kind === "replicated_replica"
+      : firstCap?.kind === "database"
         ? String(firstCap.config.readLatencyMs)
         : "8"
   );
   const [procSecondaryMs, setProcSecondaryMs] = useState<string>(
-    firstCap?.kind === "database" || firstCap?.kind === "replicated_primary"
-      ? String(firstCap.config.writeLatencyMs)
-      : "16"
+    firstCap?.kind === "database" ? String(firstCap.config.writeLatencyMs) : "16"
   );
 
   const [workRateRps, setWorkRateRps] = useState<string>("60");
@@ -361,6 +351,119 @@ function ForkMutateDialogForm({
       ? firstConsistencyTarget.config.readRoutingPolicy
       : "REPLICAS_ROUND_ROBIN"
   );
+
+  const handleSelectCapacityNode = (nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    const node = capacityNodes.find((n) => n.id === nodeId);
+    if (!node) return;
+    setCapQueueDepth(String(node.config.maxQueueDepth));
+    if (node.kind === "app_server") {
+      setCapConcurrency(String(node.config.maxConcurrency));
+      setProcPrimaryMs(String(node.config.serviceTimeMs));
+    } else if (node.kind === "database") {
+      setCapConcurrency(String(node.config.maxConnections));
+      setProcPrimaryMs(String(node.config.readLatencyMs));
+      setProcSecondaryMs(String(node.config.writeLatencyMs));
+    }
+  };
+
+  const handleSelectLink = (linkId: string) => {
+    setSelectedLinkId(linkId);
+    const link = effectiveExperiment.links.find((l) => l.id === linkId);
+    if (!link) return;
+    setLinkLatencyMs(String(link.forward.baseLatencyMs));
+    setLinkLossRate(String(link.forward.packetLossRate));
+    setLinkConn(link.forward.connectivity);
+  };
+
+  const handleSelectPrimaryTarget = (primaryId: string) => {
+    setReplTargetPrimaryId(primaryId);
+    const p = primaryNodes.find((n) => n.id === primaryId);
+    if (!p || p.kind !== "replicated_primary") return;
+    setReplMode(p.config.replicationMode);
+    setReplWriteAckPolicy(p.config.writeAckPolicy);
+    setReplSyncQuorum(
+      p.config.requiredSyncReplicas !== undefined ? String(p.config.requiredSyncReplicas) : "1"
+    );
+    setReplAckStage(p.config.standbyAckStage);
+    setReplAckTimeoutMs(
+      p.config.writeAckTimeoutMs !== undefined ? String(p.config.writeAckTimeoutMs) : "250"
+    );
+    setReplDelayMs(
+      p.config.replicationDelayMs !== undefined ? String(p.config.replicationDelayMs) : "5"
+    );
+  };
+
+  const handleSelectRetryTarget = (nodeId: string) => {
+    setRetryTargetId(nodeId);
+    const n = retryBreakerNodes.find((c) => c.id === nodeId);
+    if (!n) return;
+    setRetryAttachIdemKey(
+      (n.kind === "client" || n.kind === "app_server") && Boolean(n.config.attachIdempotencyKey)
+    );
+    if (n.kind === "client" && n.config.retryPolicy) {
+      setRetryConfigDraft(structuredClone(n.config.retryPolicy));
+    } else if (n.kind === "app_server" && n.config.downstreamRetryPolicy) {
+      setRetryConfigDraft(structuredClone(n.config.downstreamRetryPolicy));
+    } else {
+      setRetryConfigDraft(createDefaultRetryPolicy());
+    }
+  };
+
+  const handleSelectBreakerTarget = (nodeId: string) => {
+    setBreakerTargetId(nodeId);
+    const n = retryBreakerNodes.find((c) => c.id === nodeId);
+    if (!n) return;
+    if (n.kind === "client" && n.config.circuitBreaker) {
+      setBreakerConfigDraft(structuredClone(n.config.circuitBreaker));
+    } else if (n.kind === "app_server" && n.config.downstreamCircuitBreaker) {
+      setBreakerConfigDraft(structuredClone(n.config.downstreamCircuitBreaker));
+    } else {
+      setBreakerConfigDraft(createDefaultCircuitBreaker());
+    }
+  };
+
+  const handleSelectRateLimiterTarget = (nodeId: string) => {
+    setRlTargetId(nodeId);
+    const n = rateLimiterNodes.find((c) => c.id === nodeId);
+    if (
+      n &&
+      (n.kind === "app_server" ||
+        n.kind === "database" ||
+        n.kind === "replicated_primary" ||
+        n.kind === "message_queue") &&
+      n.config.rateLimiter
+    ) {
+      setRlConfigDraft(structuredClone(n.config.rateLimiter));
+    } else {
+      setRlConfigDraft(createDefaultTokenBucket());
+    }
+  };
+
+  const handleSelectQueueTarget = (nodeId: string) => {
+    setMqTargetId(nodeId);
+    const n = queueNodes.find((c) => c.id === nodeId);
+    if (!n || n.kind !== "message_queue") return;
+    setMqMaxDepth(String(n.config.maxQueueDepth));
+    setMqMaxInFlight(String(n.config.maxInFlightDeliveries));
+    setMqMaxDeliveries(String(n.config.maxDeliveries));
+    setMqAckTimeoutMs(String(n.config.ackTimeoutMs));
+    setMqOverflowPolicy(n.config.overflowPolicy);
+  };
+
+  const handleSelectIdemTarget = (nodeId: string) => {
+    setIdemTargetId(nodeId);
+    const n = idempotencyNodes.find((c) => c.id === nodeId);
+    if (
+      n &&
+      (n.kind === "database" || n.kind === "replicated_primary" || n.kind === "message_queue") &&
+      n.config.idempotency
+    ) {
+      setIdemConfigDraft(structuredClone(n.config.idempotency));
+    } else {
+      setIdemConfigDraft(createDefaultIdempotencyCache());
+    }
+  };
 
   const handleClose = onClose;
 
@@ -811,7 +914,7 @@ function ForkMutateDialogForm({
       mutations: queuedMutations,
       runImmediately
     });
-    if (!created) {
+    if (!created && !studioStore.getState().workerError) {
       setLocalError("Fork rejected — check validation errors above.");
     }
   };
@@ -898,7 +1001,7 @@ function ForkMutateDialogForm({
                   id="mut-cap-node"
                   className="select-field mono"
                   value={selectedNodeId}
-                  onChange={(e) => setSelectedNodeId(e.target.value)}
+                  onChange={(e) => handleSelectCapacityNode(e.target.value)}
                 >
                   {capacityNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1025,7 +1128,7 @@ function ForkMutateDialogForm({
                   id="mut-link-select"
                   className="select-field mono"
                   value={selectedLinkId}
-                  onChange={(e) => setSelectedLinkId(e.target.value)}
+                  onChange={(e) => handleSelectLink(e.target.value)}
                 >
                   {effectiveExperiment.links.map((l) => (
                     <option key={l.id} value={l.id}>
@@ -1152,7 +1255,7 @@ function ForkMutateDialogForm({
                   id="mut-repl-primary"
                   className="select-field mono"
                   value={replTargetPrimaryId}
-                  onChange={(e) => setReplTargetPrimaryId(e.target.value)}
+                  onChange={(e) => handleSelectPrimaryTarget(e.target.value)}
                 >
                   {primaryNodes.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -1338,7 +1441,7 @@ function ForkMutateDialogForm({
                   id="mut-retry-target"
                   className="select-field mono"
                   value={retryTargetId}
-                  onChange={(e) => setRetryTargetId(e.target.value)}
+                  onChange={(e) => handleSelectRetryTarget(e.target.value)}
                 >
                   {retryBreakerNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1372,7 +1475,7 @@ function ForkMutateDialogForm({
                   id="mut-cb-target"
                   className="select-field mono"
                   value={breakerTargetId}
-                  onChange={(e) => setBreakerTargetId(e.target.value)}
+                  onChange={(e) => handleSelectBreakerTarget(e.target.value)}
                 >
                   {retryBreakerNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1412,7 +1515,7 @@ function ForkMutateDialogForm({
                   id="mut-rl-target"
                   className="select-field mono"
                   value={rlTargetId}
-                  onChange={(e) => setRlTargetId(e.target.value)}
+                  onChange={(e) => handleSelectRateLimiterTarget(e.target.value)}
                 >
                   {rateLimiterNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1444,7 +1547,7 @@ function ForkMutateDialogForm({
                   id="mut-mq-target"
                   className="select-field mono"
                   value={mqTargetId}
-                  onChange={(e) => setMqTargetId(e.target.value)}
+                  onChange={(e) => handleSelectQueueTarget(e.target.value)}
                 >
                   {queueNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1536,7 +1639,7 @@ function ForkMutateDialogForm({
                   id="mut-idem-target"
                   className="select-field mono"
                   value={idemTargetId}
-                  onChange={(e) => setIdemTargetId(e.target.value)}
+                  onChange={(e) => handleSelectIdemTarget(e.target.value)}
                 >
                   {idempotencyNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1801,7 +1904,7 @@ function ForkMutateDialogForm({
                     value={topoAction === "REMOVE_LINK" ? selectedLinkId : topoTargetId}
                     onChange={(e) =>
                       topoAction === "REMOVE_LINK"
-                        ? setSelectedLinkId(e.target.value)
+                        ? handleSelectLink(e.target.value)
                         : setTopoTargetId(e.target.value)
                     }
                   >

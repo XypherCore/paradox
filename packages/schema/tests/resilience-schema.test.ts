@@ -459,9 +459,53 @@ describe("Schema 1.2.0 & Resilience Validation/Hydration", () => {
       recordedCommands: []
     };
 
-    const compat = assessExperimentEngineCompatibility(legacyV1, "0.4.0");
+    const compat = assessExperimentEngineCompatibility(legacyV1, "0.5.0");
     expect(compat.compatible).toBe(true);
     expect(compat.legacyGenesisRange).toBe(true);
+
+    const compatV04 = assessExperimentEngineCompatibility(
+      { ...legacyV1, engineCompatibility: ">=0.4.0 <0.5.0" },
+      "0.5.0"
+    );
+    expect(compatV04.compatible).toBe(true);
+    expect(compatV04.legacyGenesisRange).toBe(true);
+    expect(compatV04.advisoryNotice).toContain("v0.4.0");
+
+    const burstExceedsLimit = validateExperiment({
+      ...legacyV1,
+      limits: { maxVirtualTimeMs: 120 },
+      nodes: legacyV1.nodes.map((n) =>
+        n.kind === "client"
+          ? {
+              ...n,
+              config: {
+                ...n.config,
+                arrivalPattern: "burst",
+                burstConfig: { burstRateRps: 200, burstDurationMs: 500, quietDurationMs: 100 }
+              }
+            }
+          : n
+      )
+    });
+    expect(burstExceedsLimit.valid).toBe(false);
+    expect(burstExceedsLimit.issues.some((i) => i.code === "TIME_EXCEEDS_LIMIT")).toBe(true);
+
+    const jitterExceedsLimit = validateExperiment({
+      ...legacyV1,
+      limits: { maxVirtualTimeMs: 120 },
+      nodes: [
+        ...legacyV1.nodes,
+        {
+          id: "db-j",
+          kind: "database",
+          label: "DB Jitter",
+          config: { readLatencyMs: 2, writeLatencyMs: 5, latencyJitterMs: 500, maxConnections: 2, maxQueueDepth: 4 },
+          position: { x: 200, y: 0 }
+        }
+      ]
+    });
+    expect(jitterExceedsLimit.valid).toBe(false);
+    expect(jitterExceedsLimit.issues.some((i) => i.code === "TIME_EXCEEDS_LIMIT")).toBe(true);
 
     const migrated = migrateLegacyExperimentToCurrentEngine(legacyV1);
     expect(migrated.engineCompatibility).toBe(SUPPORTED_ENGINE_COMPATIBILITY);

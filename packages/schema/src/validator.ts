@@ -116,6 +116,7 @@ export function assessExperimentEngineCompatibility(
     readonly minEngine: SemverTuple;
     readonly maxBoundToken: string;
   }[] = [
+    { label: "v0.4.0", probeVersion: [0, 4, 0], minEngine: [0, 5, 0], maxBoundToken: "<0.5.0" },
     { label: "v0.3.0", probeVersion: [0, 3, 0], minEngine: [0, 4, 0], maxBoundToken: "<0.4.0" },
     { label: "v0.2.0", probeVersion: [0, 2, 0], minEngine: [0, 3, 0], maxBoundToken: "<0.3.0" },
     { label: "v0.1.0", probeVersion: [0, 1, 0], minEngine: [0, 2, 0], maxBoundToken: "<0.2.0" }
@@ -836,6 +837,22 @@ export function validateExperiment(input: unknown): ValidationResult {
         node.id,
         issues
       );
+      if (node.config.burstConfig) {
+        checkQuantizableMs(
+          node.config.burstConfig.burstDurationMs,
+          limits.maxVirtualTimeUs,
+          `nodes.${String(i)}.config.burstConfig.burstDurationMs`,
+          node.id,
+          issues
+        );
+        checkQuantizableMs(
+          node.config.burstConfig.quietDurationMs,
+          limits.maxVirtualTimeUs,
+          `nodes.${String(i)}.config.burstConfig.quietDurationMs`,
+          node.id,
+          issues
+        );
+      }
       if (node.config.arrivalPattern === "burst" && !node.config.burstConfig) {
         issues.push({
           code: "MISSING_BURST_CONFIG",
@@ -1130,6 +1147,13 @@ export function validateExperiment(input: unknown): ValidationResult {
         node.config.writeLatencyMs,
         limits.maxVirtualTimeUs,
         `nodes.${String(i)}.config.writeLatencyMs`,
+        node.id,
+        issues
+      );
+      checkQuantizableMs(
+        node.config.latencyJitterMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.latencyJitterMs`,
         node.id,
         issues
       );

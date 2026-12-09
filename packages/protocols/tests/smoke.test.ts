@@ -12,7 +12,7 @@ describe("@paradox/protocols package surface & documentation contracts", () => {
   it("exports package metadata and complete safety/liveness/counterexample documentation", () => {
     expect(PROTOCOLS_PACKAGE_INFO).toEqual({
       packageName: "@paradox/protocols",
-      version: "0.4.0"
+      version: "0.5.0"
     });
     expect(REPLICATION_MONITOR_ID).toBe("__paradox_repl_monitor__");
 

@@ -16,7 +16,13 @@ import {
 import { ReplicatedPrimaryComponent, ReplicatedReplicaComponent } from "@paradox/protocols";
 import type { RetryPolicyConfig } from "@paradox/resilience";
 import {
+  EXPERIMENT_SCHEMA_VERSION_1_1,
+  EXPERIMENT_SCHEMA_VERSION_1_2,
+  REPLICATION_ENGINE_COMPATIBILITY,
+  RESILIENCE_ENGINE_COMPATIBILITY,
   createNodeComponent,
+  hasReplicationFeatures,
+  hasResilienceFeatures,
   validateExperiment,
   type ExperimentDefinitionV1,
   type ExperimentLink,
@@ -437,6 +443,18 @@ function mutateEffectiveConfigOnly(
         }
         const removedNode = nodes[idx]!;
         nodes.splice(idx, 1);
+        for (let nIdx = 0; nIdx < nodes.length; nIdx++) {
+          const candidate = nodes[nIdx]!;
+          if (candidate.kind === "load_balancer" && candidate.config.targets.includes(mutation.targetId)) {
+            nodes[nIdx] = {
+              ...candidate,
+              config: {
+                ...candidate.config,
+                targets: candidate.config.targets.filter((t) => t !== mutation.targetId)
+              }
+            };
+          }
+        }
         if (removedNode.kind === "replicated_replica") {
           for (let nIdx = 0; nIdx < nodes.length; nIdx++) {
             const candidate = nodes[nIdx]!;
@@ -794,12 +812,31 @@ function mutateEffectiveConfigOnly(
     }
   }
 
-  return {
+  const nextDraft: ExperimentDefinitionV1 = {
     ...projected,
     nodes,
     links,
     faults
   };
+  if (hasResilienceFeatures(nextDraft) && nextDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2) {
+    return {
+      ...nextDraft,
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_2,
+      engineCompatibility: RESILIENCE_ENGINE_COMPATIBILITY
+    };
+  }
+  if (
+    hasReplicationFeatures(nextDraft) &&
+    nextDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1 &&
+    nextDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2
+  ) {
+    return {
+      ...nextDraft,
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_1,
+      engineCompatibility: REPLICATION_ENGINE_COMPATIBILITY
+    };
+  }
+  return nextDraft;
 }
 
 /**
@@ -1177,12 +1214,15 @@ export function applyBranchMutationBatch(input: {
         case "UPDATE_RETRY_POLICY": {
           const comp = input.sim.nodes.get(mutation.targetId);
           if (comp instanceof ClientWorkloadComponent) {
-            comp.reconfigureResilience({
-              ...(mutation.retryPolicy !== undefined ? { retryPolicy: mutation.retryPolicy } : {}),
-              ...(mutation.attachIdempotencyKey !== undefined
-                ? { attachIdempotencyKey: mutation.attachIdempotencyKey }
-                : {})
-            });
+            comp.reconfigureResilience(
+              {
+                ...(mutation.retryPolicy !== undefined ? { retryPolicy: mutation.retryPolicy } : {}),
+                ...(mutation.attachIdempotencyKey !== undefined
+                  ? { attachIdempotencyKey: mutation.attachIdempotencyKey }
+                  : {})
+              },
+              virtualTimeUs
+            );
           } else if (comp instanceof ApplicationServerComponent) {
             comp.reconfigureResilience(
               {

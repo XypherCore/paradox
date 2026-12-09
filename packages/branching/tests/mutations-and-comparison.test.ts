@@ -573,4 +573,48 @@ describe("@paradox/branching explicit mutations and comparative analytics", () =
     expect(stepRes.report?.firstDivergence).toEqual(syncReport.firstDivergence);
     expect(stepRes.report?.firstOperationalDivergence).toEqual(syncReport.firstOperationalDivergence);
   });
+
+  it("removes deleted backend from load_balancer targets and upgrades schemaVersion when resilience policy is added on branch", () => {
+    const exp = makeMultiNodeExperiment(); // schemaVersion "1.0.0" with lb-1 -> ["app-1", "app-2"]
+    const lineage = new TraceLineageStore();
+    const ckpts = new CheckpointManager(lineage);
+    const branches = new BranchManager(ckpts, lineage);
+    const { sim: trunkSim } = branches.initTrunkWorkspace(exp);
+    trunkSim.engine.initialize();
+    for (let i = 0; i < 4; i++) trunkSim.engine.step();
+    const ckpt = branches.recordCheckpointOnBranch({
+      sim: trunkSim,
+      effectiveConfig: exp,
+      branchId: "trunk",
+      kind: "MANUAL"
+    });
+
+    const forked = branches.forkBranch({
+      parentCheckpointId: ckpt.checkpointId,
+      name: "remove-backend-and-add-retry",
+      mutations: [
+        { kind: "REMOVE_LINK", targetId: "l-lb-app2" },
+        { kind: "REMOVE_LINK", targetId: "l-app2-db" },
+        { kind: "REMOVE_NODE", targetId: "app-2" },
+        {
+          kind: "UPDATE_RETRY_POLICY",
+          targetId: "client-1",
+          retryPolicy: {
+            maxAttempts: 2,
+            perAttemptTimeoutMs: 50,
+            backoffStrategy: "FIXED",
+            baseBackoffMs: 5,
+            maxBackoffMs: 5,
+            jitterMode: "NONE"
+          }
+        }
+      ]
+    });
+
+    const out = forked.sim.engine.runToCompletion();
+    expect(out.status).toBe("COMPLETED_BY_CONDITION");
+    const lbNode = forked.baseCheckpoint.snapshot.effectiveConfig.nodes.find((n) => n.id === "lb-1");
+    expect(lbNode?.kind === "load_balancer" ? lbNode.config.targets : []).toEqual(["app-1"]);
+    expect(forked.baseCheckpoint.snapshot.effectiveConfig.schemaVersion).toBe("1.2.0");
+  });
 });

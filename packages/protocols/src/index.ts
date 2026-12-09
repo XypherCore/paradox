@@ -35,5 +35,5 @@ export {
 
 export const PROTOCOLS_PACKAGE_INFO = {
   packageName: "@paradox/protocols",
-  version: "0.4.0"
+  version: "0.5.0"
 } as const;
