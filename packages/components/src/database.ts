@@ -342,6 +342,8 @@ export class DatabaseComponent implements SimulationComponent {
         this.rateLimiter = new TokenBucketRateLimiter<NetworkEnvelope>(s.rateLimiter.config);
       }
       this.rateLimiter.restore(s.rateLimiter);
+    } else {
+      this.rateLimiter = undefined;
     }
     this.rateDrainEventId = s.rateDrainEventId ?? null;
     if (s.idempotencyCache !== undefined) {
@@ -349,6 +351,8 @@ export class DatabaseComponent implements SimulationComponent {
         this.idempotencyCache = new BoundedIdempotencyCache(s.idempotencyCache.config);
       }
       this.idempotencyCache.restore(s.idempotencyCache);
+    } else {
+      this.idempotencyCache = undefined;
     }
     this.coalescedWaiters.clear();
     if (s.coalescedWaiters !== undefined) {
@@ -378,10 +382,16 @@ export class DatabaseComponent implements SimulationComponent {
     if (s.localClock !== undefined) {
       this.localClockUsed = true;
       this.ensureLocalClock().restore(s.localClock);
+    } else {
+      this.localClock = undefined;
+      this.localClockUsed = false;
     }
     if (s.diskModel !== undefined) {
       this.diskModelUsed = true;
       this.ensureDiskModel().restore(s.diskModel);
+    } else {
+      this.diskModel = undefined;
+      this.diskModelUsed = false;
     }
   }
 

@@ -443,13 +443,15 @@ export class ApplicationServerComponent implements SimulationComponent {
       this.activeSlots.set(k, v);
     }
     this.queue = nextQueue;
-    if (s.attachIdempotencyKey !== undefined) this.attachIdempotencyKey = s.attachIdempotencyKey;
-    if (s.downstreamQueueTarget !== undefined) this.downstreamQueueTarget = s.downstreamQueueTarget;
+    this.attachIdempotencyKey = s.attachIdempotencyKey ?? false;
+    this.downstreamQueueTarget = s.downstreamQueueTarget ?? false;
     if (s.rateLimiter !== undefined) {
       if (!this.rateLimiter) {
         this.rateLimiter = new TokenBucketRateLimiter<NetworkEnvelope>(s.rateLimiter.config);
       }
       this.rateLimiter.restore(s.rateLimiter);
+    } else {
+      this.rateLimiter = undefined;
     }
     this.rateDrainEventId = s.rateDrainEventId ?? null;
     if (s.downstreamCircuitBreaker !== undefined) {
@@ -460,6 +462,8 @@ export class ApplicationServerComponent implements SimulationComponent {
         });
       }
       this.downstreamCircuitBreaker.restore(s.downstreamCircuitBreaker);
+    } else {
+      this.downstreamCircuitBreaker = undefined;
     }
     this.downstreamCooldownEventId = s.downstreamCooldownEventId ?? null;
     if (s.downstreamRetryPolicy !== undefined) {
@@ -468,20 +472,31 @@ export class ApplicationServerComponent implements SimulationComponent {
       if (!this.downstreamRetryBudget) {
         this.downstreamRetryBudget = new RetryBudgetTracker(s.downstreamRetryPolicy.retryBudget);
       }
+    } else {
+      this.rawDownstreamRetryPolicy = undefined;
+      this.validatedDownstreamRetryPolicy = undefined;
     }
     if (s.downstreamRetryBudget !== undefined) {
       if (!this.downstreamRetryBudget) {
         this.downstreamRetryBudget = new RetryBudgetTracker(s.downstreamRetryPolicy?.retryBudget);
       }
       this.downstreamRetryBudget.restore(s.downstreamRetryBudget);
+    } else if (s.downstreamRetryPolicy === undefined) {
+      this.downstreamRetryBudget = undefined;
     }
     if (s.localClock !== undefined) {
       this.localClockUsed = true;
       this.ensureLocalClock().restore(s.localClock);
+    } else {
+      this.localClock = undefined;
+      this.localClockUsed = false;
     }
     if (s.diskModel !== undefined) {
       this.diskModelUsed = true;
       this.ensureDiskModel().restore(s.diskModel);
+    } else {
+      this.diskModel = undefined;
+      this.diskModelUsed = false;
     }
   }
 
@@ -526,7 +541,7 @@ export class ApplicationServerComponent implements SimulationComponent {
       if (!this.downstreamRetryBudget) {
         this.downstreamRetryBudget = new RetryBudgetTracker(patch.downstreamRetryPolicy.retryBudget);
       } else {
-        this.downstreamRetryBudget.updateConfig(patch.downstreamRetryPolicy.retryBudget);
+        this.downstreamRetryBudget.updateConfig(patch.downstreamRetryPolicy.retryBudget, ctx.virtualTimeUs);
       }
     }
   }
@@ -1492,7 +1507,7 @@ export class ApplicationServerComponent implements SimulationComponent {
                   ctx
                 );
               }
-              this.resilienceMonitor?.recordClockSkewEvent(1);
+              this.resilienceMonitor?.recordClockSkewTimersRescheduled(1);
             }
           }
         }

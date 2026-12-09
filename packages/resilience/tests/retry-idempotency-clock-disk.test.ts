@@ -302,5 +302,29 @@ describe("LocalClockModel, DiskIoFaultModel, ResilienceMonitor & Aggregate Budge
         totalMaxIdempotencyEntries: 0
       })
     ).toThrow(/Aggregate queue capacity/);
+
+    // RetryBudgetTracker rescales bucket progression cleanly across windowMs changes
+    const rescaledBudget = new RetryBudgetTracker({
+      enabled: true,
+      windowMs: 1_000,
+      maxRetryRatio: 0.2,
+      minRetriesInWindow: 1
+    });
+    rescaledBudget.recordFirstAttempt(asSimTimeUs(msToUs(1_000)));
+    rescaledBudget.updateConfig({
+      enabled: true,
+      windowMs: 10_000,
+      maxRetryRatio: 0.2,
+      minRetriesInWindow: 1
+    }, asSimTimeUs(msToUs(1_000)));
+    expect(rescaledBudget.getWindowCounts(asSimTimeUs(msToUs(5_000))).firstAttempts).toBe(1);
+    expect(rescaledBudget.getWindowCounts(asSimTimeUs(msToUs(12_000))).firstAttempts).toBe(0);
+
+    // Rescheduling local clock timers increments clockSkewTimersRescheduled without inflating clockSkewEvents
+    monitor.recordClockSkewEvent(0);
+    monitor.recordClockSkewTimersRescheduled(3);
+    const skewSummary = monitor.getSummary();
+    expect(skewSummary.clockSkewEvents).toBe(1);
+    expect(skewSummary.clockSkewTimersRescheduled).toBe(3);
   });
 });

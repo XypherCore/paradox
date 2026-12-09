@@ -4,6 +4,7 @@ import {
   ParadoxError,
   SimulationEngine,
   asSimTimeUs,
+  computeCanonicalStateHashFromSnapshot,
   msToUs,
   type SimTimeUs,
   type SimulationComponent,
@@ -819,5 +820,76 @@ describe("v0.4.0 @paradox/components resilience integration", () => {
       expect(restored.e.getCanonicalStateHash()).toBe(targetHash);
       expect(restored.m.getSummary()).toEqual(baseline.m.getSummary());
     }
+  });
+
+  it("snapshots drift-only Client localClock, records single clockSkewEvents count, and resets absent submodels on restore", () => {
+    const links = new LinkDirectory();
+    links.register("c-app", "c1", "app1");
+    const metrics = new ConservationMetricsSink();
+    const mon = new ResilienceMonitor();
+    const faults: ScheduledFault[] = [
+      { id: "f-fail", type: "NODE_CRASH", targetId: "app1", atTimeMs: 0 },
+      { id: "f-skew", type: "CLOCK_SKEW", targetId: "c1", atTimeMs: 40, durationMs: 2_000, offsetMs: 0, driftPpm: 50_000 }
+    ];
+
+    const client = new ClientWorkloadComponent({
+      id: "c1",
+      targetId: "app1",
+      arrivalPattern: "constant",
+      rateRps: 200,
+      maxRequests: 2,
+      requestTimeoutMs: 5,
+      readRatio: 0,
+      circuitBreaker: {
+        enabled: true,
+        slidingWindowSize: 4,
+        minimumNumberOfCalls: 1,
+        failureRateThreshold: 0.5,
+        consecutiveFailureThreshold: 1,
+        openDurationMs: 200,
+        halfOpenMaxCalls: 1,
+        halfOpenSuccessThreshold: 1,
+        cooldownClockMode: "LOCAL_CLOCK"
+      },
+      links,
+      metricsSink: metrics,
+      resilienceMonitor: mon
+    });
+    const app = new ApplicationServerComponent({
+      id: "app1",
+      serviceTimeMs: 1,
+      maxConcurrency: 4,
+      maxQueueDepth: 4,
+      links,
+      metricsSink: metrics,
+      resilienceMonitor: mon
+    });
+    const eng = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.2.0",
+      masterSeed: "drift-client-clock",
+      termination: { maxVirtualTimeUs: msToUs(100), stopWhenIdle: true }
+    });
+    eng.registerComponent(createLink("c-app", "c1", "app1", 2));
+    eng.registerComponent(client);
+    eng.registerComponent(app);
+    eng.registerSystemComponent(mon);
+    eng.registerSystemComponent(new FaultSchedulerComponent(faults));
+
+    eng.initialize();
+    const preSkewSnap = eng.snapshot();
+    expect((client.snapshot() as { localClock?: unknown }).localClock).toBeUndefined();
+
+    eng.runToCompletion();
+    expect(mon.getSummary().clockSkewEvents).toBe(1);
+    expect(mon.getSummary().clockSkewTimersRescheduled).toBe(1);
+    const postSkewClientSnap = client.snapshot() as { localClock?: { driftPpm: number; offsetMs: number } };
+    expect(postSkewClientSnap.localClock).toBeDefined();
+    expect(postSkewClientSnap.localClock?.driftPpm).toBe(50_000);
+
+    // Restoring pre-skew checkpoint onto live skewed engine clears absent localClock
+    eng.restore(preSkewSnap);
+    expect((client.snapshot() as { localClock?: unknown }).localClock).toBeUndefined();
+    expect(eng.getCanonicalStateHash()).toBe(computeCanonicalStateHashFromSnapshot(preSkewSnap));
   });
 });

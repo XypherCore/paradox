@@ -186,4 +186,66 @@ describe("CircuitBreaker state transitions & generation-aware probe isolation", 
       expect(clone.snapshot()).toEqual(snap);
     }
   });
+
+  it("does not treat RATE_LIMITED_429 as success when countRateLimitAsFailure is false in CLOSED or HALF_OPEN", () => {
+    const cb = new CircuitBreaker({
+      enabled: true,
+      slidingWindowSize: 4,
+      minimumNumberOfCalls: 2,
+      failureRateThreshold: 0.5,
+      consecutiveFailureThreshold: 2,
+      openDurationMs: 1000,
+      halfOpenMaxCalls: 1,
+      halfOpenSuccessThreshold: 1,
+      countRateLimitAsFailure: false
+    });
+
+    // CLOSED: 1 real failure followed by a non-counted 429 must NOT reset consecutiveFailures or dilute window with a fake success
+    const c1 = cb.evaluateDispatch(asSimTimeUs(0));
+    expect(c1.allowed).toBe(true);
+    cb.recordOutcome({ ok: false, probeGeneration: 1, canonicalNowUs: asSimTimeUs(10_000), failureReason: "TIMEOUT" });
+
+    const c429 = cb.evaluateDispatch(asSimTimeUs(20_000));
+    expect(c429.allowed).toBe(true);
+    const r429Closed = cb.recordOutcome({
+      ok: false,
+      probeGeneration: 1,
+      canonicalNowUs: asSimTimeUs(30_000),
+      failureReason: "RATE_LIMITED_429"
+    });
+    expect(r429Closed.currentState).toBe("CLOSED");
+
+    // Second real failure opens immediately because consecutiveFailures was preserved (1 -> 2)
+    const c2 = cb.evaluateDispatch(asSimTimeUs(40_000));
+    expect(c2.allowed).toBe(true);
+    const opened = cb.recordOutcome({
+      ok: false,
+      probeGeneration: 1,
+      canonicalNowUs: asSimTimeUs(50_000),
+      failureReason: "DB_ERROR"
+    });
+    expect(opened.currentState).toBe("OPEN");
+
+    // HALF_OPEN: a RATE_LIMITED_429 probe must neither transition to CLOSED nor wedge halfOpenCompleted
+    const probe429 = cb.evaluateDispatch(asSimTimeUs(msToUs(1051)));
+    expect(probe429.allowed).toBe(true);
+    expect(probe429.state).toBe("HALF_OPEN");
+    const r429HalfOpen = cb.recordOutcome({
+      ok: false,
+      probeGeneration: cb.getGeneration(),
+      canonicalNowUs: asSimTimeUs(msToUs(1060)),
+      failureReason: "RATE_LIMITED_429"
+    });
+    expect(r429HalfOpen.currentState).toBe("HALF_OPEN");
+
+    // A genuine probe can still execute and close the breaker cleanly
+    const realProbe = cb.evaluateDispatch(asSimTimeUs(msToUs(1070)));
+    expect(realProbe.allowed).toBe(true);
+    const closed = cb.recordOutcome({
+      ok: true,
+      probeGeneration: cb.getGeneration(),
+      canonicalNowUs: asSimTimeUs(msToUs(1080))
+    });
+    expect(closed.currentState).toBe("CLOSED");
+  });
 });

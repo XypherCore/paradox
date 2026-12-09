@@ -197,6 +197,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
   private attachIdempotencyKey: boolean;
   private cooldownWakeupEventId: string | null = null;
   private localClock: LocalClockModel | undefined;
+  private localClockUsed = false;
 
   private generated = 0;
   private completed = 0;
@@ -351,9 +352,12 @@ export class ClientWorkloadComponent implements SimulationComponent {
     if (payload.targetId !== this.id) {
       return;
     }
+    if (payload.type === "CLOCK_SKEW" || payload.type === "CLOCK_SKEW_RESET") {
+      this.localClockUsed = true;
+    }
     applyNodeResilienceFault(payload, ctx, {
       componentId: this.id,
-      localClock: this.ensureLocalClock(),
+      localClock: this.localClockUsed ? this.ensureLocalClock() : undefined,
       monitor: this.resilienceMonitor,
       onClockUpdated: () => {
         const clock = this.ensureLocalClock();
@@ -383,7 +387,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
             } else {
               this.scheduleCbCooldownTimer(wakeup.canonicalFireUs, this.circuitBreaker.getGeneration(), ctx);
             }
-            this.resilienceMonitor?.recordClockSkewEvent(1);
+            this.resilienceMonitor?.recordClockSkewTimersRescheduled(1);
           }
         }
       }
@@ -411,7 +415,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
               circuitBreakerRejections: this.circuitBreaker.getRejectionsCount()
             }
           : {}),
-        ...(this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {})
+        ...(this.localClockUsed && this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {})
       }
     };
   }
@@ -466,7 +470,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
         snap.cooldownWakeupEventId = this.cooldownWakeupEventId;
       }
     }
-    if (this.localClock && this.localClock.getOffsetMs() !== 0) {
+    if (this.localClockUsed && this.localClock) {
       snap.localClock = this.localClock.snapshot();
     }
     return snap;
@@ -578,21 +582,24 @@ export class ClientWorkloadComponent implements SimulationComponent {
     for (const [k, v] of nextSessions) {
       this.sessions.set(k, v);
     }
-    if (s.attachIdempotencyKey !== undefined) {
-      this.attachIdempotencyKey = s.attachIdempotencyKey;
-    }
+    this.attachIdempotencyKey = s.attachIdempotencyKey ?? false;
     if (s.retryPolicy !== undefined) {
       this.rawRetryPolicy = deepCloneJson(s.retryPolicy);
       this.validatedRetryPolicy = validateRetryPolicyConfig(s.retryPolicy);
       if (!this.retryBudget) {
         this.retryBudget = new RetryBudgetTracker(s.retryPolicy.retryBudget);
       }
+    } else {
+      this.rawRetryPolicy = undefined;
+      this.validatedRetryPolicy = undefined;
     }
     if (s.retryBudget !== undefined) {
       if (!this.retryBudget) {
         this.retryBudget = new RetryBudgetTracker(s.retryPolicy?.retryBudget);
       }
       this.retryBudget.restore(s.retryBudget);
+    } else if (s.retryPolicy === undefined) {
+      this.retryBudget = undefined;
     }
     if (s.circuitBreaker !== undefined) {
       if (!this.circuitBreaker) {
@@ -602,19 +609,28 @@ export class ClientWorkloadComponent implements SimulationComponent {
         });
       }
       this.circuitBreaker.restore(s.circuitBreaker);
+    } else {
+      this.circuitBreaker = undefined;
     }
     this.cooldownWakeupEventId = s.cooldownWakeupEventId ?? null;
     if (s.localClock !== undefined) {
+      this.localClockUsed = true;
       this.ensureLocalClock().restore(s.localClock);
+    } else {
+      this.localClock = undefined;
+      this.localClockUsed = false;
     }
   }
 
-  public reconfigureResilience(patch: {
-    readonly retryPolicy?: RetryPolicyConfig | undefined;
-    readonly circuitBreaker?: CircuitBreakerConfig | undefined;
-    readonly attachIdempotencyKey?: boolean | undefined;
-    readonly forceResetCircuitBreaker?: boolean | undefined;
-  }): void {
+  public reconfigureResilience(
+    patch: {
+      readonly retryPolicy?: RetryPolicyConfig | undefined;
+      readonly circuitBreaker?: CircuitBreakerConfig | undefined;
+      readonly attachIdempotencyKey?: boolean | undefined;
+      readonly forceResetCircuitBreaker?: boolean | undefined;
+    },
+    nowUs?: SimTimeUs
+  ): void {
     if (patch.attachIdempotencyKey !== undefined) {
       this.attachIdempotencyKey = patch.attachIdempotencyKey;
     }
@@ -624,7 +640,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
       if (!this.retryBudget) {
         this.retryBudget = new RetryBudgetTracker(patch.retryPolicy.retryBudget);
       } else {
-        this.retryBudget.updateConfig(patch.retryPolicy.retryBudget);
+        this.retryBudget.updateConfig(patch.retryPolicy.retryBudget, nowUs);
       }
     }
     if (patch.circuitBreaker !== undefined) {

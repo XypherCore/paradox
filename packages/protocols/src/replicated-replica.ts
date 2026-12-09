@@ -484,10 +484,17 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
       this.localClockUsed = true;
       this.ensureLocalClock().restore(s.localClock);
       this.lastLocalReplicaClockUs = s.lastLocalReplicaClockUs ?? null;
+    } else {
+      this.localClock = undefined;
+      this.localClockUsed = false;
+      this.lastLocalReplicaClockUs = null;
     }
     if (s.diskModel !== undefined) {
       this.diskModelUsed = true;
       this.ensureDiskModel().restore(s.diskModel);
+    } else {
+      this.diskModel = undefined;
+      this.diskModelUsed = false;
     }
   }
 

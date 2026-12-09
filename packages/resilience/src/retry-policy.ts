@@ -199,7 +199,7 @@ export class RetryBudgetTracker {
     return this.suppressedCount;
   }
 
-  public updateConfig(config?: RetryBudgetConfig): void {
+  public updateConfig(config?: RetryBudgetConfig, nowUs?: SimTimeUs): void {
     const windowMs = config?.windowMs ?? 10_000;
     if (
       !Number.isFinite(windowMs) ||
@@ -219,8 +219,47 @@ export class RetryBudgetTracker {
     if (!Number.isInteger(minRetries) || minRetries < 0) {
       throw new ParadoxError("INVALID_EXPERIMENT_SCHEMA", "RetryBudget minRetriesInWindow must be an integer >= 0");
     }
+    if (nowUs !== undefined) {
+      this.advanceTo(nowUs);
+    }
+    const newBucketDurationUs = Math.max(1, Math.floor(msToUs(windowMs) / NUM_BUCKETS));
+    const oldBucketDurationUs = this.bucketDurationUs;
+    if (newBucketDurationUs !== oldBucketDurationUs) {
+      const refUs = nowUs !== undefined ? Math.max(0, nowUs) : this.currentBucketId * oldBucketDurationUs;
+      const newCurrentBucketId = Math.floor(refUs / newBucketDurationUs);
+      const newCurrentBucketIndex = newCurrentBucketId % NUM_BUCKETS;
+      const nextFirst = new Array<number>(NUM_BUCKETS).fill(0);
+      const nextRetry = new Array<number>(NUM_BUCKETS).fill(0);
+      for (let age = 0; age < NUM_BUCKETS; age += 1) {
+        const oldBucketId = this.currentBucketId - age;
+        if (oldBucketId < 0) {
+          break;
+        }
+        const oldIdx = ((this.currentBucketIndex - age) % NUM_BUCKETS + NUM_BUCKETS) % NUM_BUCKETS;
+        const firstCount = this.firstAttemptsBuckets[oldIdx] ?? 0;
+        const retryCount = this.retryAttemptsBuckets[oldIdx] ?? 0;
+        if (firstCount === 0 && retryCount === 0) {
+          continue;
+        }
+        const approxBucketUs = Math.min(
+          refUs,
+          oldBucketId * oldBucketDurationUs + Math.floor(oldBucketDurationUs / 2)
+        );
+        const mappedBucketId = Math.floor(approxBucketUs / newBucketDurationUs);
+        const newAge = newCurrentBucketId - mappedBucketId;
+        if (newAge >= 0 && newAge < NUM_BUCKETS) {
+          const targetIdx = ((newCurrentBucketIndex - newAge) % NUM_BUCKETS + NUM_BUCKETS) % NUM_BUCKETS;
+          nextFirst[targetIdx] = (nextFirst[targetIdx] ?? 0) + firstCount;
+          nextRetry[targetIdx] = (nextRetry[targetIdx] ?? 0) + retryCount;
+        }
+      }
+      this.bucketDurationUs = newBucketDurationUs;
+      this.currentBucketId = newCurrentBucketId;
+      this.currentBucketIndex = newCurrentBucketIndex;
+      this.firstAttemptsBuckets = nextFirst;
+      this.retryAttemptsBuckets = nextRetry;
+    }
     this.enabled = config?.enabled ?? false;
-    this.bucketDurationUs = Math.max(1, Math.floor(msToUs(windowMs) / NUM_BUCKETS));
     this.maxRetryRatio = ratio;
     this.minRetriesInWindow = minRetries;
   }

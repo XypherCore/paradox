@@ -564,12 +564,16 @@ export class MessageQueueComponent implements SimulationComponent {
         this.rateLimiter = new TokenBucketRateLimiter(s.rateLimiter.config);
       }
       this.rateLimiter.restore(s.rateLimiter);
+    } else {
+      this.rateLimiter = undefined;
     }
     if (s.idempotencyCache !== undefined) {
       if (!this.idempotencyCache) {
         this.idempotencyCache = new BoundedIdempotencyCache(s.idempotencyCache.config);
       }
       this.idempotencyCache.restore(s.idempotencyCache);
+    } else {
+      this.idempotencyCache = undefined;
     }
 
     this.availability = s.availability;
@@ -1292,7 +1296,7 @@ export class MessageQueueComponent implements SimulationComponent {
       });
     }
     const updated = this.localClock.recomputeLocalTimers(pendingTimers, ctx.virtualTimeUs);
-    this.monitor?.recordClockSkewEvent(updated.length);
+    this.monitor?.recordClockSkewTimersRescheduled(updated.length);
     for (const u of updated) {
       const existing = this.inFlightDeliveries.get(u.timerId);
       if (!existing) continue;
