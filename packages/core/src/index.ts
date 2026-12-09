@@ -36,6 +36,7 @@ export {
   DEFAULT_RESOURCE_LIMITS,
   EventPriority,
   HARD_RESOURCE_CEILINGS,
+  MAX_SYSTEM_COMPONENTS,
   type ExternalCommandAction,
   type MetricsHook,
   type RecordedCommand,

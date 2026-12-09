@@ -321,7 +321,7 @@ export function hydrateExperiment(
       ? new ReplicationConsistencyMonitor()
       : undefined;
   if (replicationMonitor) {
-    engine.registerComponent(replicationMonitor);
+    engine.registerSystemComponent(replicationMonitor);
   }
 
   const resilienceMonitor =
@@ -329,7 +329,7 @@ export function hydrateExperiment(
       ? new ResilienceMonitor()
       : undefined;
   if (resilienceMonitor) {
-    engine.registerComponent(resilienceMonitor);
+    engine.registerSystemComponent(resilienceMonitor);
     metrics.setResilienceProvider(() => resilienceMonitor.getSummary());
   }
 
@@ -364,7 +364,7 @@ export function hydrateExperiment(
   }
 
   const scheduler = new FaultSchedulerComponent(def.faults);
-  engine.registerComponent(scheduler);
+  engine.registerSystemComponent(scheduler);
 
   return {
     experiment: def,

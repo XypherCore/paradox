@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   EventPriority,
+  MAX_SYSTEM_COMPONENTS,
   ParadoxError,
   SimulationEngine,
   asSimTimeUs,
@@ -417,5 +418,137 @@ describe("SimulationEngine determinism, cycle guard, commands & snapshots", () =
     expect(batch.yieldedReason).toBe("SLICE_BUDGET");
     sliced.engine.abortNonDeterministic("ABORTED_SAFETY_TIMEOUT", "watchdog triggered");
     expect(sliced.engine.getRunStatus()).toBe("ABORTED_SAFETY_TIMEOUT");
+  });
+
+  it("bounds system components separately from topology limits, preserves future replay commands, and sets ABORTED_LIMIT_EXCEEDED on dispatch overflow", () => {
+    const noopComponent = (id: string): SimulationComponent => ({
+      id,
+      kind: "noop",
+      init() {},
+      onEvent() {},
+      snapshot() {
+        return {};
+      },
+      restore() {}
+    });
+
+    const bounded = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.2.0",
+      masterSeed: 9,
+      limits: { maxNodes: 1, maxLinks: 1 }
+    });
+    bounded.registerComponent(noopComponent("n1"));
+    bounded.registerComponent(noopComponent("l1"));
+    bounded.registerSystemComponent(noopComponent("sys-monitor"));
+    bounded.registerSystemComponent(noopComponent("sys-scheduler"));
+    expect(bounded.isSystemComponent("sys-monitor")).toBe(true);
+    expect(bounded.isSystemComponent("n1")).toBe(false);
+    expect(() => bounded.registerComponent(noopComponent("n2"))).toThrowError(ParadoxError);
+
+    bounded.initialize();
+    expect(() => bounded.unregisterDynamicComponent("sys-monitor")).toThrowError(ParadoxError);
+
+    const sysOverflow = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.2.0",
+      masterSeed: 10
+    });
+    for (let i = 0; i < MAX_SYSTEM_COMPONENTS; i++) {
+      sysOverflow.registerSystemComponent(noopComponent(`sys-${String(i)}`));
+    }
+    expect(() => sysOverflow.registerSystemComponent(noopComponent("sys-over"))).toThrowError(ParadoxError);
+
+    // Mid-event enqueueLiveCommand rejection + preserving future un-flushed recordedCommands
+    const receivedCommands: string[] = [];
+    const cmdEngine = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.2.0",
+      masterSeed: 11,
+      recordedCommands: [
+        {
+          commandSeq: 1,
+          atTimeUs: asSimTimeUs(150),
+          afterSeq: 2,
+          action: { kind: "PING", targetId: "c1", params: { label: "future" } }
+        }
+      ]
+    });
+    cmdEngine.registerComponent({
+      id: "c1",
+      kind: "cmd_target",
+      init(ctx) {
+        ctx.schedule({
+          timestampUs: asSimTimeUs(50),
+          priority: EventPriority.COMPONENT_WORK,
+          kind: "WORK",
+          targetComponentId: "c1"
+        });
+      },
+      onEvent(ev, ctx) {
+        if (ev.kind === "WORK") {
+          expect(() => cmdEngine.enqueueLiveCommand({ kind: "MID", targetId: "c1", params: {} })).toThrowError(ParadoxError);
+          ctx.schedule({
+            timestampUs: asSimTimeUs(150),
+            priority: EventPriority.COMPONENT_WORK,
+            kind: "DONE",
+            targetComponentId: "c1"
+          });
+        }
+      },
+      onExternalCommand(cmd) {
+        receivedCommands.push(
+          typeof cmd.action.params.label === "string" ? cmd.action.params.label : cmd.action.kind
+        );
+      },
+      snapshot() {
+        return {};
+      },
+      restore() {}
+    });
+    cmdEngine.initialize();
+    cmdEngine.step(); // WORK executes (afterSeq becomes 1; future cmd at afterSeq=2 still un-flushed)
+    cmdEngine.enqueueLiveCommand({ kind: "LIVE", targetId: "c1", params: { label: "live" } });
+    cmdEngine.runToCompletion();
+    expect(receivedCommands).toEqual(["live", "future"]);
+
+    // Resource limit failure inside onEvent transitions status to ABORTED_LIMIT_EXCEEDED
+    const floodEngine = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.2.0",
+      masterSeed: 12,
+      limits: { maxPendingEvents: 3 }
+    });
+    floodEngine.registerComponent({
+      id: "flooder",
+      kind: "flooder",
+      init(ctx) {
+        ctx.schedule({
+          timestampUs: asSimTimeUs(10),
+          priority: EventPriority.COMPONENT_WORK,
+          kind: "FLOOD",
+          targetComponentId: "flooder"
+        });
+      },
+      onEvent(_ev, ctx) {
+        for (let i = 0; i < 5; i++) {
+          ctx.schedule({
+            timestampUs: asSimTimeUs(20 + i),
+            priority: EventPriority.COMPONENT_WORK,
+            kind: "NOOP",
+            targetComponentId: "flooder"
+          });
+        }
+      },
+      snapshot() {
+        return {};
+      },
+      restore() {}
+    });
+    const floodOutcome = floodEngine.runToCompletion();
+    expect(floodOutcome.status).toBe("ABORTED_LIMIT_EXCEEDED");
+    expect(floodOutcome.error?.code).toBe("RESOURCE_LIMIT_EXCEEDED");
+    expect(floodEngine.getRunStatus()).toBe("ABORTED_LIMIT_EXCEEDED");
+    expect(floodEngine.getLastError()?.code).toBe("RESOURCE_LIMIT_EXCEEDED");
   });
 });

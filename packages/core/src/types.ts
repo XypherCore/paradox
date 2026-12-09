@@ -33,6 +33,8 @@ export interface ResourceLimits {
   readonly maxTrackedRequestLatencies: number;
 }
 
+export const MAX_SYSTEM_COMPONENTS = 16 as const;
+
 export const HARD_RESOURCE_CEILINGS: ResourceLimits = {
   maxNodes: 64,
   maxLinks: 128,

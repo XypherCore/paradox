@@ -24,5 +24,7 @@ export interface TraceStoreSnapshot {
   readonly traceTruncated: boolean;
   readonly truncatedCount: number;
   readonly tracePrefixDigest?: string;
+  readonly inheritedPrefixDigest?: string;
+  readonly mixWords?: readonly [number, number, number, number];
   readonly events: readonly TraceEvent[];
 }
