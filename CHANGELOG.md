@@ -6,7 +6,21 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ---
 
-## [Unreleased — `release/v0.4.0` (Resilience)]
+## [Unreleased — `release/v0.5.0` (Consensus)]
+
+### Added / Changed (`v0.5.0` — Consensus on `release/v0.5.0`, Phase P5.1 Normative Specification & Doc Reconciliation)
+- **Normative Raft Specification ([`docs/CONSENSUS_SPEC.md`](./docs/CONSENSUS_SPEC.md)):** Authored the `v0.5.0` Raft protocol contract incorporating Maintainer Decisions `UQ-017`–`UQ-023` (`@paradox/protocols` placement, `DURABLE_ATOMIC_FSYNC` only, `READ_AS_LOG_ENTRY` + explicitly non-linearizable `STALE_LOCAL_READ` without ReadIndex/leases, canonical Figure 2 fixed `{3,5,7}` membership without Pre-Vote) and Mandatory Corrections `#1`–`#9` (`matchedThrough` follower commit rule, serialized persistence & higher-term fencing, event-and-tenure `LeaderCompletenessChecker` scoped by `(clusterId, branchId)` with checkpoint continuity & `incompleteEvidence`, RPC correlation/`nextIndex` guards, safety vs conditional liveness separation, real-transition bounded exploration, bounded `stopWhenIdle` horizons, and aggregate resource accounting).
+- **Documentation Reconciliation (`B11`):** Updated `README.md`, `CHANGELOG.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md` (`DEC-030`), `docs/ROADMAP.md`, `docs/RELEASES.md`, `docs/PRODUCT.md`, `docs/TESTING.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/VERSIONING.md`, `docs/ARCHITECTURE.md`, `docs/ENGINE_SPEC.md`, `docs/EXPERIMENT_SCHEMA.md`, and `docs/BRANCHING_COMPARISON_SPEC.md` to reflect `v0.4.0` merged at `5652f7e` (`v0.3.1` incorporated) and active `release/v0.5.0` milestones.
+
+### Added / Fixed (`v0.5.0` — Consensus on `release/v0.5.0`, Phase P5.0 Baseline Synchronization & `B1`–`B12` Remediation)
+- **Baseline Sync & Version Bump (`5652f7e` -> `release/v0.5.0`):** Synchronized local/remote `main` and `v0.4.0` tag (`5652f7e88e44e94c224345f927a7ad7b47d995e5`), branched `release/v0.5.0`, confirmed no unaddressed Chromium/CSP data-loss hotfix required, and bumped root, all `11` workspace `package.json` manifests, `PARADOX_CORE_VERSION`, package info exports, and smoke assertions to `"0.5.0"`.
+- **DES Kernel, Trace Digest & Compatibility Fixes (`b4aa925`, `0c69a85`):** Separated explicit `registerSystemComponent()` (`MAX_SYSTEM_COMPONENTS = 16`) from user node ceilings, guarded `enqueueLiveCommand` mid-step & `ABORTED_LIMIT_EXCEEDED` boundaries, fixed `TraceStore.restore` `(inheritedPrefixDigest, mixWords)` double-mixing, added the `"v0.4.0"` legacy compatibility rung + `burstConfig`/`latencyJitterMs` quantization checks in `validator.ts`, updated `REMOVE_NODE` LB target cleanup, compatibility auto-bumping in `@paradox/branching`, cascade-safe `handleDeleteBranch` in `simulation.worker.ts`, and `ForkMutateModal`/`ImportExportModal`/`studio-store` target & validation syncs.
+- **Resilience, LB Correlation, MQ Recovery, Replica & Disk Double-Eval Fixes (`e060ede`, `cd32b4c`):** Isolated neutral `RATE_LIMITED_429` outcomes on `CircuitBreaker`, rescaled `RetryBudgetTracker` window buckets on config change, stopped `ResilienceMonitor.clockSkewEvents` double-counting, fixed drift-only `localClockUsed` snapshots and optional submodel `restore()` clears, split single-evaluation `DiskIoFaultModel` delay vs failure checks, recovered `DURABLE_LOG` `IN_FLIGHT` idempotency reservations & routed coalesced waiters cleanly in `MessageQueueComponent`, added composite `${requestId}::${correlationTag}` + monotonic `routeSeq` correlation in `LoadBalancerComponent`, anchored single-request `downstreamDeadlineUs` & split read/write queue targets in `ApplicationServerComponent`, added `opKey` read correlation + error queue drain + `REPLICA_FORWARD_TIMEOUT_EVENT` in `ReplicatedReplicaComponent`, and updated stale `model-docs.ts`.
+- **Benchmark/Parity Stabilization & Full Gate (`e72fef1`):** Parameterized `worker-parity.test.ts` per lab via `it.each` (`10s` per lab) and added `15s` Vitest budgets for `100k+` scale benchmarks without relaxing wall-clock assertions; verified clean frozen install, build, typecheck, lint, `42/42` Vitest files (`171/171` tests), `18/18` Chromium E2E, and unchanged `pnpm-lock.yaml`/`LICENSE`/`NOTICE`.
+
+---
+
+## [0.4.0] — 2026-12-09 (Resilience — Merged & Tagged @ `5652f7e`, incorporating `v0.3.1`)
 
 ### Added / Changed (`v0.4.0` — Resilience on `release/v0.4.0`, Phase P4.5 Reference Labs `12`–`19`, Verification & Release Hardening)
 - **Eight Curated Resilience Reference Labs (`@paradox/labs`, Schema `"1.2.0"`):**

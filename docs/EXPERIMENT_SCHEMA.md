@@ -1,7 +1,7 @@
 # PARADOX — Versioned Experiment Schema Specification (`@paradox/schema` & `@paradox/branching`)
 
-**Last Updated:** 2026-12-08  
-**Schema Baselines:** `ExperimentDefinitionV1` (`schemaVersion: "1.0.0" | "1.1.0" | "1.2.0"`) · `ExperimentWorkspaceBundleV2` (`bundleVersion: "2.0.0"`) · `SimulationSnapshotV2` (`snapshotFormatVersion: 2`)
+**Last Updated:** 2026-12-09  
+**Schema Baselines:** `ExperimentDefinitionV1` (`schemaVersion: "1.0.0" | "1.1.0" | "1.2.0"`, `"1.3.0"` planned in `P5.4`) · `ExperimentWorkspaceBundleV2` (`bundleVersion: "2.0.0"`) · `SimulationSnapshotV2` (`snapshotFormatVersion: 2`)
 
 ---
 
@@ -112,14 +112,14 @@ Validation executes in strict deterministic order:
 
 ---
 
-## 4. `v0.2.0`–`v0.4.0` Workspace Bundle (`ExperimentWorkspaceBundleV2`) & Branch Mutations
+## 4. `v0.2.0`–`v0.5.0` Workspace Bundle (`ExperimentWorkspaceBundleV2`) & Branch Mutations
 
-- **Engine Compatibility Ranges (`>=0.1.0 <0.5.0` core, `>=0.3.0 <0.5.0` replication, `>=0.4.0 <0.5.0` resilience):** `v0.1.0`, `v0.2.0`, and `v0.3.0` exports remain cleanly importable on `v0.4.0` via `assessExperimentEngineCompatibility()` and optional `migrateLegacyExperimentToCurrentEngine()`, preserving `"1.1.0"` replication compatibility cleanly without coercing cross-version determinism (`DEC-018`). Resilience-enabled experiments require `schemaVersion: "1.2.0"` and `>=0.4.0 <0.5.0`.
+- **Engine Compatibility Ranges (`>=0.1.0 <0.6.0` core, `>=0.3.0 <0.6.0` replication, `>=0.4.0 <0.6.0` resilience):** `v0.1.0`, `v0.2.0`, `v0.3.0`, and `v0.4.0` exports remain cleanly importable on `v0.5.0` via `assessExperimentEngineCompatibility()` and optional `migrateLegacyExperimentToCurrentEngine()`, preserving `"1.1.0"` replication and `"1.2.0"` resilience compatibility cleanly without coercing cross-version determinism (`DEC-018`). Resilience-enabled experiments require `schemaVersion: "1.2.0"` (with Schema `"1.3.0"` specified for `P5.4` Raft consensus topologies).
 - **Workspace Bundle v2 (`bundleVersion: "2.0.0"`):**
   - Parsed via `parseAndValidateWorkspaceBundleJson` with a **`16_777_216` byte (16 MiB)** ceiling and `maxJsonDepth <= 32` prototype-pollution guard (`z.config({ jitless: true })` enforced).
   - Contains `baseExperiment` (`ExperimentDefinitionV1` schema `1.0.0`, `1.1.0`, or `1.2.0`), `checkpoints[]` (`SimulationSnapshotV2` entries capped at `hardMaxCheckpointsPerExperiment = 100` with SHA-256 `snapshotDigest` verification), `branches[]` (`maxBranchesPerExperiment = 16` default, `hardMaxBranchesPerExperiment = 32` hard cap), and ancestry-shared `traceSegments[]` (with SHA-256 `segmentDigest` integrity verification).
   - **Allowlisted Declarative `BranchMutation` Payloads (`19` Kinds):** `UPDATE_NODE_CAPACITY`, `UPDATE_NODE_PROCESSING`, `UPDATE_LB_CONFIG`, `UPDATE_WORKLOAD_CONFIG`, `UPDATE_LINK_PARAMS`, `UPDATE_REPLICATION_POLICY`, `UPDATE_READ_CONSISTENCY`, `UPDATE_RETRY_POLICY`, `UPDATE_CIRCUIT_BREAKER`, `UPDATE_RATE_LIMITER`, `UPDATE_QUEUE_CONFIG`, `UPDATE_IDEMPOTENCY_POLICY`, `ADD_FUTURE_FAULT`, `REMOVE_FUTURE_FAULT`, `MODIFY_FUTURE_FAULT`, `ADD_NODE`, `ADD_LINK`, `REMOVE_NODE`, `REMOVE_LINK` — validated against projected post-mutation topology and rejected cleanly on past timestamps (`PAST_MUTATION_REJECTED`).
-- **`SimulationSnapshotV2` (`snapshotFormatVersion: 2`):** Explicitly locked to matching active `engineVersion` (`"0.4.0"` on `release/v0.4.0`) and supported `experimentSchemaVersion` (`"1.0.0"`, `"1.1.0"`, or `"1.2.0"`; `INCOMPATIBLE_SNAPSHOT_VERSION` on mismatch).
+- **`SimulationSnapshotV2` (`snapshotFormatVersion: 2`):** Explicitly locked to matching active `engineVersion` (`"0.5.0"` on `release/v0.5.0`) and supported `experimentSchemaVersion` (`"1.0.0"`, `"1.1.0"`, or `"1.2.0"`; `INCOMPATIBLE_SNAPSHOT_VERSION` on mismatch).
 
 ---
 

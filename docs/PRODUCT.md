@@ -1,10 +1,10 @@
 # PARADOX — Product Specification Summary
 
-**Last Updated:** 2026-12-08  
+**Last Updated:** 2026-12-09  
 **Organization:** XypherCore  
 **Product:** PARADOX (`PARADOX — Engineered by XypherCore`)  
 **Classification:** Developer Infrastructure / Distributed Systems Simulation  
-**Authoritative Source:** PARADOX Master Product Specification v1.0 & `v0.1.0`–`v0.4.0` Released/Candidate Specs
+**Authoritative Source:** PARADOX Master Product Specification v1.0 & `v0.1.0`–`v0.5.0` Specs (`CONSENSUS_SPEC.md` `P5.1`)
 
 ---
 

@@ -1,8 +1,8 @@
 # PARADOX — Checkpoints, Branching & Comparative Analytics Specification (`v0.2.0`+ — Divergence)
 
-**Last Updated:** 2026-12-03  
-**Version Target:** `v0.2.0` (`release/v0.2.0` merged) · `v0.3.0` (`release/v0.3.0` complete)  
-**Engine & Snapshot Contract:** `engineVersion: "0.3.0"` (active; strict same-version match), `snapshotFormatVersion: 2`  
+**Last Updated:** 2026-12-09  
+**Version Target:** `v0.2.0` (`497bac3`) · `v0.3.0` (`97a42c0`) · `v0.4.0` (`5652f7e`) · `v0.5.0` (`release/v0.5.0` active)  
+**Engine & Snapshot Contract:** `engineVersion: "0.5.0"` (active on `release/v0.5.0`; strict same-version match), `snapshotFormatVersion: 2`  
 **Owner Packages:** `@paradox/core`, `@paradox/protocols`, `@paradox/branching`, `@paradox/schema`, `@paradox/studio`
 
 ---
@@ -13,7 +13,7 @@
 2. **Complete Branch Isolation:** Mutating, stepping, running, or deleting a forked branch never modifies any parent checkpoint, parent branch state, or sibling branch. Parent checkpoints remain deeply immutable once sealed, and changing branch replication policies (`Correction #7`) **never retroactively alters durability or acknowledgment metadata on pre-fork log entries**.
 3. **Order-Independent Randomness:** Newly introduced entities derive per-stream PRNG state deterministically from `(masterSeed, streamKey)` without `branchId` salting, so identical edits at identical fork points produce identical random sequences regardless of branch creation order.
 4. **Decoupled Kernel & Ancestry-Shared Traces:** Kernel checkpoints exclude bulk trace event logs (`traceState`) to prevent `~15–30 MB` per-checkpoint duplication (`~300 B/event` observed baseline), using immutable ancestor trace segments plus branch-local trace deltas instead.
-5. **Strict Scope Discipline:** Replication & consistency (`v0.3.0`) participate fully; message queues/retries/circuit breakers/rate limiters (`v0.4.0`), consensus (`v0.5.0`), auth, cloud workspaces, and `eval`/`Function` remain excluded.
+5. **Strict Scope Discipline:** Replication & consistency (`v0.3.0`) and message queues/retries/circuit breakers/rate limiters (`v0.4.0`) participate fully; consensus (`v0.5.0` `P5.4`), auth, cloud workspaces, and `eval`/`Function` remain excluded until their scheduled implementation phases.
 
 ---
 
@@ -23,8 +23,8 @@
 ```ts
 export interface SimulationSnapshotV2 {
   readonly snapshotFormatVersion: 2;
-  readonly engineVersion: string; // strict equality against active PARADOX_CORE_VERSION ("0.3.0" in v0.3.0)
-  readonly experimentSchemaVersion: "1.0.0" | "1.1.0";
+  readonly engineVersion: string; // strict equality against active PARADOX_CORE_VERSION ("0.5.0" on release/v0.5.0)
+  readonly experimentSchemaVersion: "1.0.0" | "1.1.0" | "1.2.0";
   readonly integrity: {
     readonly algorithm: "SHA-256";
     readonly snapshotDigest: string; // sha256Hex(canonicalStringify(snapshotBodyWithoutIntegrity))
@@ -74,7 +74,7 @@ export interface SimulationSnapshotV2 {
 
 ### 2.3 Validation & Cross-Version Rejection
 `restore()` verifies before mutating any live engine state:
-1. `snapshotFormatVersion === 2` and exact matching `engineVersion === PARADOX_CORE_VERSION` (`"0.3.0"` in `v0.3.0`; mismatch throws `INCOMPATIBLE_SNAPSHOT_VERSION`).
+1. `snapshotFormatVersion === 2` and exact matching `engineVersion === PARADOX_CORE_VERSION` (`"0.5.0"` on `release/v0.5.0`; mismatch throws `INCOMPATIBLE_SNAPSHOT_VERSION`).
 2. `snapshotDigest === sha256Hex(canonicalStringify(bodyWithoutIntegrity))` (mismatch throws `SNAPSHOT_INTEGRITY_FAILED`).
 3. Deep prototype-pollution check (`__proto__`, `constructor`, `prototype`), depth `<= 32`, and component state schema validation.
 4. Referential heap integrity: all `pendingEvents[].targetComponentId` exist in registered components and active component timer IDs (`timeoutEventId`, `nextProbeTimerId`, `workTimerId`, `downstreamTimeoutId`, `timerId`, `deliveryEventId`) resolve cleanly against `pendingEvents`.

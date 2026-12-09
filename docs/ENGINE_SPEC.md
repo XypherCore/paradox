@@ -1,7 +1,7 @@
 # PARADOX — Discrete-Event Simulation Engine Specification (`@paradox/core`)
 
-**Last Updated:** 2026-12-03  
-**Target Package:** `@paradox/core` (Zero external or internal dependencies; active `0.3.0` on `release/v0.3.0`)
+**Last Updated:** 2026-12-09  
+**Target Package:** `@paradox/core` (Zero external or internal dependencies; `"0.5.0"` on `release/v0.5.0`, `"0.4.0"` merged @ `5652f7e`)
 
 ---
 
@@ -137,7 +137,7 @@ export interface SimulationSnapshot {
 }
 ```
 
-> **Note (`v0.2.0` / `v0.3.0`):** `v0.2.0` upgraded snapshots to `SimulationSnapshotV2` (`snapshotFormatVersion: 2`, strict match against active `PARADOX_CORE_VERSION`, i.e., `"0.3.0"` on `release/v0.3.0`), adding SHA-256 `snapshotDigest` integrity verification (computed cleanly via streaming `IncrementalSha256` without double engine cloning in `v0.3.0` `P3.1`), self-contained `effectiveConfig`, `branchMutationsApplied`, and decoupled `traceAnchor` metadata while excluding bulk trace logs; `v0.3.0` `P3.2` fixed `SimulationEngine.lastProcessedSeq` monotonic increment parity on step execution. See [`docs/BRANCHING_COMPARISON_SPEC.md`](./BRANCHING_COMPARISON_SPEC.md).
+> **Note (`v0.2.0`–`v0.5.0`):** `v0.2.0` upgraded snapshots to `SimulationSnapshotV2` (`snapshotFormatVersion: 2`, strict match against active `PARADOX_CORE_VERSION`, i.e., `"0.5.0"` on `release/v0.5.0`), adding SHA-256 `snapshotDigest` integrity verification (computed cleanly via streaming `IncrementalSha256`), self-contained `effectiveConfig`, `branchMutationsApplied`, and decoupled `traceAnchor` metadata while excluding bulk trace logs (`v0.5.0` `P5.0` also fixed `TraceStore.restore` `(inheritedPrefixDigest, mixWords)` double-mixing and `enqueueLiveCommand` mid-event guards). See [`docs/BRANCHING_COMPARISON_SPEC.md`](./BRANCHING_COMPARISON_SPEC.md).
 
 ### Cross-Version Snapshot Compatibility Policy
 - **Explicit Non-Promise:** `SimulationSnapshot` instances are strictly bound to exact matching `engineVersion` and `snapshotFormatVersion`. **No cross-version snapshot compatibility is promised** across different engine releases (`v0.1.0` -> `v0.2.0` -> `v0.3.0`). Restoring an incompatible snapshot throws `ParadoxError('INCOMPATIBLE_SNAPSHOT_VERSION')`.
@@ -159,7 +159,7 @@ export interface SimulationSnapshot {
 
 | Limit Name | Default | Hard Ceiling | Justification |
 | :--- | :--- | :--- | :--- |
-| `maxNodes` | `32` | `64` | Maintains legible topology layout and sub-ms graph validation in React Flow. |
+| `maxNodes` | `32` | `64` | Maintains legible topology layout and sub-ms graph validation (`MAX_SYSTEM_COMPONENTS = 16` internal monitors/schedulers register separately via `registerSystemComponent`). |
 | `maxLinks` | `64` | `128` | Prevents `O(N²)` edge explosion and canvas SVG/DOM degradation. |
 | `maxVirtualTimeUs` | `300_000_000` (5 min) | `86_400_000_000` (24 hr) | Safe integer bounds; prevents accidental infinite virtual-time loops. |
 | `maxPendingEvents` | `50_000` | `100_000` | Bounds binary min-heap + index map RAM to ~12–20 MB. |

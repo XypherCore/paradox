@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-12-08  
-**Active Version:** `v0.4.0` — Resilience (`P4.1`–`P4.5` Complete on `release/v0.4.0` — Pending Release Approval)  
-**Active Branch:** `release/v0.4.0` (branched off synchronized `main` @ `8174797`)  
-**Repository Baseline:** `v0.3.1` (`8174797` PR #5 merged: IndexedDB `v3` scoped persistence) + `Apache-2.0` (`7e1168f` PR #4 merged) + `v0.3.0` (`97a42c0`).
+**Last Updated:** 2026-12-09  
+**Active Version:** `v0.5.0` — Consensus (`P5.0` Complete; `P5.1` Spec & Invariant Harness on `release/v0.5.0`)  
+**Active Branch:** `release/v0.5.0` (branched off synchronized `main` @ `5652f7e88e44e94c224345f927a7ad7b47d995e5`)  
+**Repository Baseline:** `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3` scoped persistence) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
 ---
 
@@ -15,15 +15,29 @@
 | **`v0.1.0`** | `release/v0.1.0` | Public Technical Preview | **Merged & Tagged (`v0.1.0` @ `3d284eb`)** | PR #1 merged cleanly; verified `23/23` Vitest (`53/53` tests) and `7/7` E2E on `main`. |
 | **`v0.2.0`** | `release/v0.2.0` | Checkpoints & Timeline Branching | **Merged & Tagged (`v0.2.0` @ `497bac3`)** | PR #2 merged cleanly; verified `28/28` Vitest (`71/71` tests) & `10/10` Chromium E2E; see [`VERIFICATION_REPORT_v0.2.0.md`](./VERIFICATION_REPORT_v0.2.0.md). |
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Merged & Tagged (`v0.3.0` @ `97a42c0`)** | PR #3 merged cleanly; verified `34/34` Vitest (`105/105` tests) & `14/14` Chromium E2E; see [`VERIFICATION_REPORT_v0.3.0.md`](./VERIFICATION_REPORT_v0.3.0.md). |
-| **`v0.3.1`** | `release/v0.3.1` | Studio IndexedDB `v3` Persistence Hotfix | **Merged (`8174797`, PR #5)** | Scoped IndexedDB `v3` migration, bijective keys, `schemaVersion` metadata fix; see [`VERIFICATION_REPORT_v0.3.1.md`](./VERIFICATION_REPORT_v0.3.1.md). |
-| **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Complete on `release/v0.4.0` (Pending Merge Approval)** | `P4.1`–`P4.5` complete: `@paradox/resilience`, `MessageQueueComponent`, disk/clock faults, Schema `"1.2.0"` + branching, Studio workbench + Rolldown split, and `19` labs (`01`–`19`); verified `42/42` Vitest (`147/147` tests) & `18/18` Chromium E2E; see [`VERIFICATION_REPORT_v0.4.0.md`](./VERIFICATION_REPORT_v0.4.0.md). |
-| **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination & Consensus | **Provisional** | Depends on `v0.4.0` and explicit design approval. |
+| **`v0.3.1`** | `release/v0.3.1` | Studio IndexedDB `v3` Persistence Hotfix | **Incorporated into `v0.4.0` (Merged `8174797`)** | Scoped IndexedDB `v3` migration, bijective keys, `schemaVersion` metadata fix; see [`VERIFICATION_REPORT_v0.3.1.md`](./VERIFICATION_REPORT_v0.3.1.md). |
+| **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Merged & Tagged (`v0.4.0` @ `5652f7e`)** | `P4.1`–`P4.5` merged to `main` (`5652f7e`, incorporating `v0.3.1`): `@paradox/resilience`, `MessageQueueComponent`, disk/clock faults, Schema `"1.2.0"`, Studio workbench, and `19` labs (`01`–`19`); see [`VERIFICATION_REPORT_v0.4.0.md`](./VERIFICATION_REPORT_v0.4.0.md). |
+| **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **In Progress (`P5.0` Complete; `P5.1` Spec & Invariants)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: canonical Figure 2 fixed-membership Raft inside `@paradox/protocols`. |
 
 ---
 
-## Active Milestone Log: `v0.4.0` (`release/v0.4.0` — Resilience)
+## Active Milestone Log: `v0.5.0` (`release/v0.5.0` — Consensus)
 
-### Phase P4.5 — Eight Resilience Reference Experiments (`12`–`19`), Adversarial/Scale Verification & Release Hardening (`Complete — Pending Release Approval`)
+### Phase P5.1 — Normative Specification & Independent Safety Invariant Harness (`In Progress`)
+- [x] **Normative Specification ([`CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md)) & Documentation Reconciliation (`B11`):** Published complete Raft Figure 2 specification incorporating Maintainer Decisions `UQ-017`–`UQ-023` and Mandatory Corrections `#1`–`#9` (matched-prefix `matchedThrough` follower commit rule, `DURABLE_ATOMIC_FSYNC` serialized transitions + obsolete-persist fencing, `READ_AS_LOG_ENTRY` vs `STALE_LOCAL_READ`, event-and-tenure `LeaderCompletenessChecker`, RPC correlation/`nextIndex` safety, safety vs conditional liveness separation, bounded exploration contract, `stopWhenIdle` horizon rules, and aggregate `registerSystemComponent` budgets), and reconciled stale docs across `README.md`, `CHANGELOG.md`, `DECISIONS.md`, `ROADMAP.md`, `RELEASES.md`, `PRODUCT.md`, `TESTING.md`, `KNOWN_LIMITATIONS.md`, `VERSIONING.md`, `ARCHITECTURE.md`, `ENGINE_SPEC.md`, `EXPERIMENT_SCHEMA.md`, and `BRANCHING_COMPARISON_SPEC.md`.
+- [ ] **Independent 5-Safety + Persistence Invariant Suite (`@paradox/protocols`):** Pending implementation + positive/negative synthetic trace tests before stopping for maintainer `P5.2` review.
+
+### Phase P5.0 — Baseline Synchronization & `B1`–`B12` Defect Remediation (`Complete`)
+- [x] **Verified `v0.4.0` Baseline (`5652f7e`) & Created `release/v0.5.0`:** Verified `main`, `origin/main`, and tag `v0.4.0` at `5652f7e88e44e94c224345f927a7ad7b47d995e5`, checked out `release/v0.5.0`, recorded baseline tests (`42/42` Vitest / `147/147` tests, `18/18` Chromium E2E), confirmed no IDB/CSP emergency patch needed, and bumped all `12` manifests & package version constants to `0.5.0`.
+- [x] **Engine, Trace & Branching Isolation (`b4aa925`, `0c69a85`):** Separated explicit `registerSystemComponent` (`MAX_SYSTEM_COMPONENTS = 16`), added mid-event `enqueueLiveCommand` + `ABORTED_LIMIT_EXCEEDED` guards, preserved `TraceStore.restore` `(inheritedPrefixDigest, mixWords)` digest parity (`b4aa925`), added `"v0.4.0"` compatibility rung + burst/jitter quantization checks in `validator.ts`, cleaned LB targets on `REMOVE_NODE`, auto-bumped compatibility on resilience/replication branch mutations, cascade-safe `handleDeleteBranch`, and fixed studio modal target/error/bundleVersion issues (`0c69a85`).
+- [x] **Resilience, Correlation, Crash & Clock Remediation (`e060ede`, `cd32b4c`):** Fixed `RATE_LIMITED_429` breaker neutrality, sliding `RetryBudgetTracker` window rescaling, `ResilienceMonitor` timer-reschedule double-counting, drift-only `localClockUsed` snapshots, optional submodel reset on `restore()` (`e060ede`), split single-eval `DiskIoFaultModel` delay vs failure, recovered `DURABLE_LOG` in-flight idempotency reservations & coalesced waiter routing in `MessageQueueComponent`, correlated `LoadBalancer` composite retries with monotonic `seq`, fixed `AppServer` single-request deadlines & mixed read/write `downstreamQueueTarget`, fixed `ReplicatedReplica` `opKey`/disk-error drain/partitioned forward timeouts, and updated stale `model-docs.ts` (`cd32b4c`).
+- [x] **Test Stabilization & Full P5.0 Verification (`e72fef1`):** Parameterized `worker-parity.test.ts` per lab via `it.each` (`10s` per lab) and added `15s` Vitest budgets around `100k+` scale benchmarks without loosening strict internal wall-clock checks; verified `pnpm install --frozen-lockfile --offline`, `pnpm build`, `pnpm typecheck`, `pnpm lint`, `42/42` Vitest files (`171/171` tests), `18/18` Chromium E2E, unchanged `pnpm-lock.yaml`/`LICENSE`/`NOTICE`, and clean Apache-2.0 manifests.
+
+---
+
+## Completed Milestone Archive: `v0.4.0` (`release/v0.4.0` — Merged & Tagged @ `5652f7e`)
+
+### Phase P4.5 — Eight Resilience Reference Experiments (`12`–`19`), Adversarial/Scale Verification & Release Hardening (`Complete — Merged`)
 - [x] **Eight Curated Resilience Labs (`@paradox/labs` `12`–`19`, Schema `"1.2.0"`):** Linked `@paradox/resilience` into `@paradox/labs` cleanly offline (`pnpm-lock.yaml`, zero new npm packages) and authored:
   - `12-resil-queue-backpressure`: Bounded FIFO queue backpressure, `AT_LEAST_ONCE` lease redeliveries, DLQ overflows, and `DURABLE_LOG` protection.
   - `13-resil-retry-storm-backoff`: Exponential backoff + isolated jitter, `10`-bucket retry budget gating, and uncertain-timeout write retry safety suppression (`logicalRetriesSuppressedForSafety`).

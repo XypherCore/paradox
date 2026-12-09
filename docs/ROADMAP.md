@@ -207,22 +207,31 @@ All implementation phases are organized strictly under their parent **product ve
 
 ---
 
-## Version `v0.5.0` — Distributed Coordination and Consensus *(Provisional)* (`release/v0.5.0`)
+## Version `v0.5.0` — Distributed Coordination and Consensus (`release/v0.5.0`)
 
-### Phase P5.1 — Consensus Specification & Formal Invariant Harness
-1. **Objective:** Finalize formal specification, explicit assumptions, reference literature mapping, and automated property-based safety/liveness test harness prior to writing consensus code.
-2. **Required Deliverables:** Consensus specification update in `docs/COMPONENT_MODELS.md` (explicitly targeting faithful Raft semantics), safety invariant checkers (`ElectionSafety`, `LogMatching`, `LeaderCompleteness`, `StateMachineSafety`), and deterministic partition/rejoin test generator.
-3. **Dependencies:** `v0.4.0` merged on `main` + explicit user sign-off on `v0.5.0` charter.
-4. **Technical Risks:** Introducing a simplified voting toy and mislabeling it as Raft/Paxos (strictly prohibited by Master Spec Section 12).
-5. **Acceptance Criteria:** All consensus invariants formally specified and unit-tested against synthetic trace histories before node state machine implementation.
-6. **Automated Verification Requirements:** Vitest property harness checking safety/liveness violation detection on positive and negative synthetic traces.
-7. **Explicit Non-Goals:** Byzantine fault tolerance or non-verified protocol approximations.
+*(Approved `2026-12-09` under `DEC-030`, Maintainer Decisions `UQ-017`–`UQ-023`, Mandatory Corrections `#1`–`#9`, and [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md).)*
 
-### Phase P5.2 — Faithful Leader Election & Log Replication Engine
-1. **Objective:** Implement the verified Raft consensus cluster node model (`Follower`/`Candidate`/`Leader`, randomized election timeouts via node PRNG streams, `RequestVote` & `AppendEntries` RPCs over bidirectional links, term fencing, quorum commit index advancement).
-2. **Required Deliverables:** `RaftNodeComponent` + `ConsensusCluster` integration, full snapshot/restore serialization of persistent consensus state (`currentTerm`, `votedFor`, `log[]`) separate from volatile state, Studio consensus inspection overlay (term, role, commit index, log replication table), and reference consensus labs (split vote, leader partition, minority stagnation vs majority recovery).
-3. **Dependencies:** Phase P5.1.
-4. **Technical Risks:** Subtle persistence violation across node crash/restart (accidentally wiping `votedFor`/`currentTerm` on crash breaks Election Safety!); state-explosion in consensus trace size.
-5. **Acceptance Criteria:** Exhaustive randomized-seed partition & crash matrix passes 100% of safety invariants and achieves liveness once majority quorum link connectivity is restored; zero non-volatile state corruption across crashes.
-6. **Automated Verification Requirements:** Multi-seed adversarial fault matrix in Vitest + Playwright E2E consensus lab verification.
-7. **Explicit Non-Goals:** Dynamic cluster membership reconfiguration (joint consensus) unless explicitly added to `v0.5.0` scope at charter review.
+### Phase P5.0 — Baseline Synchronization, Defect Reproduction & Remediation (`Complete`)
+1. **Objective:** Synchronize local/remote `main` and `v0.4.0` tag (`5652f7e`), branch `release/v0.5.0`, bump workspace manifests/constants to `0.5.0`, reproduce and fix audited baseline defects (`B1`–`B12`), and confirm zero emergency persistence/CSP patch requirement.
+2. **Delivered:** Isolated commits across core system component limits & trace restore digest (`b4aa925`), resilience breaker/budget/clock fixes (`e060ede`), LB/MQ/AppServer/Replica/Disk fixes (`cd32b4c`), `v0.4.0` schema compatibility & branching/modal fixes (`0c69a85`), and `it.each` worker-parity + benchmark timeout stabilization (`e72fef1`).
+
+### Phase P5.1 — Normative Specification & Independent Safety Invariant Harness (`In Progress`)
+1. **Objective:** Publish [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md), reconcile stale documentation (`B11`), and build/verify independent Raft 5-safety + persistence invariant checkers against positive and negative synthetic traces inside `@paradox/protocols` before implementing `RaftNodeComponent`.
+2. **Required Deliverables:** Normative [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md), `ElectionSafety`, `LeaderAppendOnly`, `LogMatching`, event-and-tenure `LeaderCompleteness`, `StateMachineSafety`, and `PersistenceBoundary` checkers scoped by `(clusterId, branchId)` with snapshot continuity & `incompleteEvidence` disclosure, plus comprehensive Vitest synthetic trace regressions.
+3. **Dependencies:** Phase `P5.0`.
+4. **Explicit Non-Goals:** `RaftNodeComponent` runtime, full schema `"1.3.0"` wiring, or Consensus Studio UI (awaiting maintainer `P5.2` authorization).
+
+### Phase P5.2 — Persistent State, Elections, RequestVote & Heartbeats (`Pending Approval`)
+1. **Objective:** Implement serialized `DURABLE_ATOMIC_FSYNC` persistence, `Follower`/`Candidate`/`Leader` roles, randomized election timeouts, `RequestVote`, higher-term fencing, obsolete-persist guards, and heartbeats inside `@paradox/protocols` using `BidirectionalNetworkLinkComponent`.
+
+### Phase P5.3 — AppendEntries, Log Reconciliation, Commitment & State Machine Execution (`Pending Approval`)
+1. **Objective:** Implement safe `matchedThrough` follower commit rule, Figure 8 prior-term commitment rule, `nextIndex`/`matchIndex` correlation, `READ_AS_LOG_ENTRY` vs `STALE_LOCAL_READ` (`NO_LEASE_READS`, no ReadIndex), and deterministic `lastApplied` state-machine execution.
+
+### Phase P5.4 — Schema `"1.3.0"`, Faults, Checkpoints & Branching (`Pending Approval`)
+1. **Objective:** Wire Schema `"1.3.0"`, fixed `{3,5,7}` cluster & pairwise link validation, fault/command targets, `SimulationSnapshotV2` persistence (including consensus invariant history), `stopWhenIdle` consensus horizons, and branch mutations/comparisons.
+
+### Phase P5.5 — PARADOX Studio Consensus Workbench (`Pending Approval`)
+1. **Objective:** Add grounded Consensus Studio telemetry, term/role/quorum badges, log/`commitIndex`/`lastApplied` inspection, election/RPC causal timelines, invariant status panels, and counterfactual consensus comparison without fabricated state.
+
+### Phase P5.6 — Reference Labs (`20`–`29`), Bounded Search, Benchmarks & Release Readiness (`Pending Approval`)
+1. **Objective:** Author curated Raft labs `20`–`29`, real-transition bounded state exploration with full search telemetry & honest truncation disclosure, adversarial multi-seed partition/crash matrix, benchmarks, Chromium E2E, and release-readiness audit.

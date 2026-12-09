@@ -1,7 +1,7 @@
 # PARADOX — System Architecture Specification
 
-**Last Updated:** 2026-12-08  
-**Baseline Status:** `v0.3.1` Merged (`main` @ `8174797`) · `v0.4.0` Complete on `release/v0.4.0` (`P4.1`–`P4.5`)
+**Last Updated:** 2026-12-09  
+**Baseline Status:** `v0.4.0` Merged & Tagged (`main` @ `5652f7e`, incorporating `v0.3.1`) · Active `release/v0.5.0` (`P5.0` Complete; `P5.1` Spec & Invariant Harness)
 
 ---
 
@@ -72,7 +72,7 @@ flowchart TD
 
 ## 2. Monorepo Package DAG (`11` Packages — Acyclic)
 
-### Active `v0.4.0` Workspace Packages
+### Active Workspace Packages (`11` Packages — `0.5.0` on `release/v0.5.0`)
 | Package | Internal Dependencies | External Runtime Dependencies | Responsibility |
 | :--- | :--- | :--- | :--- |
 | **`@paradox/core`** | *(none)* | *(none)* | Virtual clock, indexed binary min-heap, SFC32 PRNG, `canonicalStringify`/`sha256Hex`/`IncrementalSha256`, engine loop, snapshots, error types |
@@ -87,8 +87,8 @@ flowchart TD
 | **`@paradox/labs`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/resilience`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching` | *(none)* | `19` deterministic reference experiments (`01`–`04` core, `05`–`11` replication & Divergence, `12`–`19` resilience) |
 | **`@paradox/studio`** | `@paradox/core`..`@paradox/labs` | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB `v3` scoped adapter, React Flow canvas, inspectors, replication, resilience/queue UI & charts, branching workbench, Rolldown split bundles |
 
-### Capabilities Deferred to `v0.5.0`
-- `v0.5.0`: Raft leader election & verifiable consensus (`RaftNodeComponent`).
+### Capabilities Staged in `v0.5.0` (`P5.1`–`P5.6`)
+- `v0.5.0` (`P5.1` Complete Spec + Invariants; `P5.2`–`P5.6` Pending Approval): Normative Figure 2 Raft consensus (`RaftNodeComponent`), independent 5-safety + persistence invariant verification, Schema `"1.3.0"`, Consensus Studio & labs `20`–`29` inside `@paradox/protocols` (preserving the `11`-package DAG per `UQ-017`).
 
 *Note on DAG cleanliness:* Keeping `@paradox/core` at Layer 0 with zero workspace or npm dependencies ensures the core simulation kernel can run in any ECMAScript runtime and prepares cleanly for potential future open-core extraction without touching UI dependencies.
 
