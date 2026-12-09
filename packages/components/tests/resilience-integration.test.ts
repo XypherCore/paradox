@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   EventPriority,
+  MAX_VIRTUAL_TIME_US,
   ParadoxError,
   SimulationEngine,
   asSimTimeUs,
@@ -20,6 +21,7 @@ import {
   ClientWorkloadComponent,
   DatabaseComponent,
   LinkDirectory,
+  LoadBalancerComponent,
   MessageQueueComponent,
   NODE_DELIVERY_EVENT_KIND,
   sendOverLink,
@@ -891,5 +893,231 @@ describe("v0.4.0 @paradox/components resilience integration", () => {
     eng.restore(preSkewSnap);
     expect((client.snapshot() as { localClock?: unknown }).localClock).toBeUndefined();
     expect(eng.getCanonicalStateHash()).toBe(computeCanonicalStateHashFromSnapshot(preSkewSnap));
+  });
+
+  it("preserves LB correlationTag across retries, settles DURABLE_LOG ON_CONSUMER_ACK after crash, routes coalesced waiters, and bounds MAX_VIRTUAL_TIME_US rate drains", () => {
+    // B4: LoadBalancer correlationTag + multi-attempt routing + dropped attempt cleanup
+    const lbLinks = new LinkDirectory();
+    lbLinks.register("c-lb", "c1", "lb1");
+    lbLinks.register("lb-app1", "lb1", "app1");
+    lbLinks.register("lb-app2", "lb1", "app2");
+    const lbMetrics = new ConservationMetricsSink();
+    const lbMon = new ResilienceMonitor();
+    const client = new ClientWorkloadComponent({
+      id: "c1",
+      targetId: "lb1",
+      arrivalPattern: "constant",
+      rateRps: 100,
+      maxRequests: 1,
+      requestTimeoutMs: 500,
+      readRatio: 0,
+      retryPolicy: {
+        maxAttempts: 2,
+        perAttemptTimeoutMs: 35,
+        backoffStrategy: "FIXED",
+        baseBackoffMs: 5,
+        maxBackoffMs: 5,
+        jitterMode: "NONE",
+        allowNonIdempotentWriteRetries: true,
+        retryOnUncertainTimeout: true
+      },
+      links: lbLinks,
+      metricsSink: lbMetrics,
+      resilienceMonitor: lbMon
+    });
+    const lb = new LoadBalancerComponent({
+      id: "lb1",
+      targets: ["app1", "app2"],
+      routingPolicy: "round_robin",
+      healthCheck: { enabled: false, intervalMs: 50, timeoutMs: 10, unhealthyThreshold: 2, healthyThreshold: 1 },
+      noHealthyBackendPolicy: "FAIL_FAST_503",
+      links: lbLinks,
+      metricsSink: lbMetrics
+    });
+    const slowApp = new ApplicationServerComponent({
+      id: "app1",
+      serviceTimeMs: 40,
+      maxConcurrency: 4,
+      maxQueueDepth: 4,
+      links: lbLinks,
+      metricsSink: lbMetrics
+    });
+    const fastApp = new ApplicationServerComponent({
+      id: "app2",
+      serviceTimeMs: 12,
+      maxConcurrency: 4,
+      maxQueueDepth: 4,
+      links: lbLinks,
+      metricsSink: lbMetrics
+    });
+    const lbEng = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.2.0",
+      masterSeed: "lb-retry-corr",
+      termination: { maxVirtualTimeUs: msToUs(1000), stopWhenIdle: true }
+    });
+    lbEng.registerComponent(createLink("c-lb", "c1", "lb1", 2));
+    lbEng.registerComponent(createLink("lb-app1", "lb1", "app1", 2));
+    lbEng.registerComponent(createLink("lb-app2", "lb1", "app2", 2));
+    lbEng.registerComponent(client);
+    lbEng.registerComponent(lb);
+    lbEng.registerComponent(slowApp);
+    lbEng.registerComponent(fastApp);
+    lbEng.runToCompletion();
+    expect(lbMetrics.completed).toBe(1);
+    expect(lbMetrics.failed).toBe(0);
+    expect(lbMon.getSummary().staleAttemptResponsesIgnored).toBe(1);
+    expect(lb.isIdle()).toBe(true);
+
+    // B6a + B6b: DURABLE_LOG ON_CONSUMER_ACK survives crash with idempotency + coalesced waiters route to distinct producers
+    const mqLinks = new LinkDirectory();
+    mqLinks.register("p1-mq", "p1", "mq1");
+    mqLinks.register("p2-mq", "p2", "mq1");
+    mqLinks.register("mq-cons", "mq1", "cons1");
+    const mqMon = new ResilienceMonitor();
+    const p1 = new CustomEnvelopeSender("p1", mqLinks, [
+      {
+        atMs: 0,
+        envelope: {
+          messageId: "mp1",
+          kind: "MQ_ENQUEUE",
+          requestId: "r-p1",
+          operation: "WRITE",
+          sourceNodeId: "p1",
+          targetNodeId: "mq1",
+          replyToNodeId: "p1",
+          meta: { key: "k", value: "v", idempotencyKey: "ik-1" }
+        }
+      },
+      {
+        atMs: 200,
+        envelope: {
+          messageId: "mp1b",
+          kind: "MQ_ENQUEUE",
+          requestId: "r-p1-waiter-target",
+          operation: "WRITE",
+          sourceNodeId: "p1",
+          targetNodeId: "mq1",
+          replyToNodeId: "p1",
+          meta: { key: "k2", value: "v2", idempotencyKey: "ik-wait" }
+        }
+      }
+    ]);
+    const p2 = new CustomEnvelopeSender("p2", mqLinks, [
+      {
+        atMs: 202,
+        envelope: {
+          messageId: "mp2b",
+          kind: "MQ_ENQUEUE",
+          requestId: "r-p2-coalesced",
+          operation: "WRITE",
+          sourceNodeId: "p2",
+          targetNodeId: "mq1",
+          replyToNodeId: "p2",
+          meta: { key: "k2", value: "v2", idempotencyKey: "ik-wait" }
+        }
+      }
+    ]);
+    const mq = new MessageQueueComponent({
+      id: "mq1",
+      consumerIds: ["cons1"],
+      deliveryGuarantee: "AT_LEAST_ONCE",
+      producerAckMode: "ON_CONSUMER_ACK",
+      maxQueueDepth: 8,
+      maxInFlightDeliveries: 4,
+      maxDeliveries: 3,
+      ackTimeoutMs: 500,
+      maxDlqDepth: 4,
+      overflowPolicy: "REJECT_NEW",
+      durabilityMode: "DURABLE_LOG",
+      idempotency: { enabled: true, ttlMs: 5000, maxEntries: 32, inFlightPolicy: "COALESCE_WAITERS", durability: "PERSISTENT" },
+      links: mqLinks,
+      resilienceMonitor: mqMon
+    });
+    const cons = new ScriptedQueueConsumer("cons1", mqLinks, () => [{ delayMs: 25, ok: true }]);
+    const mqEng = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.2.0",
+      masterSeed: "mq-crash-waiter",
+      termination: { maxVirtualTimeUs: msToUs(1000), stopWhenIdle: true }
+    });
+    mqEng.registerComponent(createLink("p1-mq", "p1", "mq1", 2));
+    mqEng.registerComponent(createLink("p2-mq", "p2", "mq1", 2));
+    mqEng.registerComponent(createLink("mq-cons", "mq1", "cons1", 2));
+    mqEng.registerComponent(p1);
+    mqEng.registerComponent(p2);
+    mqEng.registerComponent(mq);
+    mqEng.registerComponent(cons);
+    mqEng.registerSystemComponent(
+      new FaultSchedulerComponent([
+        { id: "c1", atTimeMs: 10, type: "NODE_CRASH", targetId: "mq1" },
+        { id: "r1", atTimeMs: 50, type: "NODE_RECOVER", targetId: "mq1" }
+      ])
+    );
+    const mqOutcome = mqEng.runToCompletion();
+    expect(mqOutcome.status).toBe("COMPLETED_BY_CONDITION");
+    expect(p1.replies.map((r) => r.requestId)).toEqual(["r-p1", "r-p1-waiter-target"]);
+    expect(p2.replies.map((r) => r.requestId)).toEqual(["r-p2-coalesced"]);
+    expect(p2.replies[0]?.ok).toBe(true);
+
+    // B6c: Rate-limiter drain near MAX_VIRTUAL_TIME_US never spins into ZERO_TIME_CYCLE_LIMIT_EXCEEDED
+    const maxLinks = new LinkDirectory();
+    maxLinks.register("pm-mq", "pm", "mqmax");
+    maxLinks.register("mq-cm", "mqmax", "cm");
+    const pm = new CustomEnvelopeSender("pm", maxLinks, [
+      {
+        atMs: 86_399_900,
+        envelope: {
+          messageId: "m1",
+          kind: "MQ_ENQUEUE",
+          requestId: "r-max-1",
+          operation: "WRITE",
+          sourceNodeId: "pm",
+          targetNodeId: "mqmax",
+          replyToNodeId: "pm"
+        }
+      },
+      {
+        atMs: 86_399_900,
+        envelope: {
+          messageId: "m2",
+          kind: "MQ_ENQUEUE",
+          requestId: "r-max-2",
+          operation: "WRITE",
+          sourceNodeId: "pm",
+          targetNodeId: "mqmax",
+          replyToNodeId: "pm"
+        }
+      }
+    ]);
+    const mqMax = new MessageQueueComponent({
+      id: "mqmax",
+      consumerIds: ["cm"],
+      deliveryGuarantee: "AT_LEAST_ONCE",
+      maxQueueDepth: 4,
+      maxInFlightDeliveries: 2,
+      maxDeliveries: 2,
+      ackTimeoutMs: 20,
+      maxDlqDepth: 2,
+      overflowPolicy: "REJECT_NEW",
+      durabilityMode: "IN_MEMORY",
+      rateLimiter: { enabled: true, bucketCapacity: 1, refillRatePerSec: 1, exceededPolicy: "QUEUE_UP_TO_CAPACITY", maxQueueDepth: 4 },
+      links: maxLinks
+    });
+    const cm = new ScriptedQueueConsumer("cm", maxLinks, () => [{ delayMs: 1, ok: true }]);
+    const maxEng = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.2.0",
+      masterSeed: "max-vt-drain",
+      limits: { maxVirtualTimeUs: MAX_VIRTUAL_TIME_US },
+      termination: { maxVirtualTimeUs: MAX_VIRTUAL_TIME_US }
+    });
+    maxEng.registerComponent(createLink("pm-mq", "pm", "mqmax", 0));
+    maxEng.registerComponent(createLink("mq-cm", "mqmax", "cm", 0));
+    maxEng.registerComponent(pm);
+    maxEng.registerComponent(mqMax);
+    maxEng.registerComponent(cm);
+    const maxOutcome = maxEng.runToCompletion();
+    expect(maxOutcome.status).toBe("COMPLETED_BY_CONDITION");
   });
 });

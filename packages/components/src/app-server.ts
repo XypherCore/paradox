@@ -91,6 +91,7 @@ interface ActiveWorkerSlot {
   downstreamRetryTimerId?: string | null | undefined;
   prevDownstreamBackoffUs?: number | undefined;
   downstreamIdempotencyKey?: string | undefined;
+  downstreamDeadlineUs?: SimTimeUs | undefined;
 }
 
 interface AppServerSerializedSnapshot {
@@ -109,6 +110,7 @@ interface AppServerSerializedSnapshot {
   downstreamRetryBudget?: RetryBudgetSnapshot;
   localClock?: LocalClockSnapshot;
   diskModel?: DiskIoFaultSnapshot;
+  pendingCommandRestoreIds?: string[];
 }
 
 const APP_LOCAL_DONE_EVENT = "paradox.app.local_done" as const;
@@ -182,6 +184,7 @@ export class ApplicationServerComponent implements SimulationComponent {
   private readRrCursor = 0;
   private readonly activeSlots = new Map<string, ActiveWorkerSlot>();
   private queue: NetworkEnvelope[] = [];
+  private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: ApplicationServerOptions) {
     this.id = options.id;
@@ -242,6 +245,7 @@ export class ApplicationServerComponent implements SimulationComponent {
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
     if (event.kind === FAULT_EVENT_KIND) {
+      this.pendingCommandRestoreIds.delete(event.eventId);
       this.applyFault(event.payload as FaultDispatchPayload, ctx);
       return;
     }
@@ -298,7 +302,10 @@ export class ApplicationServerComponent implements SimulationComponent {
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
     const payload = externalCommandToFaultPayload(command);
-    scheduleCommandRestoreIfNeeded(payload, ctx);
+    const restoreEventId = scheduleCommandRestoreIfNeeded(payload, ctx);
+    if (restoreEventId !== null) {
+      this.pendingCommandRestoreIds.add(restoreEventId);
+    }
     this.applyFault(payload, ctx);
   }
 
@@ -344,6 +351,9 @@ export class ApplicationServerComponent implements SimulationComponent {
         ids.push(slot.downstreamRetryTimerId);
       }
     }
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ids.push(restoreId);
+    }
     return ids;
   }
 
@@ -384,6 +394,9 @@ export class ApplicationServerComponent implements SimulationComponent {
     }
     if (this.diskModelUsed && this.diskModel) {
       snap.diskModel = this.diskModel.snapshot();
+    }
+    if (this.pendingCommandRestoreIds.size > 0) {
+      snap.pendingCommandRestoreIds = [...this.pendingCommandRestoreIds].sort();
     }
     return snap;
   }
@@ -497,6 +510,14 @@ export class ApplicationServerComponent implements SimulationComponent {
     } else {
       this.diskModel = undefined;
       this.diskModelUsed = false;
+    }
+    this.pendingCommandRestoreIds.clear();
+    if (Array.isArray(s.pendingCommandRestoreIds)) {
+      for (const id of s.pendingCommandRestoreIds) {
+        if (typeof id === "string") {
+          this.pendingCommandRestoreIds.add(id);
+        }
+      }
     }
   }
 
@@ -618,6 +639,10 @@ export class ApplicationServerComponent implements SimulationComponent {
    */
   public onRemoved(ctx: SimulationContext): void {
     this.drainActiveAndQueued("ENTITY_REMOVED", "BRANCH_MUTATION_ENTITY_REMOVED", "BRANCH_MUTATION_ENTITY_REMOVED", ctx);
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ctx.cancel(restoreId);
+    }
+    this.pendingCommandRestoreIds.clear();
     this.metricsSink?.markComponentRemoved?.(this.id, ctx.virtualTimeUs);
     ctx.emitTrace({
       type: "BRANCH_MUTATION_ENTITY_REMOVED",
@@ -774,10 +799,11 @@ export class ApplicationServerComponent implements SimulationComponent {
       return;
     }
     const waitUs = this.rateLimiter.waitTimeUsForTokens(head.costTokens, ctx.virtualTimeUs);
-    const fireAtUs = addSimTimeUs(ctx.virtualTimeUs, Math.max(1, waitUs));
-    if (fireAtUs > MAX_VIRTUAL_TIME_US) {
+    const stepUs = Math.max(1, waitUs);
+    if (ctx.virtualTimeUs >= MAX_VIRTUAL_TIME_US || stepUs > MAX_VIRTUAL_TIME_US - ctx.virtualTimeUs) {
       return;
     }
+    const fireAtUs = addSimTimeUs(ctx.virtualTimeUs, stepUs);
     this.rateDrainEventId = ctx.schedule({
       timestampUs: fireAtUs,
       priority: EventPriority.COMPONENT_WORK,
@@ -871,6 +897,10 @@ export class ApplicationServerComponent implements SimulationComponent {
         slot.downstreamAttempt = 0;
         slot.downstreamProbeGenerations = {};
         slot.prevDownstreamBackoffUs = 0;
+        slot.downstreamDeadlineUs =
+          this.downstreamTimeoutUs !== undefined
+            ? addSimTimeUs(ctx.virtualTimeUs, this.downstreamTimeoutUs)
+            : MAX_VIRTUAL_TIME_US;
         this.dispatchDownstreamAttempt(slot, resolvedTargetId, event.eventId, ctx);
         return;
       }
@@ -895,9 +925,17 @@ export class ApplicationServerComponent implements SimulationComponent {
           ? `${String(this.generation)}:${slot.slotKey}`
           : String(this.generation);
 
+      const isQueueTarget =
+        this.downstreamQueueTarget &&
+        !(
+          slot.envelope.operation === "READ" &&
+          this.downstreamWriteTargetId !== undefined &&
+          resolvedTargetId !== this.downstreamWriteTargetId &&
+          this.downstreamReadTargets.includes(resolvedTargetId)
+        );
       sendOverLink(ctx, this.links, {
         messageId: ctx.nextEntityId("msg"),
-        kind: this.downstreamQueueTarget ? "MQ_ENQUEUE" : "DB_REQUEST",
+        kind: isQueueTarget ? "MQ_ENQUEUE" : "DB_REQUEST",
         requestId,
         operation: slot.envelope.operation,
         sourceNodeId: this.id,
@@ -1045,9 +1083,17 @@ export class ApplicationServerComponent implements SimulationComponent {
           }
         : baseMeta;
 
+    const isQueueAttemptTarget =
+      this.downstreamQueueTarget &&
+      !(
+        slot.envelope.operation === "READ" &&
+        this.downstreamWriteTargetId !== undefined &&
+        targetNodeId !== this.downstreamWriteTargetId &&
+        this.downstreamReadTargets.includes(targetNodeId)
+      );
     sendOverLink(ctx, this.links, {
       messageId: ctx.nextEntityId("msg"),
-      kind: this.downstreamQueueTarget ? "MQ_ENQUEUE" : "DB_REQUEST",
+      kind: isQueueAttemptTarget ? "MQ_ENQUEUE" : "DB_REQUEST",
       requestId: slot.requestId,
       operation: slot.envelope.operation,
       sourceNodeId: this.id,
@@ -1131,9 +1177,10 @@ export class ApplicationServerComponent implements SimulationComponent {
     const budget = this.downstreamRetryBudget ?? new RetryBudgetTracker();
     const prng = ctx.getPrng(`${this.id}:retry`);
     const logicalDeadlineUs =
-      this.downstreamTimeoutUs !== undefined
+      slot.downstreamDeadlineUs ??
+      (this.downstreamTimeoutUs !== undefined
         ? addSimTimeUs(ctx.virtualTimeUs, this.downstreamTimeoutUs)
-        : MAX_VIRTUAL_TIME_US;
+        : MAX_VIRTUAL_TIME_US);
     const decision = evaluateRetryDecision({
       policy: this.validatedDownstreamRetryPolicy,
       budget,

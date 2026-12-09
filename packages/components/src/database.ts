@@ -79,6 +79,7 @@ interface DatabaseSerializedSnapshot {
   queuedIdemRequestIds?: readonly string[];
   localClock?: LocalClockSnapshot;
   diskModel?: DiskIoFaultSnapshot;
+  pendingCommandRestoreIds?: string[];
 }
 
 const DB_OP_DONE_EVENT = "paradox.db.op_done" as const;
@@ -146,6 +147,7 @@ export class DatabaseComponent implements SimulationComponent {
   private generation = 1;
   private readonly activeOps = new Map<string, ActiveDbOp>();
   private queue: NetworkEnvelope[] = [];
+  private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: DatabaseOptions) {
     this.id = options.id;
@@ -186,6 +188,7 @@ export class DatabaseComponent implements SimulationComponent {
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
     if (event.kind === FAULT_EVENT_KIND) {
+      this.pendingCommandRestoreIds.delete(event.eventId);
       this.applyFault(event.payload as FaultDispatchPayload, ctx);
       return;
     }
@@ -205,7 +208,10 @@ export class DatabaseComponent implements SimulationComponent {
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
     const payload = externalCommandToFaultPayload(command);
-    scheduleCommandRestoreIfNeeded(payload, ctx);
+    const restoreEventId = scheduleCommandRestoreIfNeeded(payload, ctx);
+    if (restoreEventId !== null) {
+      this.pendingCommandRestoreIds.add(restoreEventId);
+    }
     this.applyFault(payload, ctx);
   }
 
@@ -254,6 +260,9 @@ export class DatabaseComponent implements SimulationComponent {
     if (this.rateDrainEventId !== null) {
       ids.push(this.rateDrainEventId);
     }
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ids.push(restoreId);
+    }
     return ids;
   }
 
@@ -284,6 +293,9 @@ export class DatabaseComponent implements SimulationComponent {
     }
     if (this.diskModelUsed && this.diskModel) {
       snap.diskModel = this.diskModel.snapshot();
+    }
+    if (this.pendingCommandRestoreIds.size > 0) {
+      snap.pendingCommandRestoreIds = [...this.pendingCommandRestoreIds].sort();
     }
     return snap;
   }
@@ -393,6 +405,14 @@ export class DatabaseComponent implements SimulationComponent {
       this.diskModel = undefined;
       this.diskModelUsed = false;
     }
+    this.pendingCommandRestoreIds.clear();
+    if (Array.isArray(s.pendingCommandRestoreIds)) {
+      for (const id of s.pendingCommandRestoreIds) {
+        if (typeof id === "string") {
+          this.pendingCommandRestoreIds.add(id);
+        }
+      }
+    }
   }
 
   public reconfigureResilience(
@@ -467,6 +487,10 @@ export class DatabaseComponent implements SimulationComponent {
    */
   public onRemoved(ctx: SimulationContext): void {
     this.drainActiveAndQueued("ENTITY_REMOVED", "BRANCH_MUTATION_ENTITY_REMOVED", "BRANCH_MUTATION_ENTITY_REMOVED", ctx);
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ctx.cancel(restoreId);
+    }
+    this.pendingCommandRestoreIds.clear();
     this.metricsSink?.markComponentRemoved?.(this.id, ctx.virtualTimeUs);
     ctx.emitTrace({
       type: "BRANCH_MUTATION_ENTITY_REMOVED",
@@ -538,10 +562,11 @@ export class DatabaseComponent implements SimulationComponent {
       return;
     }
     const waitUs = this.rateLimiter.waitTimeUsForTokens(head.costTokens, ctx.virtualTimeUs);
-    const fireAtUs = addSimTimeUs(ctx.virtualTimeUs, Math.max(1, waitUs));
-    if (fireAtUs > MAX_VIRTUAL_TIME_US) {
+    const stepUs = Math.max(1, waitUs);
+    if (ctx.virtualTimeUs >= MAX_VIRTUAL_TIME_US || stepUs > MAX_VIRTUAL_TIME_US - ctx.virtualTimeUs) {
       return;
     }
+    const fireAtUs = addSimTimeUs(ctx.virtualTimeUs, stepUs);
     this.rateDrainEventId = ctx.schedule({
       timestampUs: fireAtUs,
       priority: EventPriority.COMPONENT_WORK,
@@ -735,9 +760,9 @@ export class DatabaseComponent implements SimulationComponent {
     const jitterDelta = this.jitterUs > 0 ? ctx.getPrng(this.id).nextInt(0, this.jitterUs + 1) : 0;
     let diskExtraUs = 0;
     if (this.diskModelUsed && this.diskModel) {
-      const ioEval = this.diskModel.evaluateIoOperation(envelope.operation, ctx.getPrng(`${this.id}:disk`));
-      if (ioEval.ok && ioEval.slowed && ioEval.extraDelayUs > 0) {
-        diskExtraUs = ioEval.extraDelayUs;
+      const slowEval = this.diskModel.evaluateSlowDelay(envelope.operation, ctx.getPrng(`${this.id}:disk`));
+      if (slowEval.slowed && slowEval.extraDelayUs > 0) {
+        diskExtraUs = slowEval.extraDelayUs;
         this.resilienceMonitor?.recordDiskSlowIo(diskExtraUs);
       }
     }
@@ -810,7 +835,7 @@ export class DatabaseComponent implements SimulationComponent {
     const requestId = op.requestId;
 
     if (this.diskModelUsed && this.diskModel) {
-      const commitEval = this.diskModel.evaluateIoOperation(op.envelope.operation, ctx.getPrng(`${this.id}:disk`));
+      const commitEval = this.diskModel.evaluateFailure(op.envelope.operation);
       if (!commitEval.ok) {
         this.resilienceMonitor?.recordDiskIoError();
         if (this.idempotencyCache && op.idempotencyKey !== undefined && op.idempotencyFingerprint !== undefined) {

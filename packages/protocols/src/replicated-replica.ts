@@ -1,5 +1,6 @@
 import {
   EventPriority,
+  MAX_VIRTUAL_TIME_US,
   ParadoxError,
   addSimTimeUs,
   assertSafeJsonStructure,
@@ -63,6 +64,7 @@ export interface ReplicatedReplicaOptions {
 }
 
 interface ActiveReplicaRead {
+  opKey?: string | undefined;
   requestId: string;
   generation: number;
   timerId: string;
@@ -103,11 +105,14 @@ interface ReplicaSerializedSnapshot {
   localClock?: LocalClockSnapshot;
   lastLocalReplicaClockUs?: number | null;
   diskModel?: DiskIoFaultSnapshot;
+  forwardedTimeouts?: Array<[string, string]>;
+  pendingCommandRestoreIds?: string[];
 }
 
 const REPLICA_READ_DONE_EVENT = "paradox.repl.replica.read_done" as const;
 const REPLICA_APPLY_DONE_EVENT = "paradox.repl.replica.apply_done" as const;
 const REPLICA_WAIT_TIMEOUT_EVENT = "paradox.repl.replica.wait_timeout" as const;
+const REPLICA_FORWARD_TIMEOUT_EVENT = "paradox.repl.replica.forward_timeout" as const;
 
 /**
  * Standby read replica tracking received log tail separate from asynchronously applied KV state,
@@ -161,7 +166,9 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
   private readQueue: NetworkEnvelope[] = [];
   private readonly pendingWaiters = new Map<string, PendingConsistencyWaiter>();
   private readonly forwardedReads = new Map<string, NetworkEnvelope>();
+  private readonly forwardedTimeouts = new Map<string, string>();
   private activeApplyTimerId: string | null = null;
+  private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: ReplicatedReplicaOptions) {
     if (!Number.isFinite(options.applyLatencyMs) || options.applyLatencyMs < 0) {
@@ -209,12 +216,13 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
     if (event.kind === FAULT_EVENT_KIND) {
+      this.pendingCommandRestoreIds.delete(event.eventId);
       this.applyFault(event.payload as FaultDispatchPayload, ctx);
       return;
     }
     if (event.kind === REPLICA_READ_DONE_EVENT) {
-      const payload = event.payload as { requestId: string; generation: number };
-      this.handleReadDone(payload.requestId, payload.generation, event, ctx);
+      const payload = event.payload as { opKey?: string; requestId: string; generation: number };
+      this.handleReadDone(payload.opKey ?? payload.requestId, payload.generation, event, ctx);
       return;
     }
     if (event.kind === REPLICA_APPLY_DONE_EVENT) {
@@ -228,6 +236,11 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
       this.handleWaitTimeout(payload.requestId, payload.generation, event, ctx);
       return;
     }
+    if (event.kind === REPLICA_FORWARD_TIMEOUT_EVENT) {
+      const payload = event.payload as { fwdKey: string; generation: number };
+      this.handleForwardTimeout(payload.fwdKey, payload.generation, event, ctx);
+      return;
+    }
     if (event.kind === NODE_DELIVERY_EVENT_KIND) {
       this.handleNetworkMessage(event.payload as NetworkEnvelope, event, ctx);
     }
@@ -235,7 +248,10 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
     const payload = externalCommandToFaultPayload(command);
-    scheduleCommandRestoreIfNeeded(payload, ctx);
+    const restoreEventId = scheduleCommandRestoreIfNeeded(payload, ctx);
+    if (restoreEventId !== null) {
+      this.pendingCommandRestoreIds.add(restoreEventId);
+    }
     this.applyFault(payload, ctx);
   }
 
@@ -308,6 +324,12 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
     for (const r of this.activeReads.values()) ids.push(r.timerId);
     for (const w of this.pendingWaiters.values()) ids.push(w.timeoutEventId);
     if (this.activeApplyTimerId !== null) ids.push(this.activeApplyTimerId);
+    for (const timeoutId of this.forwardedTimeouts.values()) {
+      ids.push(timeoutId);
+    }
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ids.push(restoreId);
+    }
     return ids;
   }
 
@@ -347,6 +369,10 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
 
   public onRemoved(ctx: SimulationContext): void {
     this.drainActiveAndQueued("ENTITY_REMOVED", "BRANCH_MUTATION_ENTITY_REMOVED", ctx);
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ctx.cancel(restoreId);
+    }
+    this.pendingCommandRestoreIds.clear();
     this.metricsSink?.markComponentRemoved?.(this.id, ctx.virtualTimeUs);
     ctx.emitTrace({
       type: "BRANCH_MUTATION_ENTITY_REMOVED",
@@ -385,7 +411,7 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
         .sort((a, b) => a[0] - b[0])
         .map(([lsn, entry]) => [lsn, deepCloneJson(entry)]),
       activeReads: [...this.activeReads.values()]
-        .sort((a, b) => a.requestId.localeCompare(b.requestId))
+        .sort((a, b) => (a.opKey ?? a.requestId).localeCompare(b.opKey ?? b.requestId))
         .map((r) => deepCloneJson(r)),
       readQueue: this.readQueue.map((env) => deepCloneJson(env)),
       pendingWaiters: [...this.pendingWaiters.values()]
@@ -399,7 +425,15 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
             lastLocalReplicaClockUs: this.lastLocalReplicaClockUs
           }
         : {}),
-      ...(this.diskModelUsed && this.diskModel ? { diskModel: this.diskModel.snapshot() } : {})
+      ...(this.diskModelUsed && this.diskModel ? { diskModel: this.diskModel.snapshot() } : {}),
+      ...(this.forwardedTimeouts.size > 0
+        ? {
+            forwardedTimeouts: [...this.forwardedTimeouts.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+          }
+        : {}),
+      ...(this.pendingCommandRestoreIds.size > 0
+        ? { pendingCommandRestoreIds: [...this.pendingCommandRestoreIds].sort() }
+        : {})
     };
   }
 
@@ -432,7 +466,9 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
       if (typeof r.requestId !== "string" || !Number.isSafeInteger(r.generation) || typeof r.timerId !== "string") {
         throw new ParadoxError("INVALID_STATE", `Malformed activeRead in ReplicatedReplica snapshot for ${this.id}`);
       }
-      nextActiveReads.set(r.requestId, {
+      const restoreKey =
+        typeof r.opKey === "string" && r.opKey.length > 0 ? r.opKey : r.requestId;
+      nextActiveReads.set(restoreKey, {
         ...(r as ActiveReplicaRead),
         envelope: cloneAndValidateEnvelope(r.envelope, this.id)
       });
@@ -495,6 +531,22 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
     } else {
       this.diskModel = undefined;
       this.diskModelUsed = false;
+    }
+    this.forwardedTimeouts.clear();
+    if (Array.isArray(s.forwardedTimeouts)) {
+      for (const pair of s.forwardedTimeouts) {
+        if (Array.isArray(pair) && typeof pair[0] === "string" && typeof pair[1] === "string") {
+          this.forwardedTimeouts.set(pair[0], pair[1]);
+        }
+      }
+    }
+    this.pendingCommandRestoreIds.clear();
+    if (Array.isArray(s.pendingCommandRestoreIds)) {
+      for (const id of s.pendingCommandRestoreIds) {
+        if (typeof id === "string") {
+          this.pendingCommandRestoreIds.add(id);
+        }
+      }
     }
   }
 
@@ -693,7 +745,22 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
   }
 
   private forwardReadToPrimary(envelope: NetworkEnvelope, causalEventId: string, ctx: SimulationContext): void {
-    this.forwardedReads.set(envelope.requestId, envelope);
+    const fwdKey =
+      envelope.correlationTag !== undefined
+        ? `${envelope.requestId}::${envelope.correlationTag}`
+        : envelope.requestId;
+    this.forwardedReads.set(fwdKey, envelope);
+    if (ctx.virtualTimeUs <= MAX_VIRTUAL_TIME_US - this.waitForLsnTimeoutUs) {
+      const timeoutEventId = ctx.schedule({
+        timestampUs: addSimTimeUs(ctx.virtualTimeUs, this.waitForLsnTimeoutUs),
+        priority: EventPriority.COMPONENT_WORK,
+        kind: REPLICA_FORWARD_TIMEOUT_EVENT,
+        targetComponentId: this.id,
+        causalParentEventId: causalEventId,
+        payload: { fwdKey, generation: this.generation }
+      });
+      this.forwardedTimeouts.set(fwdKey, timeoutEventId);
+    }
     ctx.emitTrace({
       type: "REPL_READ_FORWARDED_TO_PRIMARY",
       componentId: this.id,
@@ -709,19 +776,30 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
       sourceNodeId: this.id,
       targetNodeId: this.primaryId,
       replyToNodeId: this.id,
-      correlationTag: String(this.generation),
+      correlationTag: `${String(this.generation)}|${fwdKey}`,
       ...(envelope.meta !== undefined ? { meta: deepCloneJson(envelope.meta) } : {}),
       causalParentEventId: causalEventId
     });
   }
 
   private handleForwardResp(envelope: NetworkEnvelope, event: SimulationEvent, ctx: SimulationContext): void {
-    if (envelope.correlationTag !== String(this.generation)) {
+    const genPrefix = `${String(this.generation)}|`;
+    let fwdKey: string;
+    if (envelope.correlationTag !== undefined && envelope.correlationTag.startsWith(genPrefix)) {
+      fwdKey = envelope.correlationTag.slice(genPrefix.length);
+    } else if (envelope.correlationTag === String(this.generation)) {
+      fwdKey = envelope.requestId;
+    } else {
       return;
     }
-    const orig = this.forwardedReads.get(envelope.requestId);
+    const orig = this.forwardedReads.get(fwdKey);
     if (!orig) return;
-    this.forwardedReads.delete(envelope.requestId);
+    this.forwardedReads.delete(fwdKey);
+    const timeoutId = this.forwardedTimeouts.get(fwdKey);
+    if (timeoutId !== undefined) {
+      ctx.cancel(timeoutId);
+      this.forwardedTimeouts.delete(fwdKey);
+    }
 
     sendOverLink(ctx, this.links, {
       messageId: ctx.nextEntityId("msg"),
@@ -735,6 +813,32 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
       ok: envelope.ok,
       failureReason: envelope.failureReason,
       ...(envelope.meta !== undefined ? { meta: deepCloneJson(envelope.meta) } : {}),
+      causalParentEventId: event.eventId
+    });
+  }
+
+  private handleForwardTimeout(
+    fwdKey: string,
+    generation: number,
+    event: SimulationEvent,
+    ctx: SimulationContext
+  ): void {
+    if (this.availability === "CRASHED" || generation !== this.generation) return;
+    this.forwardedTimeouts.delete(fwdKey);
+    const orig = this.forwardedReads.get(fwdKey);
+    if (!orig) return;
+    this.forwardedReads.delete(fwdKey);
+    sendOverLink(ctx, this.links, {
+      messageId: ctx.nextEntityId("msg"),
+      kind: "DB_RESPONSE",
+      requestId: orig.requestId,
+      operation: "READ",
+      sourceNodeId: this.id,
+      targetNodeId: orig.replyToNodeId,
+      replyToNodeId: this.id,
+      correlationTag: orig.correlationTag,
+      ok: false,
+      failureReason: "FORWARD_READ_TIMEOUT_504",
       causalParentEventId: event.eventId
     });
   }
@@ -807,23 +911,32 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
   private startRead(envelope: NetworkEnvelope, causalEventId: string, ctx: SimulationContext): void {
     let diskExtraUs = 0;
     if (this.diskModelUsed && this.diskModel) {
-      const ioEval = this.diskModel.evaluateIoOperation("READ", ctx.getPrng(`${this.id}:disk`));
-      if (ioEval.ok && ioEval.slowed && ioEval.extraDelayUs > 0) {
-        diskExtraUs = ioEval.extraDelayUs;
+      const slowEval = this.diskModel.evaluateSlowDelay("READ", ctx.getPrng(`${this.id}:disk`));
+      if (slowEval.slowed && slowEval.extraDelayUs > 0) {
+        diskExtraUs = slowEval.extraDelayUs;
         this.resilienceMonitor?.recordDiskSlowIo(diskExtraUs);
       }
     }
     const doneAtUs = addSimTimeUs(ctx.virtualTimeUs, this.readLatencyUs + diskExtraUs);
     const currentGen = this.generation;
+    const opKey =
+      this.activeReads.has(envelope.requestId) || envelope.correlationTag !== undefined
+        ? `${envelope.requestId}::${envelope.messageId}`
+        : envelope.requestId;
     const timerId = ctx.schedule({
       timestampUs: doneAtUs,
       priority: EventPriority.COMPONENT_WORK,
       kind: REPLICA_READ_DONE_EVENT,
       targetComponentId: this.id,
       causalParentEventId: causalEventId,
-      payload: { requestId: envelope.requestId, generation: currentGen }
+      payload: {
+        requestId: envelope.requestId,
+        generation: currentGen,
+        ...(opKey !== envelope.requestId ? { opKey } : {})
+      }
     });
-    this.activeReads.set(envelope.requestId, {
+    this.activeReads.set(opKey, {
+      ...(opKey !== envelope.requestId ? { opKey } : {}),
       requestId: envelope.requestId,
       generation: currentGen,
       timerId,
@@ -833,18 +946,19 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
   }
 
   private handleReadDone(
-    requestId: string,
+    opKey: string,
     generation: number,
     event: SimulationEvent,
     ctx: SimulationContext
   ): void {
     if (this.availability === "CRASHED" || generation !== this.generation) return;
-    const op = this.activeReads.get(requestId);
+    const op = this.activeReads.get(opKey);
     if (!op) return;
-    this.activeReads.delete(requestId);
+    this.activeReads.delete(opKey);
+    const requestId = op.requestId;
 
     if (this.diskModelUsed && this.diskModel) {
-      const ioEval = this.diskModel.evaluateIoOperation("READ", ctx.getPrng(`${this.id}:disk`));
+      const ioEval = this.diskModel.evaluateFailure("READ");
       if (!ioEval.ok) {
         this.resilienceMonitor?.recordDiskIoError();
         ctx.emitTrace({
@@ -868,6 +982,12 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
           failureReason: "DISK_IO_ERROR",
           causalParentEventId: event.eventId
         });
+        if (this.availability === "HEALTHY" && this.activeReads.size < this.maxConnections && this.readQueue.length > 0) {
+          const next = this.readQueue.shift()!;
+          this.startRead(next, event.eventId, ctx);
+        } else {
+          this.reportMetrics(ctx);
+        }
         return;
       }
     }
@@ -1247,9 +1367,9 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
       this.applyJitterUs > 0 ? ctx.getPrng(`${this.id}:apply`).nextInt(0, this.applyJitterUs + 1) : 0;
     let diskExtraUs = 0;
     if (this.diskModelUsed && this.diskModel) {
-      const ioEval = this.diskModel.evaluateIoOperation("WRITE", ctx.getPrng(`${this.id}:disk`));
-      if (ioEval.ok && ioEval.slowed && ioEval.extraDelayUs > 0) {
-        diskExtraUs = ioEval.extraDelayUs;
+      const slowEval = this.diskModel.evaluateSlowDelay("WRITE", ctx.getPrng(`${this.id}:disk`));
+      if (slowEval.slowed && slowEval.extraDelayUs > 0) {
+        diskExtraUs = slowEval.extraDelayUs;
         this.resilienceMonitor?.recordDiskSlowIo(diskExtraUs);
       }
     }
@@ -1398,6 +1518,10 @@ export class ReplicatedReplicaComponent implements SimulationComponent {
       });
     }
     this.readQueue = [];
+    for (const timeoutId of this.forwardedTimeouts.values()) {
+      ctx.cancel(timeoutId);
+    }
+    this.forwardedTimeouts.clear();
     this.forwardedReads.clear();
     this.outOfOrderBuffer.clear();
     this.reportMetrics(ctx);

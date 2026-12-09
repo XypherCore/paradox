@@ -16,6 +16,7 @@ export interface IdempotencyCacheConfig {
 export interface IdempotencyWaiter {
   readonly waiterRequestId: string;
   readonly attemptTag: string;
+  readonly replyToNodeId?: string | undefined;
 }
 
 export interface IdempotencyEntry {
@@ -190,6 +191,7 @@ export class BoundedIdempotencyCache {
     readonly fingerprint: string;
     readonly attemptTag: string;
     readonly waiterRequestId?: string | undefined;
+    readonly waiterReplyToNodeId?: string | undefined;
     readonly localNowUs: number;
   }): IdempotencyBeginResult {
     if (!this.config.enabled) {
@@ -218,7 +220,10 @@ export class BoundedIdempotencyCache {
           ) {
             existing.waiters.push({
               waiterRequestId: input.waiterRequestId,
-              attemptTag: input.attemptTag
+              attemptTag: input.attemptTag,
+              ...(input.waiterReplyToNodeId !== undefined
+                ? { replyToNodeId: input.waiterReplyToNodeId }
+                : {})
             });
             this.inFlightCoalesced += 1;
             return {
@@ -264,6 +269,44 @@ export class BoundedIdempotencyCache {
       waiters: []
     });
     return { status: "ACQUIRED_NEW" };
+  }
+
+  public hasReservation(key: string, fingerprint: string): boolean {
+    const existing = this.entries.get(key);
+    return existing !== undefined && existing.fingerprint === fingerprint;
+  }
+
+  /**
+   * Re-acquires a persistent IN_FLIGHT lock after durable log crash recovery for an item
+   * that survived on disk while awaiting consumer acknowledgment.
+   */
+  public ensureInFlightAfterRecovery(
+    key: string,
+    fingerprint: string,
+    attemptTag: string,
+    localNowUs: number
+  ): boolean {
+    if (!this.config.enabled || this.config.durability !== "PERSISTENT") {
+      return false;
+    }
+    const existing = this.entries.get(key);
+    if (existing) {
+      return existing.fingerprint === fingerprint;
+    }
+    if (!this.evictOldestCommittedIfFull()) {
+      return false;
+    }
+    this.entries.set(key, {
+      key,
+      fingerprint,
+      state: "IN_FLIGHT",
+      ownerAttemptTag: attemptTag,
+      createdAtLocalUs: localNowUs,
+      committedAtLocalUs: null,
+      response: null,
+      waiters: []
+    });
+    return true;
   }
 
   /**
@@ -413,7 +456,11 @@ export class BoundedIdempotencyCache {
         if (typeof w.waiterRequestId !== "string" || typeof w.attemptTag !== "string") {
           throw new ParadoxError("SNAPSHOT_INTEGRITY_FAILED", "Corrupted IdempotencyWaiter fields");
         }
-        waitersList.push({ waiterRequestId: w.waiterRequestId, attemptTag: w.attemptTag });
+        waitersList.push({
+          waiterRequestId: w.waiterRequestId,
+          attemptTag: w.attemptTag,
+          ...(typeof w.replyToNodeId === "string" ? { replyToNodeId: w.replyToNodeId } : {})
+        });
       }
       this.entries.set(item.key, {
         key: item.key,

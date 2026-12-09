@@ -136,6 +136,7 @@ interface MessageQueueSerializedSnapshot {
   readonly diskModel: DiskIoFaultSnapshot;
   readonly rateLimiter?: TokenBucketSnapshot<NetworkEnvelope>;
   readonly idempotencyCache?: IdempotencyCacheSnapshot;
+  readonly pendingCommandRestoreIds?: readonly string[];
 }
 
 const MQ_LEASE_TIMEOUT_EVENT = "paradox.mq.lease_timeout" as const;
@@ -203,6 +204,7 @@ export class MessageQueueComponent implements SimulationComponent {
   private readonly pendingDiskOps = new Map<string, PendingDiskEnqueueOp>();
   private readonly redeliveryWaiters = new Map<string, { readonly item: QueuedMessageItem; readonly timer: PendingRedeliveryTimer }>();
   private rateDrainEventId: string | null = null;
+  private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: MessageQueueOptions) {
     if (options.deliveryGuarantee === "EXACTLY_ONCE") {
@@ -277,6 +279,7 @@ export class MessageQueueComponent implements SimulationComponent {
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
     if (event.kind === FAULT_EVENT_KIND) {
+      this.pendingCommandRestoreIds.delete(event.eventId);
       this.applyFault(event.payload as FaultDispatchPayload, ctx);
       return;
     }
@@ -306,7 +309,10 @@ export class MessageQueueComponent implements SimulationComponent {
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
     const payload = externalCommandToFaultPayload(command);
-    scheduleCommandRestoreIfNeeded(payload, ctx);
+    const restoreEventId = scheduleCommandRestoreIfNeeded(payload, ctx);
+    if (restoreEventId !== null) {
+      this.pendingCommandRestoreIds.add(restoreEventId);
+    }
     this.applyFault(payload, ctx);
   }
 
@@ -403,6 +409,9 @@ export class MessageQueueComponent implements SimulationComponent {
     if (this.rateDrainEventId !== null) {
       ids.push(this.rateDrainEventId);
     }
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ids.push(restoreId);
+    }
     return ids;
   }
 
@@ -466,11 +475,19 @@ export class MessageQueueComponent implements SimulationComponent {
     for (const w of this.redeliveryWaiters.values()) {
       this.failPendingProducerOnTermination(w.item, "ENTITY_REMOVED", ctx);
     }
+    for (const op of this.pendingDiskOps.values()) {
+      this.abortIdempotencyWithWaiters(op.envelope, op.fingerprint, "ENTITY_REMOVED", ctx.currentEventId, ctx);
+      this.sendProducerReply(op.envelope, false, "ENTITY_REMOVED", undefined, ctx.currentEventId, ctx);
+    }
     if (this.rateLimiter) {
       for (const dropped of this.rateLimiter.clearQueue()) {
         this.sendProducerReply(dropped.payload, false, "ENTITY_REMOVED", undefined, ctx.currentEventId, ctx);
       }
     }
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ctx.cancel(restoreId);
+    }
+    this.pendingCommandRestoreIds.clear();
     this.readyQueue = [];
     this.inFlightDeliveries.clear();
     this.redeliveryWaiters.clear();
@@ -528,7 +545,10 @@ export class MessageQueueComponent implements SimulationComponent {
       localClock: this.localClock.snapshot(),
       diskModel: this.diskModel.snapshot(),
       ...(this.rateLimiter ? { rateLimiter: this.rateLimiter.snapshot() } : {}),
-      ...(this.idempotencyCache ? { idempotencyCache: this.idempotencyCache.snapshot() } : {})
+      ...(this.idempotencyCache ? { idempotencyCache: this.idempotencyCache.snapshot() } : {}),
+      ...(this.pendingCommandRestoreIds.size > 0
+        ? { pendingCommandRestoreIds: [...this.pendingCommandRestoreIds].sort() }
+        : {})
     };
   }
 
@@ -614,6 +634,14 @@ export class MessageQueueComponent implements SimulationComponent {
         producerEnvelope: cloneAndValidateEnvelope(pair[0].producerEnvelope, this.id)
       };
       this.redeliveryWaiters.set(item.queueItemId, { item, timer: { ...pair[1] } });
+    }
+    this.pendingCommandRestoreIds.clear();
+    if (Array.isArray(s.pendingCommandRestoreIds)) {
+      for (const id of s.pendingCommandRestoreIds) {
+        if (typeof id === "string") {
+          this.pendingCommandRestoreIds.add(id);
+        }
+      }
     }
   }
 
@@ -703,7 +731,11 @@ export class MessageQueueComponent implements SimulationComponent {
     const head = queue[0];
     if (!head) return;
     const waitUs = this.rateLimiter.waitTimeUsForTokens(head.costTokens, ctx.virtualTimeUs);
-    const fireUs = Math.min(MAX_VIRTUAL_TIME_US, ctx.virtualTimeUs + waitUs) as SimTimeUs;
+    const stepUs = Math.max(1, waitUs);
+    if (ctx.virtualTimeUs >= MAX_VIRTUAL_TIME_US || stepUs > MAX_VIRTUAL_TIME_US - ctx.virtualTimeUs) {
+      return;
+    }
+    const fireUs = addSimTimeUs(ctx.virtualTimeUs, stepUs);
     this.rateDrainEventId = ctx.schedule({
       timestampUs: fireUs,
       priority: EventPriority.COMPONENT_WORK,
@@ -741,6 +773,7 @@ export class MessageQueueComponent implements SimulationComponent {
         fingerprint,
         attemptTag: envelope.meta?.attemptTag ?? envelope.requestId,
         waiterRequestId: envelope.requestId,
+        waiterReplyToNodeId: envelope.replyToNodeId,
         localNowUs
       });
 
@@ -1330,6 +1363,9 @@ export class MessageQueueComponent implements SimulationComponent {
   ): void {
     const key = envelope.meta?.idempotencyKey;
     if (!key || !this.idempotencyCache) return;
+    if (!this.idempotencyCache.hasReservation(key, fingerprint)) {
+      return;
+    }
     const waiters = this.idempotencyCache.commit(key, fingerprint, responseMeta, localNowUs);
     for (const w of waiters) {
       sendOverLink(ctx, this.links, {
@@ -1338,7 +1374,7 @@ export class MessageQueueComponent implements SimulationComponent {
         requestId: w.waiterRequestId,
         operation: envelope.operation,
         sourceNodeId: this.id,
-        targetNodeId: envelope.replyToNodeId,
+        targetNodeId: w.replyToNodeId ?? envelope.replyToNodeId,
         replyToNodeId: this.id,
         correlationTag: w.attemptTag,
         ok: true,
@@ -1365,7 +1401,7 @@ export class MessageQueueComponent implements SimulationComponent {
         requestId: w.waiterRequestId,
         operation: envelope.operation,
         sourceNodeId: this.id,
-        targetNodeId: envelope.replyToNodeId,
+        targetNodeId: w.replyToNodeId ?? envelope.replyToNodeId,
         replyToNodeId: this.id,
         correlationTag: w.attemptTag,
         ok: false,
@@ -1481,6 +1517,20 @@ export class MessageQueueComponent implements SimulationComponent {
         this.inFlightDeliveries.clear();
         this.redeliveryWaiters.clear();
         this.readyQueue = [...recovered, ...this.readyQueue];
+        if (this.idempotencyCache) {
+          const localNowUs = this.localClock.nowUs(ctx.virtualTimeUs);
+          for (const item of this.readyQueue) {
+            const key = item.producerEnvelope.meta?.idempotencyKey;
+            if (key !== undefined) {
+              this.idempotencyCache.ensureInFlightAfterRecovery(
+                key,
+                buildRequestFingerprint(item.producerEnvelope),
+                item.producerEnvelope.meta?.attemptTag ?? item.producerEnvelope.requestId,
+                localNowUs
+              );
+            }
+          }
+        }
       }
 
       this.reportMetrics(ctx);

@@ -126,6 +126,7 @@ interface ClientSerializedSnapshot {
   circuitBreaker?: CircuitBreakerSnapshot;
   cooldownWakeupEventId?: string | null;
   localClock?: LocalClockSnapshot;
+  pendingCommandRestoreIds?: string[];
 }
 
 function isNewerLogPosition(epoch: number, lsn: number, baseEpoch: number, baseLsn: number): boolean {
@@ -206,6 +207,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
   private nextArrivalEventId: string | null = null;
   private readonly pending = new Map<string, PendingRequestEntry>();
   private readonly sessions = new Map<string, SessionWatermarkEntry>();
+  private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: ClientWorkloadOptions) {
     this.id = options.id;
@@ -334,6 +336,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
       return;
     }
     if (event.kind === FAULT_EVENT_KIND) {
+      this.pendingCommandRestoreIds.delete(event.eventId);
       this.applyFault(event.payload as FaultDispatchPayload, ctx);
       return;
     }
@@ -344,7 +347,10 @@ export class ClientWorkloadComponent implements SimulationComponent {
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
     const payload = externalCommandToFaultPayload(command);
-    scheduleCommandRestoreIfNeeded(payload, ctx);
+    const restoreEventId = scheduleCommandRestoreIfNeeded(payload, ctx);
+    if (restoreEventId !== null) {
+      this.pendingCommandRestoreIds.add(restoreEventId);
+    }
     this.applyFault(payload, ctx);
   }
 
@@ -437,6 +443,9 @@ export class ClientWorkloadComponent implements SimulationComponent {
         ids.push(entry.retryBackoffTimerId);
       }
     }
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ids.push(restoreId);
+    }
     return ids;
   }
 
@@ -472,6 +481,9 @@ export class ClientWorkloadComponent implements SimulationComponent {
     }
     if (this.localClockUsed && this.localClock) {
       snap.localClock = this.localClock.snapshot();
+    }
+    if (this.pendingCommandRestoreIds.size > 0) {
+      snap.pendingCommandRestoreIds = [...this.pendingCommandRestoreIds].sort();
     }
     return snap;
   }
@@ -620,6 +632,14 @@ export class ClientWorkloadComponent implements SimulationComponent {
       this.localClock = undefined;
       this.localClockUsed = false;
     }
+    this.pendingCommandRestoreIds.clear();
+    if (Array.isArray(s.pendingCommandRestoreIds)) {
+      for (const id of s.pendingCommandRestoreIds) {
+        if (typeof id === "string") {
+          this.pendingCommandRestoreIds.add(id);
+        }
+      }
+    }
   }
 
   public reconfigureResilience(
@@ -763,6 +783,10 @@ export class ClientWorkloadComponent implements SimulationComponent {
       });
     }
     this.pending.clear();
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ctx.cancel(restoreId);
+    }
+    this.pendingCommandRestoreIds.clear();
     ctx.emitTrace({
       type: "BRANCH_MUTATION_ENTITY_REMOVED",
       componentId: this.id,
@@ -1546,6 +1570,29 @@ export class ClientWorkloadComponent implements SimulationComponent {
     this.failed += 1;
     this.metricsSink?.recordRequestFailed(requestId, ctx.virtualTimeUs, "FAILED_TIMEOUT");
     this.resilienceMonitor?.recordLogicalRequestOutcome(false, (entry.attemptNumber ?? 1) > 1);
+    if (entry.sessionMeta) {
+      this.replicationSink?.recordClientResponse?.(
+        {
+          clientId: this.id,
+          requestId,
+          operation: entry.sessionMeta.operation,
+          sessionId: entry.sessionMeta.sessionId,
+          key: entry.sessionMeta.key,
+          clientRequestSeq: entry.sessionMeta.clientRequestSeq,
+          consistency: entry.sessionMeta.consistency,
+          sentAtUs: entry.sentAtUs,
+          respondedAtUs: ctx.virtualTimeUs,
+          ok: false,
+          failureReason: "FAILED_TIMEOUT",
+          requiredMinWriteEpoch: entry.sessionMeta.requiredMinWriteEpoch,
+          requiredMinWriteLsn: entry.sessionMeta.requiredMinWriteLsn,
+          requiredMinReadEpoch: entry.sessionMeta.requiredMinReadEpoch,
+          requiredMinReadLsn: entry.sessionMeta.requiredMinReadLsn,
+          uncertainTimeout: entry.sessionMeta.operation === "WRITE"
+        },
+        ctx
+      );
+    }
     ctx.emitTrace({
       type: "REQUEST_TIMED_OUT",
       componentId: this.id,
