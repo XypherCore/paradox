@@ -65,6 +65,7 @@ export {
   type RaftInvariantReport,
   type SerializedClusterLedger
 } from "./raft/raft-invariants.js";
+export { RaftNodeComponent, type RaftNodeOptions } from "./raft/raft-node.js";
 
 export const PROTOCOLS_PACKAGE_INFO = {
   packageName: "@paradox/protocols",

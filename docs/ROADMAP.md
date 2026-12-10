@@ -215,14 +215,13 @@ All implementation phases are organized strictly under their parent **product ve
 1. **Objective:** Synchronize local/remote `main` and `v0.4.0` tag (`5652f7e`), branch `release/v0.5.0`, bump workspace manifests/constants to `0.5.0`, reproduce and fix audited baseline defects (`B1`–`B12`), and confirm zero emergency persistence/CSP patch requirement.
 2. **Delivered:** Isolated commits across core system component limits & trace restore digest (`b4aa925`), resilience breaker/budget/clock fixes (`e060ede`), LB/MQ/AppServer/Replica/Disk fixes (`cd32b4c`), `v0.4.0` schema compatibility & branching/modal fixes (`0c69a85`), and `it.each` worker-parity + benchmark timeout stabilization (`e72fef1`).
 
-### Phase P5.1 — Normative Specification & Independent Safety Invariant Harness (`In Progress`)
+### Phase P5.1 — Normative Specification & Independent Safety Invariant Harness (`Complete`)
 1. **Objective:** Publish [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md), reconcile stale documentation (`B11`), and build/verify independent Raft 5-safety + persistence invariant checkers against positive and negative synthetic traces inside `@paradox/protocols` before implementing `RaftNodeComponent`.
-2. **Required Deliverables:** Normative [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md), `ElectionSafety`, `LeaderAppendOnly`, `LogMatching`, event-and-tenure `LeaderCompleteness`, `StateMachineSafety`, and `PersistenceBoundary` checkers scoped by `(clusterId, branchId)` with snapshot continuity & `incompleteEvidence` disclosure, plus comprehensive Vitest synthetic trace regressions.
-3. **Dependencies:** Phase `P5.0`.
-4. **Explicit Non-Goals:** `RaftNodeComponent` runtime, full schema `"1.3.0"` wiring, or Consensus Studio UI (awaiting maintainer `P5.2` authorization).
+2. **Delivered:** Normative [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md), `raft-types.ts`, and `RaftInvariantMonitor` (`raft-invariants.ts`, checking `ElectionSafety`, `LeaderAppendOnly`, `LogMatching`, event-and-tenure `LeaderCompleteness`, `StateMachineSafety`, `FollowerCommitSafety`, and `PersistenceBoundary` scoped per `(clusterId, branchId)` with snapshot continuity & `incompleteEvidence` disclosure), verified in `raft-invariants.test.ts`.
 
-### Phase P5.2 — Persistent State, Elections, RequestVote & Heartbeats (`Pending Approval`)
+### Phase P5.2 — Persistent State, Elections, RequestVote & Heartbeats (`Complete — Awaiting Code Review`)
 1. **Objective:** Implement serialized `DURABLE_ATOMIC_FSYNC` persistence, `Follower`/`Candidate`/`Leader` roles, randomized election timeouts, `RequestVote`, higher-term fencing, obsolete-persist guards, and heartbeats inside `@paradox/protocols` using `BidirectionalNetworkLinkComponent`.
+2. **Delivered:** Raft RPC message envelopes (`@paradox/components`), `RaftNodeComponent` (`@paradox/protocols`), serialized `DiskIoFaultModel` persistence pipeline with rollback/fencing, `LocalClockModel` timer rescheduling, live `RaftInvariantMonitor` integration, and multi-node split-vote/partition/crash/fencing suites (`raft-elections-persistence.test.ts`).
 
 ### Phase P5.3 — AppendEntries, Log Reconciliation, Commitment & State Machine Execution (`Pending Approval`)
 1. **Objective:** Implement safe `matchedThrough` follower commit rule, Figure 8 prior-term commitment rule, `nextIndex`/`matchIndex` correlation, `READ_AS_LOG_ENTRY` vs `STALE_LOCAL_READ` (`NO_LEASE_READS`, no ReadIndex), and deterministic `lastApplied` state-machine execution.

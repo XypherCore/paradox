@@ -76,7 +76,11 @@ export type MessageKind =
   | "MQ_ENQUEUE_ACK"
   | "MQ_DELIVER"
   | "MQ_ACK"
-  | "MQ_NACK";
+  | "MQ_NACK"
+  | "RAFT_REQUEST_VOTE"
+  | "RAFT_REQUEST_VOTE_RESP"
+  | "RAFT_APPEND_ENTRIES"
+  | "RAFT_APPEND_ENTRIES_RESP";
 
 export interface NetworkEnvelope {
   readonly messageId: string;
@@ -90,6 +94,7 @@ export interface NetworkEnvelope {
   readonly ok?: boolean | undefined;
   readonly failureReason?: string | undefined;
   readonly meta?: ReplicationEnvelopeMeta | undefined;
+  readonly protocolPayload?: Readonly<Record<string, unknown>> | undefined;
   readonly causalParentEventId: string | null;
 }
 
@@ -148,7 +153,8 @@ export interface NodeTelemetrySnapshot {
     | "database"
     | "replicated_primary"
     | "replicated_replica"
-    | "message_queue";
+    | "message_queue"
+    | "raft_node";
   readonly availability: "HEALTHY" | "CRASHED";
   readonly activeSlots: number;
   readonly maxSlots: number;
@@ -239,7 +245,11 @@ const VALID_MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "MQ_ENQUEUE_ACK",
   "MQ_DELIVER",
   "MQ_ACK",
-  "MQ_NACK"
+  "MQ_NACK",
+  "RAFT_REQUEST_VOTE",
+  "RAFT_REQUEST_VOTE_RESP",
+  "RAFT_APPEND_ENTRIES",
+  "RAFT_APPEND_ENTRIES_RESP"
 ]);
 
 /**
@@ -252,6 +262,9 @@ export function cloneAndValidateEnvelope(raw: unknown, componentLabel: string): 
   const env = deepCloneJson(raw) as Partial<NetworkEnvelope>;
   if (env.meta !== undefined) {
     assertSafeJsonStructure(env.meta);
+  }
+  if (env.protocolPayload !== undefined) {
+    assertSafeJsonStructure(env.protocolPayload);
   }
   if (
     typeof env.messageId !== "string" ||
@@ -291,7 +304,9 @@ export function sendOverLink(
       envelope.kind === "REPL_FORWARD_RESP" ||
       envelope.kind === "MQ_ENQUEUE_ACK" ||
       envelope.kind === "MQ_ACK" ||
-      envelope.kind === "MQ_NACK";
+      envelope.kind === "MQ_NACK" ||
+      envelope.kind === "RAFT_REQUEST_VOTE_RESP" ||
+      envelope.kind === "RAFT_APPEND_ENTRIES_RESP";
     if (
       links.wasRemoved(envelope.sourceNodeId, envelope.targetNodeId) ||
       isReplyPacket ||
