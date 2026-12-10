@@ -3,8 +3,10 @@ import {
   ParadoxError,
   addSimTimeUs,
   assertSafeJsonStructure,
+  canonicalStringify,
   deepCloneJson,
   msToUs,
+  sha256Hex,
   type RecordedCommand,
   type SimTimeUs,
   type SimulationComponent,
@@ -23,6 +25,7 @@ import {
   type LinkDirectory,
   type NetworkEnvelope,
   type NodeTelemetrySnapshot,
+  type ReplicationEnvelopeMeta,
   type SimulationMetricsSink
 } from "@paradox/components";
 import {
@@ -33,13 +36,16 @@ import {
   type LocalClockSnapshot,
   type PendingLocalTimer
 } from "@paradox/resilience";
+import type { VersionedKvEntry } from "../types.js";
 import type { RaftInvariantMonitor } from "./raft-invariants.js";
 import {
   RAFT_RESOURCE_CEILINGS,
   computeRaftCommandDigest,
+  computeSafeFollowerCommitIndex,
   validateConsensusConfig,
   type AppendEntriesRequest,
   type AppendEntriesResponse,
+  type RaftEntryKind,
   type RaftLogEntry,
   type RaftPersistenceMode,
   type RaftReadConsistencyPolicy,
@@ -94,9 +100,17 @@ type PersistAction =
       readonly replyToNodeId: string;
       readonly success: boolean;
       readonly matchIndex: number;
+      readonly conflictTerm?: number | undefined;
+      readonly conflictIndex?: number | undefined;
       readonly causalEventId: string | null;
     }
-  | { readonly kind: "LEADER_NOOP_SELF_MATCH"; readonly tenureGen: number; readonly noopIndex: number };
+  | { readonly kind: "LEADER_NOOP_SELF_MATCH"; readonly tenureGen: number; readonly noopIndex: number }
+  | {
+      readonly kind: "LEADER_ENTRY_SELF_MATCH";
+      readonly tenureGen: number;
+      readonly entryIndex: number;
+      readonly term: number;
+    };
 
 interface PersistQueueItem {
   readonly persistId: string;
@@ -116,7 +130,24 @@ interface PendingOutboundRpc {
   readonly term: number;
   readonly leaderTenureGen: number;
   readonly sentAtUs: SimTimeUs;
+  readonly prevLogIndex: number;
   readonly expectedMatchEnd: number;
+}
+
+interface PendingRaftClientOp {
+  readonly logIndex: number;
+  readonly term: number;
+  readonly leaderTenureGen: number;
+  readonly entryKind: RaftEntryKind;
+  readonly requestId: string;
+  readonly replyToNodeId: string;
+  readonly originKind: "CLIENT_REQUEST" | "DB_REQUEST";
+  readonly correlationTag?: string | undefined;
+  readonly key: string;
+  readonly value?: string | undefined;
+  readonly envelopeMeta?: ReplicationEnvelopeMeta | undefined;
+  readonly causalEventId: string | null;
+  readonly admittedAtUs: SimTimeUs;
 }
 
 interface RaftNodeSerializedSnapshot {
@@ -133,6 +164,8 @@ interface RaftNodeSerializedSnapshot {
   readonly volatileVotedFor: string | null;
   readonly volatileLog: readonly RaftLogEntry[];
   readonly durableState: DurableRaftState;
+  readonly kv: ReadonlyArray<readonly [string, VersionedKvEntry]>;
+  readonly pendingClientOps: readonly PendingRaftClientOp[];
   readonly lastVotePersistId: string | null;
   readonly leaderIdHint: string | null;
   readonly commitIndex: number;
@@ -154,9 +187,35 @@ interface RaftNodeSerializedSnapshot {
   readonly staleRpcsIgnored: number;
   readonly stalePersistencesIgnored: number;
   readonly diskIoErrors: number;
+  readonly clientWritesAdmitted: number;
+  readonly clientLoggedReadsAdmitted: number;
+  readonly staleLocalReadsServed: number;
+  readonly nonLeaderRejections: number;
+  readonly diskAbortedClientOps: number;
+  readonly committedEntriesCount: number;
+  readonly appliedEntriesCount: number;
+  readonly appliedClientOpsCount: number;
   readonly localClock: LocalClockSnapshot;
   readonly diskModel: DiskIoFaultSnapshot;
   readonly pendingCommandRestoreIds?: readonly string[] | undefined;
+}
+
+function utf8ByteLength(str: string): number {
+  let bytes = 0;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {
+      bytes += 4;
+      i += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 function validateLogEntries(entries: readonly RaftLogEntry[], label: string): RaftLogEntry[] {
@@ -241,6 +300,8 @@ export class RaftNodeComponent implements SimulationComponent {
   private readonly nextIndex = new Map<string, number>();
   private readonly matchIndex = new Map<string, number>();
   private readonly outboundRpcs = new Map<string, PendingOutboundRpc>();
+  private readonly kv = new Map<string, VersionedKvEntry>();
+  private readonly pendingClientOps = new Map<number, PendingRaftClientOp>();
 
   private inFlightPersist: PersistQueueItem | null = null;
   private inFlightPersistTimerId: string | null = null;
@@ -257,6 +318,14 @@ export class RaftNodeComponent implements SimulationComponent {
   private staleRpcsIgnored = 0;
   private stalePersistencesIgnored = 0;
   private diskIoErrors = 0;
+  private clientWritesAdmitted = 0;
+  private clientLoggedReadsAdmitted = 0;
+  private staleLocalReadsServed = 0;
+  private nonLeaderRejections = 0;
+  private diskAbortedClientOps = 0;
+  private committedEntriesCount = 0;
+  private appliedEntriesCount = 0;
+  private appliedClientOpsCount = 0;
   private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: RaftNodeOptions) {
@@ -431,6 +500,25 @@ export class RaftNodeComponent implements SimulationComponent {
     return this.nextIndex.get(peerId) ?? 1;
   }
 
+  public getCommitIndex(): number {
+    return this.commitIndex;
+  }
+
+  public getLastApplied(): number {
+    return this.lastApplied;
+  }
+
+  public getKvEntry(key: string): VersionedKvEntry | undefined {
+    const entry = this.kv.get(key);
+    return entry ? { ...entry } : undefined;
+  }
+
+  public getAllKvEntries(): readonly VersionedKvEntry[] {
+    return [...this.kv.values()]
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((entry) => ({ ...entry }));
+  }
+
   public getTelemetry(): NodeTelemetrySnapshot {
     return {
       id: this.id,
@@ -452,6 +540,8 @@ export class RaftNodeComponent implements SimulationComponent {
         commitIndex: this.commitIndex,
         lastApplied: this.lastApplied,
         durableLogLength: this.durableState.log.length,
+        kvKeyCount: this.kv.size,
+        pendingClientOpsCount: this.pendingClientOps.size,
         readConsistency: this.readConsistency,
         storageMode: this.storageMode,
         crashGeneration: this.crashGeneration,
@@ -462,6 +552,14 @@ export class RaftNodeComponent implements SimulationComponent {
         staleRpcsIgnored: this.staleRpcsIgnored,
         stalePersistencesIgnored: this.stalePersistencesIgnored,
         diskIoErrors: this.diskIoErrors,
+        clientWritesAdmitted: this.clientWritesAdmitted,
+        clientLoggedReadsAdmitted: this.clientLoggedReadsAdmitted,
+        staleLocalReadsServed: this.staleLocalReadsServed,
+        nonLeaderRejections: this.nonLeaderRejections,
+        diskAbortedClientOps: this.diskAbortedClientOps,
+        committedEntriesCount: this.committedEntriesCount,
+        appliedEntriesCount: this.appliedEntriesCount,
+        appliedClientOpsCount: this.appliedClientOpsCount,
         diskFailureMode: this.diskModel.getFailureMode(),
         diskSlowActive: this.diskModel.isSlowActive(),
         clockOffsetMs: this.localClock.getOffsetMs()
@@ -484,6 +582,12 @@ export class RaftNodeComponent implements SimulationComponent {
       volatileVotedFor: this.volatileVotedFor,
       volatileLog: deepCloneJson(this.volatileLog),
       durableState: deepCloneJson(this.durableState),
+      kv: [...this.kv.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([k, v]) => [k, { ...v }] as const),
+      pendingClientOps: [...this.pendingClientOps.values()]
+        .sort((a, b) => a.logIndex - b.logIndex)
+        .map((op) => deepCloneJson(op)),
       lastVotePersistId: this.lastVotePersistId,
       leaderIdHint: this.leaderIdHint,
       commitIndex: this.commitIndex,
@@ -507,6 +611,14 @@ export class RaftNodeComponent implements SimulationComponent {
       staleRpcsIgnored: this.staleRpcsIgnored,
       stalePersistencesIgnored: this.stalePersistencesIgnored,
       diskIoErrors: this.diskIoErrors,
+      clientWritesAdmitted: this.clientWritesAdmitted,
+      clientLoggedReadsAdmitted: this.clientLoggedReadsAdmitted,
+      staleLocalReadsServed: this.staleLocalReadsServed,
+      nonLeaderRejections: this.nonLeaderRejections,
+      diskAbortedClientOps: this.diskAbortedClientOps,
+      committedEntriesCount: this.committedEntriesCount,
+      appliedEntriesCount: this.appliedEntriesCount,
+      appliedClientOpsCount: this.appliedClientOpsCount,
       localClock: this.localClock.snapshot(),
       diskModel: this.diskModel.snapshot(),
       ...(this.pendingCommandRestoreIds.size > 0
@@ -543,7 +655,9 @@ export class RaftNodeComponent implements SimulationComponent {
       !Array.isArray(s.nextIndex) ||
       !Array.isArray(s.matchIndex) ||
       !Array.isArray(s.outboundRpcs) ||
-      !Array.isArray(s.pendingPersistQueue)
+      !Array.isArray(s.pendingPersistQueue) ||
+      !Array.isArray(s.kv) ||
+      !Array.isArray(s.pendingClientOps)
     ) {
       throw new ParadoxError("INVALID_STATE", `Corrupted RaftNode snapshot fields for "${this.id}"`);
     }
@@ -573,6 +687,15 @@ export class RaftNodeComponent implements SimulationComponent {
     this.leaderIdHint = verified.leaderIdHint ?? null;
     this.commitIndex = verified.commitIndex;
     this.lastApplied = verified.lastApplied;
+
+    this.kv.clear();
+    for (const [k, entry] of verified.kv) {
+      this.kv.set(k, { ...entry });
+    }
+    this.pendingClientOps.clear();
+    for (const op of verified.pendingClientOps) {
+      this.pendingClientOps.set(op.logIndex, deepCloneJson(op));
+    }
 
     this.votersGrantedThisElection.clear();
     for (const v of verified.votersGrantedThisElection) {
@@ -605,6 +728,14 @@ export class RaftNodeComponent implements SimulationComponent {
     this.staleRpcsIgnored = s.staleRpcsIgnored ?? 0;
     this.stalePersistencesIgnored = s.stalePersistencesIgnored ?? 0;
     this.diskIoErrors = s.diskIoErrors ?? 0;
+    this.clientWritesAdmitted = s.clientWritesAdmitted ?? 0;
+    this.clientLoggedReadsAdmitted = s.clientLoggedReadsAdmitted ?? 0;
+    this.staleLocalReadsServed = s.staleLocalReadsServed ?? 0;
+    this.nonLeaderRejections = s.nonLeaderRejections ?? 0;
+    this.diskAbortedClientOps = s.diskAbortedClientOps ?? 0;
+    this.committedEntriesCount = s.committedEntriesCount ?? 0;
+    this.appliedEntriesCount = s.appliedEntriesCount ?? 0;
+    this.appliedClientOpsCount = s.appliedClientOpsCount ?? 0;
 
     this.pendingCommandRestoreIds.clear();
     for (const id of s.pendingCommandRestoreIds ?? []) {
@@ -774,6 +905,9 @@ export class RaftNodeComponent implements SimulationComponent {
     this.nextIndex.clear();
     this.matchIndex.clear();
     this.lastVotePersistId = null;
+    // Any pending admitted client entries on a stepped-down leader will either time out (TIMED_OUT_UNCERTAIN)
+    // on the client without falsely asserting leadership after step-down.
+    this.pendingClientOps.clear();
     // Revert any unpersisted tail if stepping down during a pending leader append flush
     this.volatileLog = deepCloneJson(this.durableState.log);
 
@@ -1039,12 +1173,19 @@ export class RaftNodeComponent implements SimulationComponent {
           this.durableState.currentTerm,
           false,
           this.durableState.log.length,
+          undefined,
+          undefined,
           action.causalEventId ?? event.eventId,
           ctx
         );
         break;
       }
       case "LEADER_NOOP_SELF_MATCH": {
+        this.rollbackVolatileLogAndDependentQueue(event, ctx);
+        break;
+      }
+      case "LEADER_ENTRY_SELF_MATCH": {
+        this.abortPendingClientOp(action.entryIndex, item.term, "DISK_ABORTED", event.eventId, ctx);
         this.rollbackVolatileLogAndDependentQueue(event, ctx);
         break;
       }
@@ -1063,7 +1204,17 @@ export class RaftNodeComponent implements SimulationComponent {
             this.durableState.currentTerm,
             false,
             this.durableState.log.length,
+            undefined,
+            undefined,
             queued.onDurableAction.causalEventId ?? event.eventId,
+            ctx
+          );
+        } else if (queued.onDurableAction.kind === "LEADER_ENTRY_SELF_MATCH") {
+          this.abortPendingClientOp(
+            queued.onDurableAction.entryIndex,
+            queued.onDurableAction.term,
+            "DISK_ABORTED",
+            event.eventId,
             ctx
           );
         }
@@ -1072,6 +1223,48 @@ export class RaftNodeComponent implements SimulationComponent {
       retained.push(queued);
     }
     this.pendingPersistQueue = retained;
+  }
+
+  private abortPendingClientOp(
+    logIndex: number,
+    term: number,
+    failureReason: string,
+    causalEventId: string | null,
+    ctx: SimulationContext
+  ): void {
+    const pending = this.pendingClientOps.get(logIndex);
+    if (!pending || pending.term !== term) return;
+    this.pendingClientOps.delete(logIndex);
+    if (failureReason === "DISK_ABORTED") {
+      this.diskAbortedClientOps += 1;
+    }
+    ctx.emitTrace({
+      type: "RAFT_CLIENT_OUTCOME",
+      componentId: this.id,
+      requestId: pending.requestId,
+      causalParentEventId: causalEventId,
+      failureReason,
+      details: {
+        outcome: failureReason,
+        index: logIndex,
+        term,
+        entryKind: pending.entryKind,
+        key: pending.key
+      }
+    });
+    this.sendClientOpReply(
+      pending.originKind,
+      pending.requestId,
+      pending.entryKind === "READ" ? "READ" : "WRITE",
+      pending.replyToNodeId,
+      pending.correlationTag,
+      false,
+      failureReason,
+      { key: pending.key, epoch: term, lsn: logIndex, replicaId: this.id },
+      { outcome: failureReason, term, index: logIndex },
+      causalEventId,
+      ctx
+    );
   }
 
   private executeDurableAction(item: PersistQueueItem, event: SimulationEvent, ctx: SimulationContext): void {
@@ -1137,7 +1330,22 @@ export class RaftNodeComponent implements SimulationComponent {
       }
 
       case "REPLY_APPEND_ENTRIES": {
-        if (action.success && this.volatileTerm === item.term) {
+        const currentTermMatches = action.success && this.volatileTerm === item.term;
+        if (currentTermMatches) {
+          if (item.persistKind === "LOG_APPEND" || item.persistKind === "LOG_TRUNCATE_APPEND") {
+            this.invariantMonitor?.recordObservation({
+              kind: "NODE_LOG_OBSERVED",
+              clusterId: this.clusterId,
+              branchId: this.branchId,
+              nodeId: this.id,
+              term: item.term,
+              role: "FOLLOWER",
+              commitIndex: this.commitIndex,
+              log: this.durableState.log,
+              timestampUs: ctx.virtualTimeUs,
+              eventSeq: event.seq
+            });
+          }
           this.invariantMonitor?.recordObservation({
             kind: "DURABLE_ACTION_EMITTED",
             clusterId: this.clusterId,
@@ -1152,24 +1360,29 @@ export class RaftNodeComponent implements SimulationComponent {
             timestampUs: ctx.virtualTimeUs,
             eventSeq: event.seq
           });
+          this.advanceFollowerCommitAndApply(action.req, event, ctx);
         }
         this.sendAppendEntriesResponse(
           action.req,
           action.replyToNodeId,
           this.volatileTerm,
-          action.success && this.volatileTerm === item.term,
-          this.durableState.log.length,
+          currentTermMatches,
+          currentTermMatches ? action.matchIndex : Math.min(action.req.prevLogIndex, this.durableState.log.length),
+          currentTermMatches ? undefined : action.conflictTerm,
+          currentTermMatches ? undefined : action.conflictIndex,
           action.causalEventId ?? event.eventId,
           ctx
         );
         break;
       }
 
-      case "LEADER_NOOP_SELF_MATCH": {
+      case "LEADER_NOOP_SELF_MATCH":
+      case "LEADER_ENTRY_SELF_MATCH": {
         if (this.role !== "LEADER" || this.volatileTerm !== item.term || this.leaderTenureGen !== action.tenureGen) {
           return;
         }
         const durableLen = this.durableState.log.length;
+        const entryIdx = action.kind === "LEADER_NOOP_SELF_MATCH" ? action.noopIndex : action.entryIndex;
         this.matchIndex.set(this.id, durableLen);
         this.nextIndex.set(this.id, durableLen + 1);
         this.invariantMonitor?.recordObservation({
@@ -1181,7 +1394,7 @@ export class RaftNodeComponent implements SimulationComponent {
           term: item.term,
           persistId: item.persistId,
           crashGeneration: this.crashGeneration,
-          logIndex: action.noopIndex,
+          logIndex: entryIdx,
           timestampUs: ctx.virtualTimeUs,
           eventSeq: event.seq
         });
@@ -1195,7 +1408,10 @@ export class RaftNodeComponent implements SimulationComponent {
           timestampUs: ctx.virtualTimeUs,
           eventSeq: event.seq
         });
-        this.broadcastAppendEntriesToAllPeers(ctx);
+        const committed = this.evaluateLeaderCommit(event, ctx);
+        if (!committed) {
+          this.broadcastAppendEntriesToAllPeers(ctx);
+        }
         break;
       }
     }
@@ -1231,6 +1447,7 @@ export class RaftNodeComponent implements SimulationComponent {
         term: this.volatileTerm,
         leaderTenureGen: this.leaderTenureGen,
         sentAtUs: ctx.virtualTimeUs,
+        prevLogIndex: 0,
         expectedMatchEnd: 0
       });
 
@@ -1327,62 +1544,67 @@ export class RaftNodeComponent implements SimulationComponent {
 
   private broadcastAppendEntriesToAllPeers(ctx: SimulationContext): void {
     if (this.availability === "CRASHED" || this.role !== "LEADER") return;
-    const durableLen = this.durableState.log.length;
-
     for (const peerId of this.peerIds) {
-      const nextIdx = Math.min(this.nextIndex.get(peerId) ?? 1, durableLen + 1);
-      const prevLogIndex = Math.max(0, nextIdx - 1);
-      const prevLogTerm = prevLogIndex > 0 ? (this.durableState.log[prevLogIndex - 1]?.term ?? 0) : 0;
-      const entries =
-        nextIdx <= durableLen
-          ? deepCloneJson(this.durableState.log.slice(prevLogIndex))
-          : ([] as RaftLogEntry[]);
-
-      const rpcSeq = this.nextRpcSeq;
-      this.nextRpcSeq += 1;
-      const rpcId = `raft-ae-${this.id}-${String(rpcSeq)}`;
-      const expectedMatchEnd = prevLogIndex + entries.length;
-
-      const req: AppendEntriesRequest = {
-        kind: "RAFT_APPEND_ENTRIES",
-        rpcId,
-        rpcSeq,
-        clusterId: this.clusterId,
-        senderId: this.id,
-        targetId: peerId,
-        term: this.volatileTerm,
-        leaderId: this.id,
-        prevLogIndex,
-        prevLogTerm,
-        entries,
-        leaderCommit: this.commitIndex,
-        leaderTenureGen: this.leaderTenureGen
-      };
-
-      this.trackOutboundRpc({
-        rpcId,
-        rpcSeq,
-        kind: "APPEND_ENTRIES",
-        targetPeerId: peerId,
-        term: this.volatileTerm,
-        leaderTenureGen: this.leaderTenureGen,
-        sentAtUs: ctx.virtualTimeUs,
-        expectedMatchEnd
-      });
-
-      sendOverLink(ctx, this.links, {
-        messageId: ctx.nextEntityId("msg"),
-        kind: "RAFT_APPEND_ENTRIES",
-        requestId: rpcId,
-        operation: "WRITE",
-        sourceNodeId: this.id,
-        targetNodeId: peerId,
-        replyToNodeId: this.id,
-        correlationTag: rpcId,
-        protocolPayload: req as unknown as Readonly<Record<string, unknown>>,
-        causalParentEventId: ctx.currentEventId
-      });
+      this.sendAppendEntriesToPeer(peerId, ctx);
     }
+  }
+
+  private sendAppendEntriesToPeer(peerId: string, ctx: SimulationContext): void {
+    if (this.availability === "CRASHED" || this.role !== "LEADER") return;
+    const durableLen = this.durableState.log.length;
+    const nextIdx = Math.min(this.nextIndex.get(peerId) ?? 1, durableLen + 1);
+    const prevLogIndex = Math.max(0, nextIdx - 1);
+    const prevLogTerm = prevLogIndex > 0 ? (this.durableState.log[prevLogIndex - 1]?.term ?? 0) : 0;
+    const entries =
+      nextIdx <= durableLen
+        ? deepCloneJson(this.durableState.log.slice(prevLogIndex, prevLogIndex + RAFT_RESOURCE_CEILINGS.maxEntriesPerAppendRpc))
+        : ([] as RaftLogEntry[]);
+
+    const rpcSeq = this.nextRpcSeq;
+    this.nextRpcSeq += 1;
+    const rpcId = `raft-ae-${this.id}-${String(rpcSeq)}`;
+    const expectedMatchEnd = prevLogIndex + entries.length;
+
+    const req: AppendEntriesRequest = {
+      kind: "RAFT_APPEND_ENTRIES",
+      rpcId,
+      rpcSeq,
+      clusterId: this.clusterId,
+      senderId: this.id,
+      targetId: peerId,
+      term: this.volatileTerm,
+      leaderId: this.id,
+      prevLogIndex,
+      prevLogTerm,
+      entries,
+      leaderCommit: this.commitIndex,
+      leaderTenureGen: this.leaderTenureGen
+    };
+
+    this.trackOutboundRpc({
+      rpcId,
+      rpcSeq,
+      kind: "APPEND_ENTRIES",
+      targetPeerId: peerId,
+      term: this.volatileTerm,
+      leaderTenureGen: this.leaderTenureGen,
+      sentAtUs: ctx.virtualTimeUs,
+      prevLogIndex,
+      expectedMatchEnd
+    });
+
+    sendOverLink(ctx, this.links, {
+      messageId: ctx.nextEntityId("msg"),
+      kind: "RAFT_APPEND_ENTRIES",
+      requestId: rpcId,
+      operation: "WRITE",
+      sourceNodeId: this.id,
+      targetNodeId: peerId,
+      replyToNodeId: this.id,
+      correlationTag: rpcId,
+      protocolPayload: req as unknown as Readonly<Record<string, unknown>>,
+      causalParentEventId: ctx.currentEventId
+    });
   }
 
   private trackOutboundRpc(entry: PendingOutboundRpc): void {
@@ -1412,6 +1634,11 @@ export class RaftNodeComponent implements SimulationComponent {
       return;
     }
 
+    if (envelope.kind === "CLIENT_REQUEST" || envelope.kind === "DB_REQUEST") {
+      this.handleClientRequest(envelope, event, ctx);
+      return;
+    }
+
     const raw = envelope.protocolPayload;
     if (!raw || typeof raw !== "object") {
       this.staleRpcsIgnored += 1;
@@ -1427,6 +1654,225 @@ export class RaftNodeComponent implements SimulationComponent {
     } else if (envelope.kind === "RAFT_APPEND_ENTRIES_RESP") {
       this.handleAppendEntriesResponse(raw as unknown as AppendEntriesResponse, event, ctx);
     }
+  }
+
+  private handleClientRequest(
+    envelope: NetworkEnvelope,
+    event: SimulationEvent,
+    ctx: SimulationContext
+  ): void {
+    const originKind: "CLIENT_REQUEST" | "DB_REQUEST" =
+      envelope.kind === "DB_REQUEST" ? "DB_REQUEST" : "CLIENT_REQUEST";
+    const key = typeof envelope.meta?.key === "string" ? envelope.meta.key : "k1";
+    const value =
+      envelope.operation === "WRITE"
+        ? typeof envelope.meta?.value === "string"
+          ? envelope.meta.value
+          : `v-${envelope.requestId}`
+        : undefined;
+
+    if (
+      utf8ByteLength(key) + (value !== undefined ? utf8ByteLength(value) : 0) >
+      RAFT_RESOURCE_CEILINGS.maxCommandPayloadBytes
+    ) {
+      this.sendClientOpReply(
+        originKind,
+        envelope.requestId,
+        envelope.operation,
+        envelope.replyToNodeId,
+        envelope.correlationTag,
+        false,
+        "INVALID_COMMAND_PAYLOAD",
+        { key },
+        { outcome: "REJECTED_INVALID_PAYLOAD" },
+        event.eventId,
+        ctx
+      );
+      return;
+    }
+
+    const requestedConsistency = envelope.protocolPayload?.readConsistency;
+    const effectiveReadConsistency =
+      requestedConsistency !== undefined ? requestedConsistency : this.readConsistency;
+
+    if (envelope.operation === "READ") {
+      if (effectiveReadConsistency !== "READ_AS_LOG_ENTRY" && effectiveReadConsistency !== "STALE_LOCAL_READ") {
+        this.sendClientOpReply(
+          originKind,
+          envelope.requestId,
+          "READ",
+          envelope.replyToNodeId,
+          envelope.correlationTag,
+          false,
+          "UNSUPPORTED_CONSENSUS_READ_POLICY",
+          { key },
+          { outcome: "UNSUPPORTED_CONSENSUS_READ_POLICY" },
+          event.eventId,
+          ctx
+        );
+        return;
+      }
+
+      // UQ-018: Explicitly non-linearizable local read from local state machine at lastApplied
+      if (effectiveReadConsistency === "STALE_LOCAL_READ") {
+        this.staleLocalReadsServed += 1;
+        const cur = this.kv.get(key);
+        ctx.emitTrace({
+          type: "RAFT_STALE_LOCAL_READ_SERVED",
+          componentId: this.id,
+          requestId: envelope.requestId,
+          causalParentEventId: event.eventId,
+          details: {
+            clusterId: this.clusterId,
+            role: this.role,
+            term: this.volatileTerm,
+            lastApplied: this.lastApplied,
+            leaderIdHint: this.leaderIdHint,
+            key,
+            value: cur?.value ?? null,
+            staleLocalRead: true
+          }
+        });
+        this.sendClientOpReply(
+          originKind,
+          envelope.requestId,
+          "READ",
+          envelope.replyToNodeId,
+          envelope.correlationTag,
+          true,
+          undefined,
+          {
+            key,
+            ...(cur?.value !== undefined ? { value: cur.value } : {}),
+            epoch: cur?.epoch ?? 0,
+            lsn: cur?.lsn ?? this.lastApplied,
+            version: cur?.version ?? 0,
+            replicaId: this.id
+          },
+          {
+            outcome: "STALE_LOCAL_READ",
+            staleLocalRead: true,
+            key,
+            value: cur?.value ?? null,
+            version: cur?.version ?? 0,
+            lastApplied: this.lastApplied,
+            term: this.volatileTerm,
+            leaderIdHint: this.leaderIdHint
+          },
+          event.eventId,
+          ctx
+        );
+        return;
+      }
+    }
+
+    if (this.role !== "LEADER") {
+      this.nonLeaderRejections += 1;
+      ctx.emitTrace({
+        type: "RAFT_NOT_LEADER_REJECTED",
+        componentId: this.id,
+        requestId: envelope.requestId,
+        causalParentEventId: event.eventId,
+        failureReason: "REJECTED_NOT_LEADER",
+        details: {
+          role: this.role,
+          term: this.volatileTerm,
+          leaderIdHint: this.leaderIdHint,
+          operation: envelope.operation
+        }
+      });
+      this.sendClientOpReply(
+        originKind,
+        envelope.requestId,
+        envelope.operation,
+        envelope.replyToNodeId,
+        envelope.correlationTag,
+        false,
+        "REJECTED_NOT_LEADER",
+        { key, ...(this.leaderIdHint !== null ? { replicaId: this.leaderIdHint } : {}) },
+        {
+          outcome: "REJECTED_NOT_LEADER",
+          leaderIdHint: this.leaderIdHint,
+          term: this.volatileTerm
+        },
+        event.eventId,
+        ctx
+      );
+      return;
+    }
+
+    if (this.volatileLog.length >= this.maxLogEntries) {
+      throw new ParadoxError(
+        "RESOURCE_LIMIT_EXCEEDED",
+        `RaftNode "${this.id}" log length exceeded limit (${String(this.maxLogEntries)})`
+      );
+    }
+
+    const entryKind: RaftEntryKind = envelope.operation === "READ" ? "READ" : "WRITE";
+    if (entryKind === "READ") {
+      this.clientLoggedReadsAdmitted += 1;
+    } else {
+      this.clientWritesAdmitted += 1;
+    }
+
+    const logIndex = this.volatileLog.length + 1;
+    const entryTerm = this.volatileTerm;
+    const commandDigest = computeRaftCommandDigest(entryKind, key, value, envelope.requestId);
+    const logEntry: RaftLogEntry = {
+      index: logIndex,
+      term: entryTerm,
+      entryKind,
+      commandDigest,
+      requestId: envelope.requestId,
+      key,
+      ...(value !== undefined ? { value } : {})
+    };
+    this.volatileLog.push(logEntry);
+    this.pendingClientOps.set(logIndex, {
+      logIndex,
+      term: entryTerm,
+      leaderTenureGen: this.leaderTenureGen,
+      entryKind,
+      requestId: envelope.requestId,
+      replyToNodeId: envelope.replyToNodeId,
+      originKind,
+      ...(envelope.correlationTag !== undefined ? { correlationTag: envelope.correlationTag } : {}),
+      key,
+      ...(value !== undefined ? { value } : {}),
+      ...(envelope.meta !== undefined ? { envelopeMeta: deepCloneJson(envelope.meta) } : {}),
+      causalEventId: event.eventId,
+      admittedAtUs: ctx.virtualTimeUs
+    });
+
+    ctx.emitTrace({
+      type: "RAFT_CLIENT_ADMITTED",
+      componentId: this.id,
+      requestId: envelope.requestId,
+      causalParentEventId: event.eventId,
+      details: {
+        outcome: "ADMITTED",
+        index: logIndex,
+        term: entryTerm,
+        entryKind,
+        key
+      }
+    });
+
+    this.enqueuePersistence(
+      {
+        persistKind: "LOG_APPEND",
+        term: entryTerm,
+        targetVotedFor: this.durableState.votedFor,
+        targetLog: this.volatileLog,
+        onDurableAction: {
+          kind: "LEADER_ENTRY_SELF_MATCH",
+          tenureGen: this.leaderTenureGen,
+          entryIndex: logIndex,
+          term: entryTerm
+        }
+      },
+      ctx
+    );
   }
 
   private handleRequestVote(
@@ -1619,7 +2065,17 @@ export class RaftNodeComponent implements SimulationComponent {
     }
 
     if (req.term < this.volatileTerm) {
-      this.sendAppendEntriesResponse(req, envelope.replyToNodeId, this.volatileTerm, false, 0, event.eventId, ctx);
+      this.sendAppendEntriesResponse(
+        req,
+        envelope.replyToNodeId,
+        this.volatileTerm,
+        false,
+        0,
+        undefined,
+        undefined,
+        event.eventId,
+        ctx
+      );
       return;
     }
 
@@ -1641,18 +2097,34 @@ export class RaftNodeComponent implements SimulationComponent {
         this.volatileLog[req.prevLogIndex - 1]?.term === req.prevLogTerm);
 
     if (!prevOk) {
-      if (termChanged) {
+      let conflictTerm: number | undefined;
+      let conflictIndex: number;
+      if (req.prevLogIndex > this.volatileLog.length) {
+        conflictIndex = this.volatileLog.length + 1;
+      } else {
+        const mismatchEntry = this.volatileLog[req.prevLogIndex - 1]!;
+        conflictTerm = mismatchEntry.term;
+        let firstIdx = req.prevLogIndex;
+        while (firstIdx > 1 && this.volatileLog[firstIdx - 2]?.term === conflictTerm) {
+          firstIdx -= 1;
+        }
+        conflictIndex = firstIdx;
+      }
+
+      if (termChanged || this.inFlightPersist !== null || this.pendingPersistQueue.length > 0) {
         this.enqueuePersistence(
           {
             persistKind: "TERM_FENCE",
             term: req.term,
-            targetVotedFor: null,
+            targetVotedFor: this.volatileVotedFor,
             onDurableAction: {
               kind: "REPLY_APPEND_ENTRIES",
               req,
               replyToNodeId: envelope.replyToNodeId,
               success: false,
               matchIndex: this.durableState.log.length,
+              conflictTerm,
+              conflictIndex,
               causalEventId: event.eventId
             }
           },
@@ -1665,6 +2137,8 @@ export class RaftNodeComponent implements SimulationComponent {
           this.volatileTerm,
           false,
           this.durableState.log.length,
+          conflictTerm,
+          conflictIndex,
           event.eventId,
           ctx
         );
@@ -1695,6 +2169,8 @@ export class RaftNodeComponent implements SimulationComponent {
       appendFromOffset = i + 1;
     }
 
+    const matchEnd = req.prevLogIndex + req.entries.length;
+
     if (modifiedLog) {
       const nextLog =
         conflictingIdx >= 0
@@ -1710,7 +2186,6 @@ export class RaftNodeComponent implements SimulationComponent {
         );
       }
       this.volatileLog = nextLog;
-      const matchEnd = req.prevLogIndex + req.entries.length;
       this.enqueuePersistence(
         {
           persistKind: conflictingIdx >= 0 ? "LOG_TRUNCATE_APPEND" : "LOG_APPEND",
@@ -1742,7 +2217,7 @@ export class RaftNodeComponent implements SimulationComponent {
             req,
             replyToNodeId: envelope.replyToNodeId,
             success: true,
-            matchIndex: req.prevLogIndex + req.entries.length,
+            matchIndex: matchEnd,
             causalEventId: event.eventId
           }
         },
@@ -1751,12 +2226,15 @@ export class RaftNodeComponent implements SimulationComponent {
       return;
     }
 
+    this.advanceFollowerCommitAndApply(req, event, ctx);
     this.sendAppendEntriesResponse(
       req,
       envelope.replyToNodeId,
       this.volatileTerm,
       true,
-      req.prevLogIndex + req.entries.length,
+      matchEnd,
+      undefined,
+      undefined,
       event.eventId,
       ctx
     );
@@ -1818,12 +2296,301 @@ export class RaftNodeComponent implements SimulationComponent {
       const nextMatch = Math.max(prevMatch, clampedMatch);
       this.matchIndex.set(resp.senderId, nextMatch);
       this.nextIndex.set(resp.senderId, Math.max(prevNext, nextMatch + 1));
+      if (nextMatch > prevMatch) {
+        this.evaluateLeaderCommit(event, ctx);
+      }
+      if ((this.nextIndex.get(resp.senderId) ?? 1) <= this.durableState.log.length) {
+        this.sendAppendEntriesToPeer(resp.senderId, ctx);
+      }
       return;
     }
 
-    // Mandatory Correction #5: never let stale failure regress nextIndex below matchIndex + 1
-    const safeNext = Math.max(1, prevMatch + 1, prevNext - 1);
+    // Mandatory Correction #5: stale failure from already-matched prefix cannot regress nextIndex
+    if (tracked.prevLogIndex < prevMatch) {
+      this.staleRpcsIgnored += 1;
+      return;
+    }
+
+    let candidateNext = prevNext - 1;
+    if (resp.conflictTerm !== undefined) {
+      let lastMatchingIdx = -1;
+      for (let idx = this.durableState.log.length - 1; idx >= 0; idx--) {
+        if (this.durableState.log[idx]!.term === resp.conflictTerm) {
+          lastMatchingIdx = idx + 1;
+          break;
+        }
+      }
+      if (lastMatchingIdx > 0) {
+        candidateNext = lastMatchingIdx + 1;
+      } else if (resp.conflictIndex !== undefined) {
+        candidateNext = resp.conflictIndex;
+      }
+    } else if (resp.conflictIndex !== undefined) {
+      candidateNext = resp.conflictIndex;
+    }
+
+    const floorNext = Math.max(1, prevMatch + 1);
+    const safeNext = Math.min(prevNext, Math.max(floorNext, candidateNext));
     this.nextIndex.set(resp.senderId, safeNext);
+    if (safeNext < prevNext || safeNext <= this.durableState.log.length) {
+      this.sendAppendEntriesToPeer(resp.senderId, ctx);
+    }
+  }
+
+  private advanceFollowerCommitAndApply(
+    req: AppendEntriesRequest,
+    event: SimulationEvent,
+    ctx: SimulationContext
+  ): void {
+    const prevCommit = this.commitIndex;
+    const boundedCandidate = computeSafeFollowerCommitIndex(
+      prevCommit,
+      req.leaderCommit,
+      req.prevLogIndex,
+      req.entries.length
+    );
+    const nextCommit = Math.min(boundedCandidate, this.durableState.log.length);
+    if (nextCommit <= prevCommit) {
+      return;
+    }
+
+    this.invariantMonitor?.recordObservation({
+      kind: "FOLLOWER_COMMIT_UPDATED",
+      clusterId: this.clusterId,
+      branchId: this.branchId,
+      nodeId: this.id,
+      term: this.volatileTerm,
+      prevCommitIndex: prevCommit,
+      newCommitIndex: nextCommit,
+      rpcPrevLogIndex: req.prevLogIndex,
+      rpcEntriesLength: req.entries.length,
+      rpcLeaderCommit: req.leaderCommit,
+      localLastLogIndex: this.durableState.log.length,
+      timestampUs: ctx.virtualTimeUs,
+      eventSeq: event.seq
+    });
+
+    this.commitIndex = nextCommit;
+    this.committedEntriesCount += nextCommit - prevCommit;
+
+    ctx.emitTrace({
+      type: "RAFT_COMMIT_ADVANCED",
+      componentId: this.id,
+      causalParentEventId: event.eventId,
+      stateBefore: { commitIndex: prevCommit },
+      stateAfter: {
+        commitIndex: nextCommit,
+        role: this.role,
+        matchedThrough: req.prevLogIndex + req.entries.length
+      }
+    });
+
+    this.applyCommittedEntries(event, ctx);
+  }
+
+  private evaluateLeaderCommit(event: SimulationEvent, ctx: SimulationContext): boolean {
+    if (this.availability === "CRASHED" || this.role !== "LEADER") return false;
+    const prevCommit = this.commitIndex;
+    const durableLen = this.durableState.log.length;
+
+    for (let n = durableLen; n > prevCommit; n--) {
+      const anchor = this.durableState.log[n - 1];
+      // Figure 8 rule (§5.4.2): leader only advances commitIndex via an entry from currentTerm
+      if (!anchor || anchor.term !== this.volatileTerm) {
+        continue;
+      }
+
+      const matchedNodeIds: string[] = [];
+      for (const memberId of this.clusterNodeIds) {
+        const matchVal = memberId === this.id ? durableLen : (this.matchIndex.get(memberId) ?? 0);
+        if (matchVal >= n) {
+          matchedNodeIds.push(memberId);
+        }
+      }
+
+      if (matchedNodeIds.length >= this.quorumSize) {
+        // Record direct anchor first so indirect commits reference a committed current-term anchor cleanly
+        this.invariantMonitor?.recordObservation({
+          kind: "ENTRY_COMMITTED",
+          clusterId: this.clusterId,
+          branchId: this.branchId,
+          nodeId: this.id,
+          index: n,
+          entryTerm: anchor.term,
+          commitTerm: this.volatileTerm,
+          commandDigest: anchor.commandDigest,
+          matchedNodeIds,
+          quorumSize: this.quorumSize,
+          timestampUs: ctx.virtualTimeUs,
+          eventSeq: event.seq
+        });
+
+        for (let idx = prevCommit + 1; idx < n; idx++) {
+          const entry = this.durableState.log[idx - 1]!;
+          this.invariantMonitor?.recordObservation({
+            kind: "ENTRY_COMMITTED",
+            clusterId: this.clusterId,
+            branchId: this.branchId,
+            nodeId: this.id,
+            index: idx,
+            entryTerm: entry.term,
+            commitTerm: this.volatileTerm,
+            commandDigest: entry.commandDigest,
+            indirectViaIndex: n,
+            timestampUs: ctx.virtualTimeUs,
+            eventSeq: event.seq
+          });
+          ctx.emitTrace({
+            type: "RAFT_ENTRY_COMMITTED",
+            componentId: this.id,
+            ...(entry.requestId !== undefined ? { requestId: entry.requestId } : {}),
+            causalParentEventId: event.eventId,
+            details: {
+              outcome: "COMMITTED",
+              index: idx,
+              entryTerm: entry.term,
+              commitTerm: this.volatileTerm,
+              indirectViaIndex: n
+            }
+          });
+        }
+
+        ctx.emitTrace({
+          type: "RAFT_ENTRY_COMMITTED",
+          componentId: this.id,
+          ...(anchor.requestId !== undefined ? { requestId: anchor.requestId } : {}),
+          causalParentEventId: event.eventId,
+          details: {
+            outcome: "COMMITTED",
+            index: n,
+            entryTerm: anchor.term,
+            commitTerm: this.volatileTerm,
+            matchedNodeIds
+          }
+        });
+
+        this.commitIndex = n;
+        this.committedEntriesCount += n - prevCommit;
+        this.applyCommittedEntries(event, ctx);
+        this.broadcastAppendEntriesToAllPeers(ctx);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private applyCommittedEntries(event: SimulationEvent, ctx: SimulationContext): void {
+    while (this.lastApplied < this.commitIndex && this.lastApplied < this.durableState.log.length) {
+      const nextIdx = this.lastApplied + 1;
+      const entry = this.durableState.log[nextIdx - 1]!;
+      let appliedVal: string | undefined;
+      let appliedVer = 0;
+      let resultDigest: string;
+
+      if (entry.entryKind === "WRITE") {
+        const key = entry.key ?? "k1";
+        const val = entry.value ?? "";
+        const prev = this.kv.get(key);
+        const version = (prev?.version ?? 0) + 1;
+        this.kv.set(key, {
+          key,
+          value: val,
+          epoch: entry.term,
+          lsn: entry.index,
+          version,
+          writtenAtUs: ctx.virtualTimeUs
+        });
+        appliedVal = val;
+        appliedVer = version;
+        resultDigest = sha256Hex(canonicalStringify({ kind: "WRITE", key, value: val, version }));
+      } else if (entry.entryKind === "READ") {
+        const key = entry.key ?? "k1";
+        const cur = this.kv.get(key);
+        appliedVal = cur?.value;
+        appliedVer = cur?.version ?? 0;
+        resultDigest = sha256Hex(
+          canonicalStringify({ kind: "READ", key, value: cur?.value ?? null, version: appliedVer })
+        );
+      } else {
+        resultDigest = sha256Hex(canonicalStringify({ kind: "NOOP", index: entry.index, term: entry.term }));
+      }
+
+      this.lastApplied = nextIdx;
+      this.appliedEntriesCount += 1;
+
+      this.invariantMonitor?.recordObservation({
+        kind: "ENTRY_APPLIED",
+        clusterId: this.clusterId,
+        branchId: this.branchId,
+        nodeId: this.id,
+        index: nextIdx,
+        term: entry.term,
+        commandDigest: entry.commandDigest,
+        resultDigest,
+        timestampUs: ctx.virtualTimeUs,
+        eventSeq: event.seq
+      });
+
+      ctx.emitTrace({
+        type: "RAFT_ENTRY_APPLIED",
+        componentId: this.id,
+        ...(entry.requestId !== undefined ? { requestId: entry.requestId } : {}),
+        causalParentEventId: event.eventId,
+        details: {
+          outcome: "APPLIED",
+          index: nextIdx,
+          term: entry.term,
+          entryKind: entry.entryKind,
+          ...(entry.key !== undefined ? { key: entry.key } : {}),
+          ...(appliedVal !== undefined ? { value: appliedVal } : {}),
+          role: this.role
+        }
+      });
+
+      const pending = this.pendingClientOps.get(nextIdx);
+      if (pending) {
+        this.pendingClientOps.delete(nextIdx);
+        // Only reply to originating client if still active leader in matching tenure & term (Correction #3)
+        if (
+          this.role === "LEADER" &&
+          pending.term === entry.term &&
+          pending.leaderTenureGen === this.leaderTenureGen
+        ) {
+          this.appliedClientOpsCount += 1;
+          this.sendClientOpReply(
+            pending.originKind,
+            pending.requestId,
+            entry.entryKind === "READ" ? "READ" : "WRITE",
+            pending.replyToNodeId,
+            pending.correlationTag,
+            true,
+            undefined,
+            {
+              key: pending.key,
+              ...(appliedVal !== undefined ? { value: appliedVal } : {}),
+              epoch: entry.term,
+              lsn: nextIdx,
+              version: appliedVer,
+              acked: true,
+              durable: true,
+              replicaId: this.id
+            },
+            {
+              outcome: "APPLIED",
+              index: nextIdx,
+              term: entry.term,
+              entryKind: entry.entryKind,
+              key: pending.key,
+              value: appliedVal ?? null,
+              version: appliedVer,
+              staleLocalRead: false
+            },
+            pending.causalEventId ?? event.eventId,
+            ctx
+          );
+        }
+      }
+    }
   }
 
   private sendVoteResponse(
@@ -1867,6 +2634,8 @@ export class RaftNodeComponent implements SimulationComponent {
     term: number,
     success: boolean,
     matchIndex: number,
+    conflictTerm: number | undefined,
+    conflictIndex: number | undefined,
     causalEventId: string | null,
     ctx: SimulationContext
   ): void {
@@ -1880,7 +2649,9 @@ export class RaftNodeComponent implements SimulationComponent {
       term,
       success,
       matchIndex,
-      leaderTenureGen: req.leaderTenureGen
+      leaderTenureGen: req.leaderTenureGen,
+      ...(conflictTerm !== undefined ? { conflictTerm } : {}),
+      ...(conflictIndex !== undefined ? { conflictIndex } : {})
     };
 
     sendOverLink(ctx, this.links, {
@@ -1894,6 +2665,36 @@ export class RaftNodeComponent implements SimulationComponent {
       correlationTag: req.rpcId,
       ok: success,
       protocolPayload: resp as unknown as Readonly<Record<string, unknown>>,
+      causalParentEventId: causalEventId
+    });
+  }
+
+  private sendClientOpReply(
+    originKind: "CLIENT_REQUEST" | "DB_REQUEST",
+    requestId: string,
+    operation: "READ" | "WRITE",
+    targetNodeId: string,
+    correlationTag: string | undefined,
+    ok: boolean,
+    failureReason: string | undefined,
+    meta: ReplicationEnvelopeMeta | undefined,
+    protocolPayload: Readonly<Record<string, unknown>>,
+    causalEventId: string | null,
+    ctx: SimulationContext
+  ): void {
+    sendOverLink(ctx, this.links, {
+      messageId: ctx.nextEntityId("msg"),
+      kind: originKind === "DB_REQUEST" ? "DB_RESPONSE" : "CLIENT_RESPONSE",
+      requestId,
+      operation,
+      sourceNodeId: this.id,
+      targetNodeId,
+      replyToNodeId: this.id,
+      ...(correlationTag !== undefined ? { correlationTag } : {}),
+      ok,
+      ...(failureReason !== undefined ? { failureReason } : {}),
+      ...(meta !== undefined ? { meta } : {}),
+      protocolPayload,
       causalParentEventId: causalEventId
     });
   }
@@ -1947,6 +2748,8 @@ export class RaftNodeComponent implements SimulationComponent {
       this.nextIndex.clear();
       this.matchIndex.clear();
       this.outboundRpcs.clear();
+      this.kv.clear();
+      this.pendingClientOps.clear();
       // Discard uncommitted volatile writes and mirror last durably fsynced state
       this.volatileTerm = this.durableState.currentTerm;
       this.volatileVotedFor = this.durableState.votedFor;

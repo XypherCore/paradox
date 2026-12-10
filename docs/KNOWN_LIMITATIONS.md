@@ -1,7 +1,7 @@
-# PARADOX `v0.5.0` (`P5.0`/`P5.1`) — Known Limitations & Scope Boundaries
+# PARADOX `v0.5.0` (`P5.0`–`P5.3`) — Known Limitations & Scope Boundaries
 
-**Applies To:** `main` (`v0.4.0` @ `5652f7e`, incorporating `v0.3.1`, Apache-2.0) and active `release/v0.5.0` (`P5.0` complete; `P5.1` specification & invariant harness)  
-**Last Updated:** 2026-12-09
+**Applies To:** `main` (`v0.4.0` @ `5652f7e`, incorporating `v0.3.1`, Apache-2.0) and active `release/v0.5.0` (`P5.0`–`P5.3` complete)  
+**Last Updated:** 2026-12-10
 
 ---
 
@@ -22,7 +22,7 @@
 2. **Comparison Final Digest & Divergence Slicing (`P3.1` Remediated):** `createBranchComparisonSession` executes `SHARED_HORIZON` replay, cooperative `IncrementalSha256` stitched-trace hashing (`DIGESTING_A` / `DIGESTING_B`), and `findFirstTraceDivergence` analysis (`ANALYZING_STRUCTURAL` / `ANALYZING_OPERATIONAL`) across cooperative `~8 ms` wall-clock target slices (note: cooperative target, not a hard real-time OS guarantee; empirically `62` slices @ `median 8.084 ms` / `p95 8.441 ms` with a single `106.882 ms` peak report/collection slice on a 1,000-request replication comparison).
 3. **Checkpoint & Branch Ceilings:** Automatic checkpointing defaults to `OFF` (`maxAuto = 20` FIFO per branch protecting `MANUAL`, `pinned`, and fork-parent checkpoints; `hardMaxCheckpointsPerExperiment = 100`, `maxBranchesPerExperiment = 16` default / `hardMaxBranchesPerExperiment = 32` hard cap, `maxWorkspaceBundleBytes = 16 MiB`).
 4. **No Cross-Version Snapshot Restoration:** `SimulationSnapshotV2` strictly requires matching `engineVersion` (`"0.4.0"` on `v0.4.0` `main`, `"0.5.0"` on `release/v0.5.0`) and `snapshotFormatVersion === 2`. Declarative `ExperimentDefinitionV1` JSON (`"1.0.0"` `>=0.1.0 <0.6.0`, `"1.1.0"` `>=0.3.0 <0.6.0`, and `"1.2.0"` `>=0.4.0 <0.6.0`, plus legacy `v0.1.0`/`v0.2.0`/`v0.3.0`/`v0.4.0` imports) remains cleanly importable on `"0.5.0"`, and incompatible prior-version saved workspace rows remain preserved untouched in IndexedDB rather than being silently purged.
-5. **Consensus Runtime Staging (`P5.2` Boundary):** On `release/v0.5.0` at `P5.2`, [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md), the independent `RaftInvariantMonitor` suite, and `RaftNodeComponent` elections/persistence/heartbeats are implemented in `@paradox/protocols`. Client write/read admission (`READ_AS_LOG_ENTRY`, `STALE_LOCAL_READ`), `matchedThrough` follower commitment, Figure 8 indirect commit barriers, ordered `lastApplied` execution (`P5.3`), Schema `"1.3.0"` wiring (`P5.4`), Consensus Studio UI (`P5.5`), and reference consensus labs `20`–`29` (`P5.6`) remain staged behind `P5.2` code review. As specified in `CONSENSUS_SPEC.md` §7.1, live Raft clusters schedule recurring election/heartbeat timers and do not go queue-empty under `stopWhenIdle: true` alone until bounded `maxVirtualTimeMs` or explicit settlement horizons apply.
+5. **Consensus Runtime Staging (`P5.3` Boundary):** On `release/v0.5.0` at `P5.3`, [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md), the independent `RaftInvariantMonitor` suite, and `RaftNodeComponent` (`AppendEntries` log reconciliation, `matchedThrough` commitment, Figure 8 current-term barrier, `READ_AS_LOG_ENTRY`/`STALE_LOCAL_READ`, ordered KV execution, and crash/snapshot durability) are implemented and verified inside `@paradox/protocols`. Schema `"1.3.0"` wiring and consensus branch mutations (`P5.4`), Consensus Studio UI (`P5.5`), and reference consensus labs `20`–`29` (`P5.6`) remain staged behind `P5.3` code review. As specified in `CONSENSUS_SPEC.md` §7.1, live Raft clusters schedule recurring election/heartbeat timers and do not go queue-empty under `stopWhenIdle: true` alone until bounded `maxVirtualTimeMs` or explicit settlement horizons apply.
 
 ---
 

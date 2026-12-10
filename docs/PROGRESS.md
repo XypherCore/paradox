@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-12-09  
-**Active Version:** `v0.5.0` — Consensus (`P5.0` Complete; `P5.1` Spec & Invariant Harness on `release/v0.5.0`)  
+**Last Updated:** 2026-12-10  
+**Active Version:** `v0.5.0` — Consensus (`P5.0`–`P5.3` Complete — Awaiting `P5.4` Approval on `release/v0.5.0`)  
 **Active Branch:** `release/v0.5.0` (branched off synchronized `main` @ `5652f7e88e44e94c224345f927a7ad7b47d995e5`)  
 **Repository Baseline:** `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3` scoped persistence) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
@@ -17,13 +17,19 @@
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Merged & Tagged (`v0.3.0` @ `97a42c0`)** | PR #3 merged cleanly; verified `34/34` Vitest (`105/105` tests) & `14/14` Chromium E2E; see [`VERIFICATION_REPORT_v0.3.0.md`](./VERIFICATION_REPORT_v0.3.0.md). |
 | **`v0.3.1`** | `release/v0.3.1` | Studio IndexedDB `v3` Persistence Hotfix | **Incorporated into `v0.4.0` (Merged `8174797`)** | Scoped IndexedDB `v3` migration, bijective keys, `schemaVersion` metadata fix; see [`VERIFICATION_REPORT_v0.3.1.md`](./VERIFICATION_REPORT_v0.3.1.md). |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Merged & Tagged (`v0.4.0` @ `5652f7e`)** | `P4.1`–`P4.5` merged to `main` (`5652f7e`, incorporating `v0.3.1`): `@paradox/resilience`, `MessageQueueComponent`, disk/clock faults, Schema `"1.2.0"`, Studio workbench, and `19` labs (`01`–`19`); see [`VERIFICATION_REPORT_v0.4.0.md`](./VERIFICATION_REPORT_v0.4.0.md). |
-| **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **In Progress (`P5.0`–`P5.2` Complete — Awaiting `P5.3` Approval)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: canonical Figure 2 fixed-membership Raft inside `@paradox/protocols`. |
+| **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **In Progress (`P5.0`–`P5.3` Complete — Awaiting `P5.4` Approval)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: canonical Figure 2 fixed-membership Raft inside `@paradox/protocols`. |
 
 ---
 
 ## Active Milestone Log: `v0.5.0` (`release/v0.5.0` — Consensus)
 
-### Phase P5.2 — Persistent Protocol State, Elections, RequestVote & Heartbeats (`Complete — Awaiting P5.3 Authorization`)
+### Phase P5.3 — `AppendEntries`, Log Reconciliation, Commitment & Ordered State-Machine Execution (`Complete — Awaiting P5.4 Authorization`)
+- [x] **Follower Commit Safety & Conflict Hints (`@paradox/protocols`):** Extended `AppendEntriesResponse` (`conflictTerm`, `conflictIndex`) and implemented durable follower conflict truncation + fast term/index backtracking in `RaftNodeComponent`; bounded follower `commitIndex` strictly via `computeSafeFollowerCommitIndex` (`matchedThrough = prevLogIndex + entries.length`, never `localLastLogIndex` — Mandatory `Correction #1`) and bounded outbound RPC slices to `RAFT_RESOURCE_CEILINGS.maxEntriesPerAppendRpc = 64` entries per `AppendEntries` envelope.
+- [x] **Ongaro Figure 8 Commitment & Ordered KV Application (`@paradox/protocols`):** Enforced current-term quorum commitment barrier (`evaluateLeaderCommit` committing prior-term entries solely indirectly via current-term quorum anchors, emitting `ENTRY_COMMITTED` + `indirectViaIndex`), sequential ordered KV application (`NOOP` / `WRITE` / `READ`) advancing `lastApplied` deterministically, and leader tenure/term verification prior to replying `"APPLIED"`.
+- [x] **Client Request Admission & Outcome Separation (`UQ-018` & `Correction #3` / `#5`):** Added `READ_AS_LOG_ENTRY` (ordered KV execution) and explicitly non-linearizable `STALE_LOCAL_READ` (`RAFT_STALE_LOCAL_READ_SERVED`), non-leader `REJECTED_NOT_LEADER` hints, payload bounds (`INVALID_COMMAND_PAYLOAD`), excluded-policy rejection (`READ_INDEX`/`LEASE_READ` -> `UNSUPPORTED_CONSENSUS_READ_POLICY`), `DISK_FAILURE` rollback (`DISK_ABORTED`), stale-failure `nextIndex` protection (`tracked.prevLogIndex < prevMatch`), crash KV rebuild, snapshot/restore serialization (`kv` & `pendingClientOps`), and adversarial suites in `packages/protocols/tests/raft-log-replication.test.ts`.
+- **Next Gate:** **STOP after `P5.3`** — await maintainer code review before starting `P5.4` (Schema `"1.3.0"`, fault targets, `SimulationSnapshotV2` consensus hydration, and branching).
+
+### Phase P5.2 — Persistent Protocol State, Elections, RequestVote & Heartbeats (`Complete — Reviewed & Approved`)
 - [x] **Network Envelopes & Telemetry Union (`@paradox/components`):** Extended `MessageKind`, `VALID_MESSAGE_KINDS`, `isReplyPacket`, `NetworkEnvelope.protocolPayload`, and `NodeTelemetrySnapshot.kind` (`"raft_node"`) cleanly without breaking downstream packages or altering acyclic dependencies (`components -> protocols`).
 - [x] **`RaftNodeComponent` (`@paradox/protocols`):** Implemented persistent `(currentTerm, votedFor, log[])` separated from volatile state (`role`, `leaderIdHint`, `commitIndex`, `lastApplied`, `nextIndex`, `matchIndex`, `crashGeneration`, `leaderTenureGen`), single-flight serialized `DURABLE_ATOMIC_FSYNC` persistence queue coupled to `DiskIoFaultModel` with `DISK_FAILURE` rollback + higher-term & obsolete-persistence fencing (`Correction #2`), randomized `Sfc32Prng` election timeouts on `LocalClockModel` with deterministic `CLOCK_SKEW` rescheduling, Ongaro §5.4.1 log-freshness checks in `RequestVote`, unique-voter majority election + durable noop self-match (`LEADER_NOOP_SELF_MATCH`), periodic leader heartbeats over real `BidirectionalNetworkLinkComponent` edges, higher-term RPC response fencing (`Correction #5`), crash/restart recovery (`volatileCommitIndex === 0`, `volatileLastApplied === 0`), live `RaftInvariantMonitor` emissions, and `raft-elections-persistence.test.ts` adversarial suites.
 - **Next Gate:** **STOP after `P5.2`** — await maintainer code review before starting `P5.3` (client writes/reads, `matchedThrough` commitment, Figure 8 indirect commit barrier, and ordered KV state-machine execution).

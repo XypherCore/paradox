@@ -79,6 +79,8 @@ export interface AppendEntriesResponse {
   readonly success: boolean;
   readonly matchIndex: number;
   readonly leaderTenureGen: number;
+  readonly conflictTerm?: number | undefined;
+  readonly conflictIndex?: number | undefined;
 }
 
 export const RAFT_RESOURCE_CEILINGS = {
@@ -87,6 +89,7 @@ export const RAFT_RESOURCE_CEILINGS = {
   maxClusterSize: 7,
   defaultMaxLogEntries: 5_000,
   hardMaxLogEntries: 10_000,
+  maxEntriesPerAppendRpc: 64,
   maxCommandPayloadBytes: 256,
   defaultMaxPendingAppendEntriesPerPeer: 32,
   hardMaxPendingAppendEntriesPerPeer: 64,

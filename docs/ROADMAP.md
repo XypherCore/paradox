@@ -219,12 +219,13 @@ All implementation phases are organized strictly under their parent **product ve
 1. **Objective:** Publish [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md), reconcile stale documentation (`B11`), and build/verify independent Raft 5-safety + persistence invariant checkers against positive and negative synthetic traces inside `@paradox/protocols` before implementing `RaftNodeComponent`.
 2. **Delivered:** Normative [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md), `raft-types.ts`, and `RaftInvariantMonitor` (`raft-invariants.ts`, checking `ElectionSafety`, `LeaderAppendOnly`, `LogMatching`, event-and-tenure `LeaderCompleteness`, `StateMachineSafety`, `FollowerCommitSafety`, and `PersistenceBoundary` scoped per `(clusterId, branchId)` with snapshot continuity & `incompleteEvidence` disclosure), verified in `raft-invariants.test.ts`.
 
-### Phase P5.2 — Persistent State, Elections, RequestVote & Heartbeats (`Complete — Awaiting Code Review`)
+### Phase P5.2 — Persistent State, Elections, RequestVote & Heartbeats (`Complete`)
 1. **Objective:** Implement serialized `DURABLE_ATOMIC_FSYNC` persistence, `Follower`/`Candidate`/`Leader` roles, randomized election timeouts, `RequestVote`, higher-term fencing, obsolete-persist guards, and heartbeats inside `@paradox/protocols` using `BidirectionalNetworkLinkComponent`.
 2. **Delivered:** Raft RPC message envelopes (`@paradox/components`), `RaftNodeComponent` (`@paradox/protocols`), serialized `DiskIoFaultModel` persistence pipeline with rollback/fencing, `LocalClockModel` timer rescheduling, live `RaftInvariantMonitor` integration, and multi-node split-vote/partition/crash/fencing suites (`raft-elections-persistence.test.ts`).
 
-### Phase P5.3 — AppendEntries, Log Reconciliation, Commitment & State Machine Execution (`Pending Approval`)
+### Phase P5.3 — AppendEntries, Log Reconciliation, Commitment & State Machine Execution (`Complete — Awaiting Code Review`)
 1. **Objective:** Implement safe `matchedThrough` follower commit rule, Figure 8 prior-term commitment rule, `nextIndex`/`matchIndex` correlation, `READ_AS_LOG_ENTRY` vs `STALE_LOCAL_READ` (`NO_LEASE_READS`, no ReadIndex), and deterministic `lastApplied` state-machine execution.
+2. **Delivered:** Bounded 64-entry `AppendEntries` replication & conflict backtracking (`conflictTerm`/`conflictIndex`), `matchedThrough` follower commitment (`Correction #1`), Ongaro Figure 8 indirect commit barrier (`evaluateLeaderCommit`), ordered `lastApplied` KV application (`NOOP`/`WRITE`/`READ`), explicit `STALE_LOCAL_READ` vs `READ_AS_LOG_ENTRY`, `DISK_ABORTED` rollback + non-idempotent timeout separation (`Correction #3`), stale-failure `nextIndex` protection (`Correction #5`), crash KV rebuild, `3x` mid-replication snapshot parity, and `raft-log-replication.test.ts`.
 
 ### Phase P5.4 — Schema `"1.3.0"`, Faults, Checkpoints & Branching (`Pending Approval`)
 1. **Objective:** Wire Schema `"1.3.0"`, fixed `{3,5,7}` cluster & pairwise link validation, fault/command targets, `SimulationSnapshotV2` persistence (including consensus invariant history), `stopWhenIdle` consensus horizons, and branch mutations/comparisons.
