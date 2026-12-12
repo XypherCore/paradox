@@ -138,4 +138,17 @@ describe("@paradox/metrics collector", () => {
     expect(summary.resilience?.totalTransportAttempts).toBe(3);
     expect(summary.resilience?.circuitBreakerStaleOutcomesIgnored).toBe(1);
   });
+
+  it("returns deep-cloned timeSeries from getSummary() without mutating internal collector points (B4-1c)", () => {
+    const collector = new MetricsCollector();
+    collector.sample(asSimTimeUs(50_000));
+    const snapA = collector.getSummary(asSimTimeUs(50_000));
+    (snapA.timeSeries[0] as { completedRequests: number }).completedRequests = 9999;
+
+    const snapB = collector.getSummary(asSimTimeUs(50_000));
+    expect(snapB.timeSeries[0]!.completedRequests).toBe(0);
+
+    collector.reset();
+    expect(collector.getSummary(asSimTimeUs(0)).timeSeries).toEqual([]);
+  });
 });

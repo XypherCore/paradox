@@ -1,4 +1,8 @@
-export { MetricsCollector, type MetricsCollectorOptions } from "./metrics-collector.js";
+export {
+  MetricsCollector,
+  type CollectorSerializedState,
+  type MetricsCollectorOptions
+} from "./metrics-collector.js";
 export {
   METRIC_DEFINITIONS,
   type ComponentMetricSummary,

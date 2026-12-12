@@ -20,6 +20,7 @@ export {
   type BatchResult,
   type RunOutcome,
   type SimulationEngineConfig,
+  type StepBatchOptions,
   type StepResult
 } from "./engine.js";
 export { ParadoxError, type ParadoxErrorCode } from "./errors.js";

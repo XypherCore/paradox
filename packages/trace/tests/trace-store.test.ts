@@ -214,4 +214,26 @@ describe("@paradox/trace causal ledger & ring buffer", () => {
     expect(sliceCount).toBe(3);
     expect(sliceRes.digest).toBe(computeTraceEventsDigest(allEvents, "HALT_ON_LIMIT", true, 2));
   });
+
+  it("returns defensive clones from trace query getters so external mutations cannot corrupt stored events (B4-1b)", () => {
+    const store = new TraceStore();
+    store.record({
+      eventId: "ev-mut",
+      seq: 1,
+      virtualTimeUs: asSimTimeUs(100),
+      type: "CLIENT_SEND",
+      componentId: "c1",
+      requestId: "req-mut",
+      causalParentEventId: null,
+      details: { nested: "original" }
+    });
+
+    const byEvent = store.getBySimEventId("ev-mut");
+    (byEvent as unknown[]).push({ forged: true });
+    expect(store.getBySimEventId("ev-mut")).toHaveLength(1);
+
+    const reqEvents = store.getRequestTrace("req-mut");
+    (reqEvents[0]!.details as Record<string, unknown>).nested = "corrupted";
+    expect((store.getRequestTrace("req-mut")[0]!.details as Record<string, unknown>).nested).toBe("original");
+  });
 });

@@ -24,7 +24,8 @@ export {
   type CircuitCooldownClockMode,
   type CircuitOutcomeResult,
   type CircuitPermitResult,
-  type CircuitTransitionEvent
+  type CircuitTransitionEvent,
+  type ValidatedCircuitBreakerConfig
 } from "./circuit-breaker.js";
 export {
   DiskIoFaultModel,

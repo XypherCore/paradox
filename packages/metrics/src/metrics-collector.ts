@@ -31,7 +31,7 @@ interface ComponentIntegrationState {
   downtimeUs: number;
 }
 
-interface CollectorSerializedState {
+export interface CollectorSerializedState {
   windowUs: SimTimeUs;
   maxTrackedRequestLatencies: number;
   maxTimeSeriesPoints: number;
@@ -267,10 +267,30 @@ export class MetricsCollector implements MetricsHook {
     }
   }
 
+  public reset(): void {
+    this.currentTimeUs = MIN_VIRTUAL_TIME_US;
+    this.generatedRequests = 0;
+    this.completedRequests = 0;
+    this.failedRequests = 0;
+    this.inFlightStartUs.clear();
+    this.failedByReason.clear();
+    this.completedLatenciesUs = [];
+    this.latencySampleTruncated = false;
+    this.minLatencyUs = null;
+    this.maxLatencyUs = null;
+    this.sumLatencyUs = 0;
+    this.recentCompletedUs = [];
+    this.recentCompletedHead = 0;
+    this.recentFailedUs = [];
+    this.recentFailedHead = 0;
+    this.components.clear();
+    this.timeSeries = [];
+  }
+
   public sample(atTimeUs: SimTimeUs): void {
     this.advanceClock(atTimeUs);
     this.trimWindowQueues(atTimeUs);
-    const snap = this.getSummary(atTimeUs);
+    const snap = this.buildSummary(atTimeUs, false);
     const compList = Object.values(snap.components);
     let totalQueueDepth = 0;
     let utilSum = 0;
@@ -311,6 +331,10 @@ export class MetricsCollector implements MetricsHook {
   }
 
   public getSummary(atTimeUs: SimTimeUs = this.currentTimeUs): MetricsSnapshot {
+    return this.buildSummary(atTimeUs, true);
+  }
+
+  private buildSummary(atTimeUs: SimTimeUs, includeTimeSeries: boolean): MetricsSnapshot {
     const effectiveWindowUs = Math.min(atTimeUs, this.windowUs);
     const windowSeconds = effectiveWindowUs / 1_000_000;
     const totalSeconds = atTimeUs / 1_000_000;
@@ -390,9 +414,9 @@ export class MetricsCollector implements MetricsHook {
       windowFailedRps: windowSeconds > 0 ? failedInWindow / windowSeconds : 0,
       completedLatency,
       components: componentsOut,
-      timeSeries: [...this.timeSeries],
-      ...(resilience !== undefined ? { resilience } : {}),
-      ...(consensus !== undefined ? { consensus } : {})
+      timeSeries: includeTimeSeries ? this.timeSeries.map((pt) => deepCloneJson(pt)) : [],
+      ...(resilience !== undefined ? { resilience: deepCloneJson(resilience) } : {}),
+      ...(consensus !== undefined ? { consensus: deepCloneJson(consensus) } : {})
     };
   }
 

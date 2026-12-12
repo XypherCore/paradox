@@ -19,7 +19,8 @@ export type RunStatus =
   | "COMPLETED_BY_CONDITION"
   | "ABORTED_LIMIT_EXCEEDED"
   | "ABORTED_SAFETY_TIMEOUT"
-  | "ABORTED_USER_CANCEL";
+  | "ABORTED_USER_CANCEL"
+  | "FAILED_INTERNAL";
 
 export interface ResourceLimits {
   readonly maxNodes: number;
@@ -135,6 +136,7 @@ export interface MetricsHook {
   sample?(atTimeUs: SimTimeUs): void;
   snapshot(): unknown;
   restore(state: unknown): void;
+  reset?(): void;
 }
 
 export interface SimulationContext {

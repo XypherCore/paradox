@@ -248,4 +248,21 @@ describe("CircuitBreaker state transitions & generation-aware probe isolation", 
     });
     expect(closed.currentState).toBe("CLOSED");
   });
+
+  it("returns defensive clones from TokenBucketRateLimiter.peekQueue() (B4-1d)", () => {
+    const limiter = new TokenBucketRateLimiter<string>({
+      enabled: true,
+      bucketCapacity: 1,
+      refillRatePerSec: 1,
+      exceededPolicy: "QUEUE_UP_TO_CAPACITY",
+      maxQueueDepth: 4
+    });
+    expect(limiter.tryAcquireOrEnqueue(asSimTimeUs(0), "ok", "p1").outcome).toBe("ALLOWED");
+    expect(limiter.tryAcquireOrEnqueue(asSimTimeUs(0), "queued-item", "p2").outcome).toBe("QUEUED");
+
+    const peek = limiter.peekQueue();
+    expect(peek).toHaveLength(1);
+    (peek as unknown[]).pop();
+    expect(limiter.peekQueue()).toHaveLength(1);
+  });
 });

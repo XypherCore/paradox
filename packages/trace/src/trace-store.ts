@@ -88,21 +88,24 @@ export class TraceStore implements TraceRecorder {
 
   public getAll(): readonly TraceEvent[] {
     if (this.head === 0) {
-      return [...this.buffer];
+      return this.buffer.map((ev) => deepCloneJson(ev));
     }
-    return this.buffer.slice(this.head);
+    return this.buffer.slice(this.head).map((ev) => deepCloneJson(ev));
   }
 
   public getById(traceId: string): TraceEvent | undefined {
-    return this.byTraceId.get(traceId);
+    const found = this.byTraceId.get(traceId);
+    return found ? deepCloneJson(found) : undefined;
   }
 
   public getBySimEventId(eventId: string): readonly TraceEvent[] {
-    return this.bySimEventId.get(eventId) ?? [];
+    const list = this.bySimEventId.get(eventId);
+    return list ? list.map((ev) => deepCloneJson(ev)) : [];
   }
 
   public getRequestTrace(requestId: string): readonly TraceEvent[] {
-    return this.byRequestId.get(requestId) ?? [];
+    const list = this.byRequestId.get(requestId);
+    return list ? list.map((ev) => deepCloneJson(ev)) : [];
   }
 
   /**
@@ -130,7 +133,7 @@ export class TraceStore implements TraceRecorder {
     }
 
     chain.reverse();
-    return chain;
+    return chain.map((ev) => deepCloneJson(ev));
   }
 
   /**
@@ -165,7 +168,7 @@ export class TraceStore implements TraceRecorder {
       }
     }
 
-    return result.sort((a, b) => a.traceSeq - b.traceSeq);
+    return result.sort((a, b) => a.traceSeq - b.traceSeq).map((ev) => deepCloneJson(ev));
   }
 
   public query(filter: TraceFilter): readonly TraceEvent[] {
@@ -198,7 +201,7 @@ export class TraceStore implements TraceRecorder {
           .toLowerCase();
         if (!haystack.includes(searchLower)) continue;
       }
-      out.push(item);
+      out.push(deepCloneJson(item));
     }
 
     return out;
@@ -265,7 +268,7 @@ export class TraceStore implements TraceRecorder {
       tracePrefixDigest: anchor.tracePrefixDigest,
       inheritedPrefixDigest: this.inheritedPrefixDigest,
       mixWords: [this.mixW0, this.mixW1, this.mixW2, this.mixW3],
-      events: this.getAll().map((ev) => deepCloneJson(ev))
+      events: (this.head === 0 ? this.buffer : this.buffer.slice(this.head)).map((ev) => deepCloneJson(ev))
     };
   }
 
