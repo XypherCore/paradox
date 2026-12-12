@@ -9,6 +9,16 @@ import {
 } from "./raft-types.js";
 
 export const CONSENSUS_INVARIANT_MONITOR_ID = "__paradox_consensus_monitor__" as const;
+const MAX_ELECTION_HISTORY_PREVIEW = 32;
+
+export interface ConsensusElectionEventRecord {
+  readonly term: number;
+  readonly leaderId: string;
+  readonly voterIds: readonly string[];
+  readonly quorumSize?: number | undefined;
+  readonly electedAtUs: SimTimeUs;
+  readonly eventSeq: number;
+}
 
 export interface CommittedEntryRecord {
   readonly index: number;
@@ -61,6 +71,7 @@ export interface ClusterInvariantReport {
   readonly incompleteEvidence: boolean;
   readonly evidenceGaps: readonly string[];
   readonly leadersByTerm: Readonly<Record<string, string>>;
+  readonly electionHistory: readonly ConsensusElectionEventRecord[];
   readonly committedCount: number;
   readonly appliedCount: number;
   readonly violations: readonly RaftInvariantViolation[];
@@ -105,6 +116,7 @@ export interface SerializedClusterLedger {
   readonly appliedEntries: readonly AppliedEntryRecord[];
   readonly nodeTrackers: readonly SerializedNodeRuntimeTracker[];
   readonly violations: readonly RaftInvariantViolation[];
+  readonly electionHistory?: readonly ConsensusElectionEventRecord[] | undefined;
 }
 
 export interface RaftInvariantMonitorSnapshot {
@@ -163,6 +175,7 @@ interface MutableClusterLedger {
   appliedEntries: Map<number, AppliedEntryRecord>;
   nodeTrackers: Map<string, MutableNodeRuntimeTracker>;
   violations: RaftInvariantViolation[];
+  electionHistory: ConsensusElectionEventRecord[];
 }
 
 function encodeClusterBranchKey(clusterId: string, branchId: string): string {
@@ -464,6 +477,17 @@ export class RaftInvariantMonitor implements SimulationComponent {
         const tracker = this.getOrCreateNodeTracker(ledger, obs.leaderId);
         if (obs.term > tracker.currentTerm) {
           tracker.currentTerm = obs.term;
+        }
+        ledger.electionHistory.push({
+          term: obs.term,
+          leaderId: obs.leaderId,
+          voterIds: obs.voterIds ? [...obs.voterIds] : [],
+          ...(obs.quorumSize !== undefined ? { quorumSize: obs.quorumSize } : {}),
+          electedAtUs: obs.timestampUs,
+          eventSeq: obs.eventSeq
+        });
+        if (ledger.electionHistory.length > MAX_ELECTION_HISTORY_PREVIEW) {
+          ledger.electionHistory.splice(0, ledger.electionHistory.length - MAX_ELECTION_HISTORY_PREVIEW);
         }
         this.checkElectionSafety(ledger, stepViolations, obs);
         this.checkQuorumVoters(ledger, stepViolations, obs);
@@ -1126,7 +1150,8 @@ export class RaftInvariantMonitor implements SimulationComponent {
       committedEntries: new Map<number, CommittedEntryRecord>(),
       appliedEntries: new Map<number, AppliedEntryRecord>(),
       nodeTrackers: new Map<string, MutableNodeRuntimeTracker>(),
-      violations: []
+      violations: [],
+      electionHistory: []
     };
     this.ledgers.set(key, created);
     return created;
@@ -1179,6 +1204,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
       incompleteEvidence: ledger.incompleteEvidence,
       evidenceGaps: [...ledger.evidenceGaps],
       leadersByTerm,
+      electionHistory: deepCloneJson(ledger.electionHistory),
       committedCount: ledger.committedEntries.size,
       appliedCount: ledger.appliedEntries.size,
       violations: [...ledger.violations]
@@ -1223,7 +1249,10 @@ export class RaftInvariantMonitor implements SimulationComponent {
       committedEntries: deepCloneJson([...ledger.committedEntries.values()]),
       appliedEntries: deepCloneJson([...ledger.appliedEntries.values()]),
       nodeTrackers,
-      violations: deepCloneJson(ledger.violations)
+      violations: deepCloneJson(ledger.violations),
+      ...(ledger.electionHistory.length > 0
+        ? { electionHistory: deepCloneJson(ledger.electionHistory) }
+        : {})
     };
   }
 
@@ -1246,7 +1275,8 @@ export class RaftInvariantMonitor implements SimulationComponent {
       committedEntries: new Map(raw.committedEntries.map((c) => [c.index, deepCloneJson(c)])),
       appliedEntries: new Map(raw.appliedEntries.map((a) => [a.index, deepCloneJson(a)])),
       nodeTrackers: new Map(),
-      violations: deepCloneJson([...raw.violations])
+      violations: deepCloneJson([...raw.violations]),
+      electionHistory: deepCloneJson([...(raw.electionHistory ?? [])])
     };
 
     for (const nt of raw.nodeTrackers) {

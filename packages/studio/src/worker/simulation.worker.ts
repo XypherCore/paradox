@@ -12,14 +12,23 @@ import {
   type SimulationSnapshotV2
 } from "@paradox/branching";
 import { EventPriority, ParadoxError, asSimTimeUs, msToUs, type RunStatus, type SimTimeUs } from "@paradox/core";
-import { MessageQueueComponent } from "@paradox/components";
+import { MessageQueueComponent, type LinkTelemetrySnapshot } from "@paradox/components";
 import { faultInputToExternalCommand } from "@paradox/faults";
-import { ReplicatedPrimaryComponent, ReplicatedReplicaComponent } from "@paradox/protocols";
+import type { ConsensusSummaryView } from "@paradox/metrics";
+import {
+  RaftNodeComponent,
+  ReplicatedPrimaryComponent,
+  ReplicatedReplicaComponent
+} from "@paradox/protocols";
 import { hydrateExperiment, type ExperimentDefinitionV1, type HydratedSimulation } from "@paradox/schema";
 import { TraceStore, type TraceEvent } from "@paradox/trace";
 import {
   playbackSpeedToMultiplier,
   toCheckpointSummary,
+  type ConsensusClusterReportView,
+  type ConsensusNodeDetailSnapshot,
+  type ConsensusObservedLeaderEntry,
+  type ConsensusTelemetryPoint,
   type FaultTimelineMarker,
   type PlaybackSpeed,
   type ReplicationNodeDetailSnapshot,
@@ -62,6 +71,8 @@ let replicationSeries: ReplicationTelemetryPoint[] = [];
 let lastReplicationSampleBucket = -1;
 let resilienceSeries: ResilienceTelemetryPoint[] = [];
 let lastResilienceSampleBucket = -1;
+let consensusSeries: ConsensusTelemetryPoint[] = [];
+let lastConsensusSampleBucket = -1;
 
 let traceLineage = new TraceLineageStore();
 let checkpointManager = new CheckpointManager(traceLineage);
@@ -262,9 +273,135 @@ function resetResilienceOnlySeries(): void {
   lastResilienceSampleBucket = -1;
 }
 
+function resetConsensusOnlySeries(): void {
+  consensusSeries = [];
+  lastConsensusSampleBucket = -1;
+}
+
 function resetReplicationTelemetrySeries(): void {
   resetReplicationOnlySeries();
   resetResilienceOnlySeries();
+  resetConsensusOnlySeries();
+}
+
+function sampleConsensusTelemetrySeries(
+  consensusSummary: ConsensusSummaryView | undefined,
+  virtualTimeUs: SimTimeUs,
+  status: RunStatus
+): void {
+  if (!hydrated?.consensusMonitor || !consensusSummary) {
+    resetConsensusOnlySeries();
+    return;
+  }
+
+  const bucket = Math.floor(virtualTimeUs / REPL_SAMPLE_INTERVAL_US);
+  if (consensusSeries.length > 0 && bucket <= lastConsensusSampleBucket && !isTerminalStatus(status)) {
+    return;
+  }
+
+  const point: ConsensusTelemetryPoint = {
+    timestampUs: virtualTimeUs,
+    maxTermObserved: consensusSummary.maxTermObserved,
+    electionsStarted: consensusSummary.electionsStarted,
+    electionWins: consensusSummary.electionWins,
+    leaderCountCurrent: consensusSummary.leaderCountCurrent,
+    maxCommitIndex: consensusSummary.maxCommitIndex,
+    maxLastApplied: consensusSummary.maxLastApplied,
+    committedEntriesTotal: consensusSummary.committedEntriesTotal,
+    appliedClientOpsTotal: consensusSummary.appliedClientOpsTotal,
+    diskIoErrors: consensusSummary.diskIoErrors,
+    invariantViolationsTotal: consensusSummary.invariantViolationsTotal
+  };
+
+  lastConsensusSampleBucket = bucket;
+  const lastPoint = consensusSeries[consensusSeries.length - 1];
+  if (lastPoint && lastPoint.timestampUs === virtualTimeUs) {
+    consensusSeries[consensusSeries.length - 1] = point;
+  } else {
+    consensusSeries.push(point);
+    if (consensusSeries.length > MAX_REPL_SERIES_POINTS) {
+      consensusSeries.splice(0, consensusSeries.length - MAX_REPL_SERIES_POINTS);
+    }
+  }
+}
+
+function undirectedLinkKey(a: string, b: string): string {
+  return a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
+}
+
+function collectConsensusDetailsAndClusters(linkTelemetry: readonly LinkTelemetrySnapshot[]): {
+  readonly consensusNodeDetails: Readonly<Record<string, ConsensusNodeDetailSnapshot>>;
+  readonly consensusClusters: readonly ConsensusClusterReportView[];
+} {
+  if (!hydrated?.consensusMonitor) {
+    return { consensusNodeDetails: {}, consensusClusters: [] };
+  }
+
+  const connectedPairs = new Set<string>();
+  for (const link of linkTelemetry) {
+    if (link.forward.connectivity !== "DISCONNECTED" && link.reverse.connectivity !== "DISCONNECTED") {
+      connectedPairs.add(undirectedLinkKey(link.sourceId, link.targetId));
+    }
+  }
+
+  const details: Record<string, ConsensusNodeDetailSnapshot> = {};
+  const byCluster = new Map<string, ConsensusNodeDetailSnapshot[]>();
+  for (const comp of hydrated.nodes.values()) {
+    if (!(comp instanceof RaftNodeComponent)) {
+      continue;
+    }
+    const insp = comp.getConsensusInspection(MAX_KV_PREVIEW_ENTRIES);
+    const reachablePeerIds = insp.clusterNodeIds.filter(
+      (peerId) => peerId !== comp.id && connectedPairs.has(undirectedLinkKey(comp.id, peerId))
+    );
+    const fullDetail: ConsensusNodeDetailSnapshot = {
+      ...insp,
+      reachablePeerIds
+    };
+    details[comp.id] = fullDetail;
+    const cKey = `${insp.clusterId}\u0000${insp.branchId}`;
+    const list = byCluster.get(cKey) ?? [];
+    list.push(fullDetail);
+    byCluster.set(cKey, list);
+  }
+
+  const clusters: ConsensusClusterReportView[] = [];
+  for (const members of byCluster.values()) {
+    if (members.length === 0) continue;
+    members.sort((a, b) => a.nodeId.localeCompare(b.nodeId));
+    const sample = members[0]!;
+    let maxTerm = 0;
+    for (const m of members) {
+      if (m.currentTerm > maxTerm) maxTerm = m.currentTerm;
+    }
+    const observedLeaders: ConsensusObservedLeaderEntry[] = members
+      .filter((m) => m.availability === "HEALTHY" && m.role === "LEADER")
+      .sort((a, b) => b.currentTerm - a.currentTerm || a.nodeId.localeCompare(b.nodeId))
+      .map((leader) => ({
+        nodeId: leader.nodeId,
+        term: leader.currentTerm,
+        reachablePeersCount: leader.reachablePeerIds.length,
+        clusterSize: leader.clusterNodeIds.length,
+        quorumSize: leader.quorumSize,
+        staleRelativeToMaxTerm: leader.currentTerm < maxTerm
+      }));
+
+    const invariantReport = hydrated.consensusMonitor.getLedgerReport(sample.clusterId, sample.branchId);
+    clusters.push({
+      clusterId: sample.clusterId,
+      branchId: sample.branchId,
+      memberIds: [...sample.clusterNodeIds],
+      quorumSize: sample.quorumSize,
+      observedLeaders,
+      invariantReport
+    });
+  }
+  clusters.sort((a, b) => a.clusterId.localeCompare(b.clusterId));
+
+  return {
+    consensusNodeDetails: details,
+    consensusClusters: clusters
+  };
 }
 
 function sampleResilienceTelemetrySeries(nodeTelemetry?: ReturnType<HydratedSimulation["getNodeTelemetry"]>): void {
@@ -440,8 +577,12 @@ function emitTelemetry(options: {
   const expId = baseExperiment?.metadata.id;
   const { delta, totalSize } = collectTraceDelta(Boolean(options.traceReset));
   const nodeTelemetry = hydrated.getNodeTelemetry();
+  const linkTelemetry = hydrated.getLinkTelemetry();
+  const metricsSummary = metrics.getSummary(virtualTimeUs);
   sampleReplicationTelemetrySeries(nodeTelemetry);
   sampleResilienceTelemetrySeries(nodeTelemetry);
+  sampleConsensusTelemetrySeries(metricsSummary.consensus, virtualTimeUs, runStatus);
+  const { consensusNodeDetails, consensusClusters } = collectConsensusDetailsAndClusters(linkTelemetry);
 
   const snapshot: SimulationTelemetrySnapshot = {
     runStatus,
@@ -450,14 +591,18 @@ function emitTelemetry(options: {
     pendingEventsCount: engine.getPendingEventsCount(),
     recordedCommands: engine.getRecordedCommands(),
     nodeTelemetry,
-    linkTelemetry: hydrated.getLinkTelemetry(),
-    metrics: metrics.getSummary(virtualTimeUs),
+    linkTelemetry,
+    metrics: metricsSummary,
     replicationSummary: hydrated.replicationMonitor?.getSummary() ?? null,
     replicationTimeSeries: hydrated.replicationMonitor ? [...replicationSeries] : [],
     replicationNodeDetails: collectReplicationNodeDetails(),
     resilienceSummary: hydrated.resilienceMonitor?.getSummary() ?? null,
     resilienceTimeSeries: hydrated.resilienceMonitor ? [...resilienceSeries] : [],
     resilienceNodeDetails: collectResilienceNodeDetails(),
+    consensusSummary: metricsSummary.consensus ?? null,
+    consensusTimeSeries: hydrated.consensusMonitor ? [...consensusSeries] : [],
+    consensusNodeDetails,
+    consensusClusters,
     faultMarkers: collectFaultMarkers(),
     traceDelta: delta,
     traceReset: Boolean(options.traceReset),

@@ -63,6 +63,7 @@ export {
   type AppliedEntryRecord,
   type ClusterInvariantReport,
   type CommittedEntryRecord,
+  type ConsensusElectionEventRecord,
   type DurableNodeBaseline,
   type PersistenceOpRecord,
   type RaftInvariantMonitorOptions,
@@ -74,7 +75,12 @@ export {
   RaftNodeComponent,
   extractConsensusSummaryView,
   type RaftConsensusReconfigurePatch,
-  type RaftNodeOptions
+  type RaftKvEntryPreview,
+  type RaftLogEntryPreview,
+  type RaftNodeInspectionSnapshot,
+  type RaftNodeOptions,
+  type RaftPeerProgressView,
+  type RaftPendingClientOpPreview
 } from "./raft/raft-node.js";
 
 export const PROTOCOLS_PACKAGE_INFO = {

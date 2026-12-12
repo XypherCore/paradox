@@ -67,6 +67,77 @@ export interface RaftConsensusReconfigurePatch {
   readonly diskFlushLatencyMs?: number | undefined;
 }
 
+export interface RaftLogEntryPreview {
+  readonly index: number;
+  readonly term: number;
+  readonly entryKind: RaftEntryKind;
+  readonly key?: string | undefined;
+  readonly value?: string | undefined;
+  readonly requestId?: string | undefined;
+  readonly committed: boolean;
+  readonly applied: boolean;
+}
+
+export interface RaftKvEntryPreview {
+  readonly key: string;
+  readonly value: string;
+  readonly appliedTerm: number;
+  readonly appliedIndex: number;
+  readonly version: number;
+}
+
+export interface RaftPeerProgressView {
+  readonly peerId: string;
+  readonly nextIndex: number;
+  readonly matchIndex: number;
+  readonly lagEntries: number;
+}
+
+export interface RaftPendingClientOpPreview {
+  readonly logIndex: number;
+  readonly term: number;
+  readonly entryKind: RaftEntryKind;
+  readonly requestId: string;
+  readonly key: string;
+  readonly replyToNodeId: string;
+  readonly admittedAtUs: SimTimeUs;
+}
+
+export interface RaftNodeInspectionSnapshot {
+  readonly nodeId: string;
+  readonly clusterId: string;
+  readonly branchId: string;
+  readonly availability: "HEALTHY" | "CRASHED";
+  readonly role: RaftRole;
+  readonly currentTerm: number;
+  readonly durableTerm: number;
+  readonly votedFor: string | null;
+  readonly durableVotedFor: string | null;
+  readonly leaderIdHint: string | null;
+  readonly clusterNodeIds: readonly string[];
+  readonly quorumSize: number;
+  readonly commitIndex: number;
+  readonly lastApplied: number;
+  readonly durableLogLength: number;
+  readonly volatileLogLength: number;
+  readonly haltedByDiskFailure: boolean;
+  readonly diskFailureMode: string;
+  readonly diskSlowActive: boolean;
+  readonly clockOffsetMs: number;
+  readonly readConsistency: RaftReadConsistencyPolicy;
+  readonly storageMode: RaftPersistenceMode;
+  readonly crashGeneration: number;
+  readonly leaderTenureGen: number;
+  readonly pendingPersistCount: number;
+  readonly outboundRpcCount: number;
+  readonly totalKvKeys: number;
+  readonly logTruncatedCount: number;
+  readonly logPreview: readonly RaftLogEntryPreview[];
+  readonly kvPreview: readonly RaftKvEntryPreview[];
+  readonly peerProgress: readonly RaftPeerProgressView[];
+  readonly pendingClientOpsPreview: readonly RaftPendingClientOpPreview[];
+}
+
 export interface RaftNodeOptions {
   readonly id: string;
   readonly clusterId: string;
@@ -493,6 +564,103 @@ export class RaftNodeComponent implements SimulationComponent {
 
   public getClusterNodeIds(): readonly string[] {
     return [...this.clusterNodeIds];
+  }
+
+  /**
+   * Returns a strictly bounded, read-only snapshot of live Raft node logs, KV state,
+   * replication indices, and pending client ops derived exclusively from runtime state.
+   */
+  public getConsensusInspection(maxEntries = 24): RaftNodeInspectionSnapshot {
+    const cap = Math.max(1, Math.min(64, Math.trunc(maxEntries)));
+    const logLen = this.durableState.log.length;
+    const logSliceStart = Math.max(0, logLen - cap);
+    const logPreview: RaftLogEntryPreview[] = this.durableState.log
+      .slice(logSliceStart)
+      .map((entry) => ({
+        index: entry.index,
+        term: entry.term,
+        entryKind: entry.entryKind,
+        ...(entry.key !== undefined ? { key: entry.key } : {}),
+        ...(entry.value !== undefined ? { value: entry.value } : {}),
+        ...(entry.requestId !== undefined ? { requestId: entry.requestId } : {}),
+        committed: entry.index <= this.commitIndex,
+        applied: entry.index <= this.lastApplied
+      }));
+
+    const sortedKvKeys = [...this.kv.keys()].sort();
+    const kvPreview: RaftKvEntryPreview[] = sortedKvKeys.slice(0, cap).map((key) => {
+      const entry = this.kv.get(key)!;
+      return {
+        key: entry.key,
+        value: entry.value,
+        appliedTerm: entry.epoch,
+        appliedIndex: entry.lsn,
+        version: entry.version
+      };
+    });
+
+    const peerProgress: RaftPeerProgressView[] =
+      this.role === "LEADER"
+        ? this.peerIds.map((peerId) => {
+            const matchIdx = this.matchIndex.get(peerId) ?? 0;
+            const nextIdx = this.nextIndex.get(peerId) ?? logLen + 1;
+            return {
+              peerId,
+              nextIndex: nextIdx,
+              matchIndex: matchIdx,
+              lagEntries: Math.max(0, logLen - matchIdx)
+            };
+          })
+        : [];
+
+    const pendingClientOpsPreview: RaftPendingClientOpPreview[] = [...this.pendingClientOps.values()]
+      .sort((a, b) => a.logIndex - b.logIndex)
+      .slice(0, cap)
+      .map((op) => ({
+        logIndex: op.logIndex,
+        term: op.term,
+        entryKind: op.entryKind,
+        requestId: op.requestId,
+        key: op.key,
+        replyToNodeId: op.replyToNodeId,
+        admittedAtUs: op.admittedAtUs
+      }));
+
+    const diskFailureMode = this.diskModel.getFailureMode();
+    return {
+      nodeId: this.id,
+      clusterId: this.clusterId,
+      branchId: this.branchId,
+      availability: this.availability,
+      role: this.role,
+      currentTerm: this.volatileTerm,
+      durableTerm: this.durableState.currentTerm,
+      votedFor: this.volatileVotedFor,
+      durableVotedFor: this.durableState.votedFor,
+      leaderIdHint: this.leaderIdHint,
+      clusterNodeIds: [...this.clusterNodeIds],
+      quorumSize: this.quorumSize,
+      commitIndex: this.commitIndex,
+      lastApplied: this.lastApplied,
+      durableLogLength: logLen,
+      volatileLogLength: this.volatileLog.length,
+      haltedByDiskFailure: diskFailureMode === "FAIL_ALL_IO",
+      diskFailureMode,
+      diskSlowActive: this.diskModel.isSlowActive(),
+      clockOffsetMs: this.localClock.getOffsetMs(),
+      readConsistency: this.readConsistency,
+      storageMode: this.storageMode,
+      crashGeneration: this.crashGeneration,
+      leaderTenureGen: this.leaderTenureGen,
+      pendingPersistCount: this.pendingPersistQueue.length,
+      outboundRpcCount: this.outboundRpcs.size,
+      totalKvKeys: sortedKvKeys.length,
+      logTruncatedCount: logSliceStart,
+      logPreview,
+      kvPreview,
+      peerProgress,
+      pendingClientOpsPreview
+    };
   }
 
   public setBranchId(nextBranchId: string): void {

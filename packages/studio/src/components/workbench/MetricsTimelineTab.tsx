@@ -162,6 +162,8 @@ export function MetricsTimelineTab() {
   const replicationTimeSeries = useStudioStore((s) => s.replicationTimeSeries);
   const resilienceSummary = useStudioStore((s) => s.resilienceSummary);
   const resilienceTimeSeries = useStudioStore((s) => s.resilienceTimeSeries);
+  const consensusSummary = useStudioStore((s) => s.consensusSummary);
+  const consensusTimeSeries = useStudioStore((s) => s.consensusTimeSeries);
   const faultMarkers = useStudioStore((s) => s.faultMarkers);
   const checkpoints = useStudioStore((s) => s.checkpoints);
   const activeBranchId = useStudioStore((s) => s.activeBranchId);
@@ -170,6 +172,7 @@ export function MetricsTimelineTab() {
   const points = metrics?.timeSeries ?? [];
   const showReplicationCharts = replicationSummary !== null || replicationTimeSeries.length > 0;
   const showResilienceCharts = resilienceSummary !== null || resilienceTimeSeries.length > 0;
+  const showConsensusCharts = consensusSummary !== null || consensusTimeSeries.length > 0;
 
   return (
     <div className="charts-scroll">
@@ -308,6 +311,36 @@ export function MetricsTimelineTab() {
                   color: "#fb7185",
                   accessor: (p) => p.diskIoErrors
                 }
+              ]}
+            />
+          </>
+        )}
+
+        {showConsensusCharts && (
+          <>
+            <SvgMetricChart
+              title="Consensus Term & Elections"
+              unit="count"
+              points={consensusTimeSeries}
+              faultMarkers={faultMarkers}
+              checkpointMarkers={branchCheckpoints}
+              series={[
+                { label: "Max Term", color: "#f59e0b", accessor: (p) => p.maxTermObserved },
+                { label: "Elections Started", color: "#fb7185", accessor: (p) => p.electionsStarted },
+                { label: "Election Wins", color: "#22c55e", accessor: (p) => p.electionWins }
+              ]}
+            />
+
+            <SvgMetricChart
+              title="Raft Log Commit vs Applied"
+              unit="index"
+              points={consensusTimeSeries}
+              faultMarkers={faultMarkers}
+              checkpointMarkers={branchCheckpoints}
+              series={[
+                { label: "Max CommitIdx", color: "#38bdf8", accessor: (p) => p.maxCommitIndex },
+                { label: "Max Applied", color: "#22c55e", accessor: (p) => p.maxLastApplied },
+                { label: "Leaders", color: "#c084fc", accessor: (p) => p.leaderCountCurrent }
               ]}
             />
           </>

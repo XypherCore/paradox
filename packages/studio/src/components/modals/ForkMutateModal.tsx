@@ -42,6 +42,7 @@ type MutationComposerCategory =
   | "rate_limiter"
   | "queue_config"
   | "idempotency_policy"
+  | "consensus_config"
   | "future_fault_add"
   | "future_fault_remove"
   | "topology_add_remove";
@@ -128,6 +129,7 @@ function ForkMutateDialogForm({
       n.kind === "message_queue"
   );
   const queueNodes = effectiveExperiment.nodes.filter((n) => n.kind === "message_queue");
+  const raftNodes = effectiveExperiment.nodes.filter((n) => n.kind === "raft_node");
   const idempotencyNodes = effectiveExperiment.nodes.filter(
     (n) => n.kind === "database" || n.kind === "replicated_primary" || n.kind === "message_queue"
   );
@@ -139,7 +141,8 @@ function ForkMutateDialogForm({
       n.kind === "database" ||
       n.kind === "replicated_primary" ||
       n.kind === "replicated_replica" ||
-      n.kind === "message_queue"
+      n.kind === "message_queue" ||
+      n.kind === "raft_node"
   );
   const faultableNodeCandidates = effectiveExperiment.nodes.filter((n) => n.kind !== "client");
 
@@ -282,6 +285,27 @@ function ForkMutateDialogForm({
     }
     return createDefaultIdempotencyCache();
   });
+
+  const firstRaft = raftNodes[0];
+  const [raftMutTargetId, setRaftMutTargetId] = useState<string>(firstRaft?.id ?? "");
+  const [consApplyToCluster, setConsApplyToCluster] = useState<boolean>(true);
+  const [consReadConsistency, setConsReadConsistency] = useState<"READ_AS_LOG_ENTRY" | "STALE_LOCAL_READ">(
+    firstRaft?.kind === "raft_node" && firstRaft.config.readConsistency === "STALE_LOCAL_READ"
+      ? "STALE_LOCAL_READ"
+      : "READ_AS_LOG_ENTRY"
+  );
+  const [consHeartbeatMs, setConsHeartbeatMs] = useState<string>(
+    firstRaft?.kind === "raft_node" ? String(firstRaft.config.heartbeatIntervalMs) : "25"
+  );
+  const [consElectionMinMs, setConsElectionMinMs] = useState<string>(
+    firstRaft?.kind === "raft_node" ? String(firstRaft.config.electionTimeoutMinMs) : "120"
+  );
+  const [consElectionMaxMs, setConsElectionMaxMs] = useState<string>(
+    firstRaft?.kind === "raft_node" ? String(firstRaft.config.electionTimeoutMaxMs) : "220"
+  );
+  const [consDiskFlushMs, setConsDiskFlushMs] = useState<string>(
+    firstRaft?.kind === "raft_node" ? String(firstRaft.config.diskFlushLatencyMs) : "1"
+  );
 
   const [topoAction, setTopoAction] = useState<
     "ADD_APP_SERVER" | "ADD_REPLICA" | "ADD_MESSAGE_QUEUE" | "ADD_LINK" | "REMOVE_NODE" | "REMOVE_LINK"
@@ -463,6 +487,19 @@ function ForkMutateDialogForm({
     } else {
       setIdemConfigDraft(createDefaultIdempotencyCache());
     }
+  };
+
+  const handleSelectConsensusTarget = (nodeId: string) => {
+    setRaftMutTargetId(nodeId);
+    const n = raftNodes.find((c) => c.id === nodeId);
+    if (!n || n.kind !== "raft_node") return;
+    setConsReadConsistency(
+      n.config.readConsistency === "STALE_LOCAL_READ" ? "STALE_LOCAL_READ" : "READ_AS_LOG_ENTRY"
+    );
+    setConsHeartbeatMs(String(n.config.heartbeatIntervalMs));
+    setConsElectionMinMs(String(n.config.electionTimeoutMinMs));
+    setConsElectionMaxMs(String(n.config.electionTimeoutMaxMs));
+    setConsDiskFlushMs(String(n.config.diskFlushLatencyMs));
   };
 
   const handleClose = onClose;
@@ -747,6 +784,44 @@ function ForkMutateDialogForm({
         break;
       }
 
+      case "consensus_config": {
+        const target = raftNodes.find((n) => n.id === raftMutTargetId) ?? raftNodes[0];
+        if (!target) {
+          setLocalError("No Raft consensus node found in experiment.");
+          return;
+        }
+        const hb = Number(consHeartbeatMs);
+        const eMin = Number(consElectionMinMs);
+        const eMax = Number(consElectionMaxMs);
+        const disk = Number(consDiskFlushMs);
+        if (
+          !Number.isFinite(hb) ||
+          hb <= 0 ||
+          !Number.isFinite(eMin) ||
+          eMin <= hb ||
+          !Number.isFinite(eMax) ||
+          eMax <= eMin ||
+          !Number.isFinite(disk) ||
+          disk < 0
+        ) {
+          setLocalError(
+            "Consensus timings must satisfy 0 < heartbeat < electionMin < electionMax and diskFlush >= 0."
+          );
+          return;
+        }
+        mut = {
+          kind: "UPDATE_CONSENSUS_CONFIG",
+          targetId: target.id,
+          applyToCluster: consApplyToCluster,
+          readConsistency: consReadConsistency,
+          heartbeatIntervalMs: hb,
+          electionTimeoutMinMs: eMin,
+          electionTimeoutMaxMs: eMax,
+          diskFlushLatencyMs: disk
+        };
+        break;
+      }
+
       case "future_fault_add": {
         const atMs = Number(faultAtMs);
         const resolvedTargetId = resolvedFutureFaultTargetId;
@@ -886,9 +961,27 @@ function ForkMutateDialogForm({
           mut = { kind: "ADD_LINK", link: created };
         } else if (topoAction === "REMOVE_NODE") {
           if (!topoTargetId) return;
+          const targetNode = effectiveExperiment.nodes.find((n) => n.id === topoTargetId);
+          if (targetNode?.kind === "raft_node") {
+            setLocalError(
+              "DYNAMIC_MEMBERSHIP_OUT_OF_SCOPE: Fixed-membership Raft nodes cannot be dynamically removed; use fault injection instead."
+            );
+            return;
+          }
           mut = { kind: "REMOVE_NODE", targetId: topoTargetId };
         } else {
           if (!selectedLinkId) return;
+          const targetLink = effectiveExperiment.links.find((l) => l.id === selectedLinkId);
+          if (targetLink) {
+            const srcNode = effectiveExperiment.nodes.find((n) => n.id === targetLink.sourceId);
+            const tgtNode = effectiveExperiment.nodes.find((n) => n.id === targetLink.targetId);
+            if (srcNode?.kind === "raft_node" && tgtNode?.kind === "raft_node") {
+              setLocalError(
+                "DYNAMIC_MEMBERSHIP_OUT_OF_SCOPE: Consensus peer links cannot be removed; use LINK_DISCONNECT faults instead."
+              );
+              return;
+            }
+          }
           mut = { kind: "REMOVE_LINK", targetId: selectedLinkId };
         }
         break;
@@ -984,6 +1077,9 @@ function ForkMutateDialogForm({
               )}
               {idempotencyNodes.length > 0 && (
                 <option value="idempotency_policy">Update Write Idempotency Cache</option>
+              )}
+              {raftNodes.length > 0 && (
+                <option value="consensus_config">Update Raft Consensus Config</option>
               )}
               <option value="future_fault_add">Add Future Fault (t &gt;= fork)</option>
               <option value="future_fault_remove">Remove Un-fired Future Fault</option>
@@ -1658,6 +1754,110 @@ function ForkMutateDialogForm({
                   if (next) setIdemConfigDraft(next);
                 }}
               />
+            </div>
+          )}
+
+          {category === "consensus_config" && (
+            <div className="divergence-grid">
+              <div className="form-row">
+                <label htmlFor="mut-cons-target" className="form-label">
+                  Raft Node Target
+                </label>
+                <select
+                  id="mut-cons-target"
+                  className="select-field mono"
+                  value={raftMutTargetId}
+                  onChange={(e) => handleSelectConsensusTarget(e.target.value)}
+                >
+                  {raftNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.id} ({n.kind === "raft_node" ? n.config.clusterId : ""})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-cons-read" className="form-label">
+                  Read Consistency Policy
+                </label>
+                <select
+                  id="mut-cons-read"
+                  className="select-field mono"
+                  value={consReadConsistency}
+                  onChange={(e) =>
+                    setConsReadConsistency(e.target.value as "READ_AS_LOG_ENTRY" | "STALE_LOCAL_READ")
+                  }
+                >
+                  <option value="READ_AS_LOG_ENTRY">READ_AS_LOG_ENTRY</option>
+                  <option value="STALE_LOCAL_READ">STALE_LOCAL_READ</option>
+                </select>
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-cons-hb" className="form-label">
+                  Heartbeat Interval (ms)
+                </label>
+                <input
+                  id="mut-cons-hb"
+                  type="number"
+                  min={1}
+                  step="any"
+                  className="input-field mono"
+                  value={consHeartbeatMs}
+                  onChange={(e) => setConsHeartbeatMs(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-cons-emin" className="form-label">
+                  Election Min (ms)
+                </label>
+                <input
+                  id="mut-cons-emin"
+                  type="number"
+                  min={1}
+                  step="any"
+                  className="input-field mono"
+                  value={consElectionMinMs}
+                  onChange={(e) => setConsElectionMinMs(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-cons-emax" className="form-label">
+                  Election Max (ms)
+                </label>
+                <input
+                  id="mut-cons-emax"
+                  type="number"
+                  min={1}
+                  step="any"
+                  className="input-field mono"
+                  value={consElectionMaxMs}
+                  onChange={(e) => setConsElectionMaxMs(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-cons-disk" className="form-label">
+                  Disk Flush Latency (ms)
+                </label>
+                <input
+                  id="mut-cons-disk"
+                  type="number"
+                  min={0}
+                  step="any"
+                  className="input-field mono"
+                  value={consDiskFlushMs}
+                  onChange={(e) => setConsDiskFlushMs(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={consApplyToCluster}
+                    onChange={(e) => setConsApplyToCluster(e.target.checked)}
+                  />
+                  Apply to all cluster members cleanly
+                </label>
+              </div>
             </div>
           )}
 

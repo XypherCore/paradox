@@ -2,6 +2,7 @@ import { memo } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { NodeTelemetrySnapshot } from "@paradox/components";
 import type { ExperimentNode } from "@paradox/schema";
+import type { ConsensusNodeDetailSnapshot } from "../../types/worker-protocol.js";
 
 export interface InfraNodeData extends Record<string, unknown> {
   readonly nodeDef: ExperimentNode;
@@ -10,6 +11,7 @@ export interface InfraNodeData extends Record<string, unknown> {
   readonly isMutated?: boolean;
   readonly replicaLagEntries?: number;
   readonly hasConsistencyViolation?: boolean;
+  readonly consensusDetail?: ConsensusNodeDetailSnapshot;
 }
 
 export type InfraFlowNode = Node<InfraNodeData, "infraNode">;
@@ -50,7 +52,8 @@ function boolExtra(extra: Readonly<Record<string, unknown>> | undefined, key: st
 }
 
 export const InfrastructureNode = memo(function InfrastructureNode({ data, selected }: NodeProps<InfraFlowNode>) {
-  const { nodeDef, telemetry, hasErrorIssue, isMutated, replicaLagEntries, hasConsistencyViolation } = data;
+  const { nodeDef, telemetry, hasErrorIssue, isMutated, replicaLagEntries, hasConsistencyViolation, consensusDetail } =
+    data;
   const availability = telemetry?.availability ?? "HEALTHY";
   const isCrashed = availability === "CRASHED";
   const activeSlots = telemetry?.activeSlots ?? 0;
@@ -97,6 +100,18 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
     strExtra(extra, "durabilityMode") ??
     (nodeDef.kind === "message_queue" ? nodeDef.config.durabilityMode : null);
 
+  const raftRole =
+    consensusDetail?.role ??
+    strExtra(extra, "role") ??
+    (nodeDef.kind === "raft_node" ? "FOLLOWER" : null);
+  const raftTerm = consensusDetail?.currentTerm ?? numExtra(extra, "currentTerm") ?? 0;
+  const raftVotedFor =
+    consensusDetail !== undefined ? consensusDetail.votedFor : strExtra(extra, "votedFor");
+  const raftCommitIndex = consensusDetail?.commitIndex ?? numExtra(extra, "commitIndex") ?? 0;
+  const raftLastApplied = consensusDetail?.lastApplied ?? numExtra(extra, "lastApplied") ?? 0;
+  const raftLogLen = consensusDetail?.durableLogLength ?? numExtra(extra, "durableLogLength") ?? 0;
+  const raftHalted = consensusDetail?.haltedByDiskFailure ?? false;
+
   const breakerState = strExtra(extra, "circuitBreakerState");
   const rateLimiterRejected = numExtra(extra, "rateLimiterRejected");
   const clockOffsetMs = numExtra(extra, "clockOffsetMs");
@@ -105,7 +120,7 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
   const hasDiskFailure = diskFailureMode !== null && diskFailureMode !== "NONE";
   const hasClockSkew = clockOffsetMs !== null && Math.abs(clockOffsetMs) >= 0.01;
   const hasResilienceAlert =
-    breakerState === "OPEN" || hasDiskFailure || mqBackpressure;
+    breakerState === "OPEN" || hasDiskFailure || mqBackpressure || raftHalted;
   if (!isCrashed && !hasConsistencyViolation && hasResilienceAlert) {
     cardClass += " rf-infra-node-repl-alert";
   }
@@ -115,7 +130,9 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
     hasClockSkew ||
     hasDiskFailure ||
     diskSlowActive ||
-    mqBackpressure;
+    mqBackpressure ||
+    raftHalted ||
+    (nodeDef.kind === "raft_node" && consensusDetail !== undefined);
 
   return (
     <div className={cardClass}>
@@ -136,12 +153,17 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
         {nodeDef.kind === "replicated_primary" && primaryMode ? ` · ${primaryMode}` : ""}
         {nodeDef.kind === "replicated_replica" && replicaConsistency ? ` · ${replicaConsistency}` : ""}
         {nodeDef.kind === "message_queue" && mqGuarantee ? ` · ${mqGuarantee}` : ""}
+        {nodeDef.kind === "raft_node" && raftRole ? ` · ${raftRole} · T${String(raftTerm)}` : ""}
       </div>
 
       <div className="rf-infra-node-metrics mono">
         <span>
-          {nodeDef.kind === "message_queue" ? "InFlight" : "Slots"}: {activeSlots}/
-          {maxSlots > 0 ? maxSlots : "-"}
+          {nodeDef.kind === "message_queue"
+            ? "InFlight"
+            : nodeDef.kind === "raft_node"
+              ? "Persist"
+              : "Slots"}
+          : {activeSlots}/{maxSlots > 0 ? maxSlots : "-"}
         </span>
         <span>
           {nodeDef.kind === "message_queue" ? "Depth" : "Queue"}: {queueDepth}/
@@ -182,8 +204,32 @@ export const InfrastructureNode = memo(function InfrastructureNode({ data, selec
         </div>
       )}
 
+      {nodeDef.kind === "raft_node" && (
+        <div className="rf-infra-node-repl mono">
+          <span>vote:{raftVotedFor ?? "-"}</span>
+          <span>
+            C:{raftCommitIndex}/A:{raftLastApplied}/L:{raftLogLen}
+          </span>
+        </div>
+      )}
+
       {hasAnyResiliencePill && (
         <div className="rf-infra-node-pills mono">
+          {nodeDef.kind === "raft_node" && consensusDetail && (
+            <span
+              className={
+                raftRole === "LEADER"
+                  ? "badge badge-running badge-pill-sm"
+                  : raftRole === "CANDIDATE"
+                    ? "badge badge-warn badge-pill-sm"
+                    : "badge badge-pill-sm"
+              }
+            >
+              Links:{consensusDetail.reachablePeerIds.length + 1}/{consensusDetail.clusterNodeIds.length} (Q:
+              {consensusDetail.quorumSize})
+            </span>
+          )}
+          {raftHalted && <span className="badge badge-error badge-pill-sm">HALTED</span>}
           {breakerState !== null && (
             <span
               className={

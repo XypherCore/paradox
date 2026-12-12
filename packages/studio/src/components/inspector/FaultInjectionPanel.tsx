@@ -31,7 +31,8 @@ function isStorageTargetKind(kind: string | undefined): boolean {
     kind === "database" ||
     kind === "replicated_primary" ||
     kind === "replicated_replica" ||
-    kind === "message_queue"
+    kind === "message_queue" ||
+    kind === "raft_node"
   );
 }
 

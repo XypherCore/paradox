@@ -45,6 +45,11 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
     kind: "message_queue",
     title: "Message Queue",
     description: "Bounded FIFO broker supporting AT_MOST_ONCE / AT_LEAST_ONCE delivery, ack leases, DLQ & backpressure."
+  },
+  {
+    kind: "raft_node",
+    title: "Raft Node",
+    description: "Fixed-membership Figure 2 consensus member with DURABLE_ATOMIC_FSYNC log and randomized elections."
   }
 ] as const;
 
@@ -65,6 +70,7 @@ export function LeftSidebar() {
 
   const setLeftSidebarTab = useStudioStore((s) => s.setLeftSidebarTab);
   const addNode = useStudioStore((s) => s.addNode);
+  const addRaftCluster = useStudioStore((s) => s.addRaftCluster);
   const loadReferenceLab = useStudioStore((s) => s.loadReferenceLab);
   const refreshSavedExperiments = useStudioStore((s) => s.refreshSavedExperiments);
   const loadSavedExperiment = useStudioStore((s) => s.loadSavedExperiment);
@@ -199,6 +205,29 @@ export function LeftSidebar() {
                 </button>
               ))}
             </div>
+
+            {isTrunkEditable && (
+              <div className="item-actions mt-8" role="group" aria-label="Quick fixed Raft cluster templates">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    addRaftCluster(3);
+                  }}
+                >
+                  + 3-Node Raft Cluster
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    addRaftCluster(5);
+                  }}
+                >
+                  + 5-Node Raft Cluster
+                </button>
+              </div>
+            )}
 
             {!isTrunkEditable && (
               <p className="item-card-meta mt-8">

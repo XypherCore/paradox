@@ -17,7 +17,13 @@ describe("@paradox/protocols package surface & documentation contracts", () => {
     expect(REPLICATION_MONITOR_ID).toBe("__paradox_repl_monitor__");
 
     const kinds = PROTOCOL_MODEL_DOCS.map((d) => d.kind).sort();
-    expect(kinds).toEqual(["consistency_models", "replicated_primary", "replicated_replica"]);
+    expect(kinds).toEqual([
+      "consistency_models",
+      "raft_consensus",
+      "raft_node",
+      "replicated_primary",
+      "replicated_replica"
+    ]);
 
     for (const doc of PROTOCOL_MODEL_DOCS) {
       expect(doc.title.length).toBeGreaterThan(5);

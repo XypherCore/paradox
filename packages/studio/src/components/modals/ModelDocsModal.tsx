@@ -101,7 +101,7 @@ export function ModelDocsModal() {
     <dialog ref={dialogRef} className="paradox-dialog" aria-labelledby="model-docs-title" onClose={handleClose}>
       <div className="dialog-header">
         <h1 id="model-docs-title" className="dialog-title">
-          PARADOX Simulation Model Boundaries (v0.4.0 — Resilience)
+          PARADOX Simulation Model Boundaries (v0.5.0 — Consensus)
         </h1>
         <button type="button" className="btn btn-sm" autoFocus onClick={closeModelDocs}>
           Close
@@ -113,9 +113,10 @@ export function ModelDocsModal() {
           PARADOX models discrete-event request concurrency, bounded FIFO message queues (AT_MOST_ONCE /
           AT_LEAST_ONCE), directional network channels, retry/backoff/budget limits, generation-aware circuit
           breakers, exact-remainder token buckets, write idempotency caches, component-local clock skew &amp; disk
-          I/O faults, deterministic checkpoints, isolated branch mutations, and fixed-primary single-leader
-          replication. Consensus failover / Raft / Paxos (v0.5.0) and unverified EXACTLY_ONCE claims remain
-          intentionally excluded.
+          I/O faults, deterministic checkpoints, isolated branch mutations, fixed-primary replication, and fixed-membership
+          Figure 2/8 Raft consensus (DURABLE_ATOMIC_FSYNC, READ_AS_LOG_ENTRY, STALE_LOCAL_READ). Dynamic cluster
+          membership, log compaction snapshots, ReadIndex, clock-based leases, Byzantine faults, and unverified
+          EXACTLY_ONCE claims remain excluded.
         </p>
 
         <div className="item-actions" role="group" aria-label="Filter component model docs">

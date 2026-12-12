@@ -11,14 +11,17 @@ import type { LinkTelemetrySnapshot, NodeTelemetrySnapshot } from "@paradox/comp
 import { asSimTimeUs, type RecordedCommand, type RunStatus, type SimTimeUs } from "@paradox/core";
 import type { LiveFaultInput } from "@paradox/faults";
 import { LAB_HEALTHY_THREE_TIER, getReferenceLabById } from "@paradox/labs";
-import type { MetricsSnapshot, ResilienceSummaryView } from "@paradox/metrics";
+import type { ConsensusSummaryView, MetricsSnapshot, ResilienceSummaryView } from "@paradox/metrics";
 import type { ReplicationConsistencySummary } from "@paradox/protocols";
 import {
+  CONSENSUS_ENGINE_COMPATIBILITY,
   EXPERIMENT_SCHEMA_VERSION_1_1,
   EXPERIMENT_SCHEMA_VERSION_1_2,
+  EXPERIMENT_SCHEMA_VERSION_1_3,
   REPLICATION_ENGINE_COMPATIBILITY,
   RESILIENCE_ENGINE_COMPATIBILITY,
   assessExperimentEngineCompatibility,
+  hasConsensusFeatures,
   hasReplicationFeatures,
   hasResilienceFeatures,
   validateExperiment,
@@ -39,6 +42,9 @@ import {
 } from "../storage/indexeddb.js";
 import type {
   CheckpointSummary,
+  ConsensusClusterReportView,
+  ConsensusNodeDetailSnapshot,
+  ConsensusTelemetryPoint,
   FaultTimelineMarker,
   PlaybackSpeed,
   ReplicationNodeDetailSnapshot,
@@ -87,6 +93,10 @@ export interface StudioStoreState {
   readonly resilienceSummary: ResilienceSummaryView | null;
   readonly resilienceTimeSeries: readonly ResilienceTelemetryPoint[];
   readonly resilienceNodeDetails: Readonly<Record<string, ResilienceNodeDetailSnapshot>>;
+  readonly consensusSummary: ConsensusSummaryView | null;
+  readonly consensusTimeSeries: readonly ConsensusTelemetryPoint[];
+  readonly consensusNodeDetails: Readonly<Record<string, ConsensusNodeDetailSnapshot>>;
+  readonly consensusClusters: readonly ConsensusClusterReportView[];
   readonly faultMarkers: readonly FaultTimelineMarker[];
   readonly canonicalStateHash: string | undefined;
   readonly workerError: WorkerErrorInfo | null;
@@ -142,6 +152,7 @@ export interface StudioStoreState {
     kind: ExperimentNode["kind"],
     position?: { readonly x: number; readonly y: number }
   ) => StructuralMutationResult;
+  readonly addRaftCluster: (count: 3 | 5) => StructuralMutationResult;
   readonly updateNode: (
     nodeId: string,
     updater: (node: ExperimentNode) => ExperimentNode
@@ -301,7 +312,18 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
     }
     const mutatedDraft = mutator(cloneExperimentDefinition(state.draftExperiment));
     const compat = assessExperimentEngineCompatibility(mutatedDraft);
+    const needsConsensusUpgrade =
+      hasConsensusFeatures(mutatedDraft) &&
+      (mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_3 ||
+        compat.legacyGenesisRange ||
+        !compat.compatible ||
+        assessExperimentEngineCompatibility(mutatedDraft, "0.4.0").compatible ||
+        assessExperimentEngineCompatibility(mutatedDraft, "0.3.0").compatible ||
+        assessExperimentEngineCompatibility(mutatedDraft, "0.2.0").compatible ||
+        assessExperimentEngineCompatibility(mutatedDraft, "0.1.0").compatible);
     const needsResilienceUpgrade =
+      !needsConsensusUpgrade &&
+      mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_3 &&
       hasResilienceFeatures(mutatedDraft) &&
       (mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2 ||
         compat.legacyGenesisRange ||
@@ -310,28 +332,40 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
         assessExperimentEngineCompatibility(mutatedDraft, "0.2.0").compatible ||
         assessExperimentEngineCompatibility(mutatedDraft, "0.1.0").compatible);
     const needsReplicationUpgrade =
+      !needsConsensusUpgrade &&
       !needsResilienceUpgrade &&
-      hasReplicationFeatures(mutatedDraft) &&
+      mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_3 &&
       mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2 &&
+      hasReplicationFeatures(mutatedDraft) &&
       (mutatedDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1 ||
         compat.legacyGenesisRange ||
         !compat.compatible ||
         assessExperimentEngineCompatibility(mutatedDraft, "0.2.0").compatible ||
         assessExperimentEngineCompatibility(mutatedDraft, "0.1.0").compatible);
 
-    const nextDraft = needsResilienceUpgrade
+    const nextDraft = needsConsensusUpgrade
       ? {
           ...mutatedDraft,
-          schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_2,
-          engineCompatibility: RESILIENCE_ENGINE_COMPATIBILITY
+          schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_3,
+          engineCompatibility: CONSENSUS_ENGINE_COMPATIBILITY,
+          termination: {
+            ...mutatedDraft.termination,
+            maxVirtualTimeMs: mutatedDraft.termination.maxVirtualTimeMs ?? 5_000
+          }
         }
-      : needsReplicationUpgrade
+      : needsResilienceUpgrade
         ? {
             ...mutatedDraft,
-            schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_1,
-            engineCompatibility: REPLICATION_ENGINE_COMPATIBILITY
+            schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_2,
+            engineCompatibility: RESILIENCE_ENGINE_COMPATIBILITY
           }
-        : mutatedDraft;
+        : needsReplicationUpgrade
+          ? {
+              ...mutatedDraft,
+              schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_1,
+              engineCompatibility: REPLICATION_ENGINE_COMPATIBILITY
+            }
+          : mutatedDraft;
     const nextValidation = validateExperiment(nextDraft);
     clientInitializedForCurrentDraft = false;
     api.setState({
@@ -364,6 +398,10 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
     resilienceSummary: null,
     resilienceTimeSeries: [],
     resilienceNodeDetails: {},
+    consensusSummary: null,
+    consensusTimeSeries: [],
+    consensusNodeDetails: {},
+    consensusClusters: [],
     faultMarkers: [],
     canonicalStateHash: undefined,
     workerError: null,
@@ -466,6 +504,73 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
       return res;
     },
 
+    addRaftCluster: (count) => {
+      let firstCreatedId: string | null = null;
+      const res = applyDraft((draft) => {
+        const existingIds = new Set(draft.nodes.map((n) => n.id));
+        const existingClusterIds = new Set(
+          draft.nodes.filter((n) => n.kind === "raft_node").map((n) => n.config.clusterId)
+        );
+        let cNum = 1;
+        while (existingClusterIds.has(`raft-cluster-${String(cNum)}`)) {
+          cNum += 1;
+        }
+        const clusterId = `raft-cluster-${String(cNum)}`;
+        const clusterNodeIds: string[] = [];
+        let nodeNum = 1;
+        while (clusterNodeIds.length < count) {
+          const candidateId = `raft-${String(nodeNum)}`;
+          nodeNum += 1;
+          if (!existingIds.has(candidateId)) {
+            existingIds.add(candidateId);
+            clusterNodeIds.push(candidateId);
+          }
+        }
+        firstCreatedId = clusterNodeIds[0] ?? null;
+
+        const baseOffsetY = 70 + existingClusterIds.size * 380;
+        const newNodes: ExperimentNode[] = clusterNodeIds.map((id, idx) => ({
+          id,
+          kind: "raft_node",
+          label: `Raft ${id.replace("raft-", "#")}`,
+          position: {
+            x: 480 + (idx % 2) * 210,
+            y: baseOffsetY + Math.floor(idx / 2) * 145
+          },
+          config: {
+            clusterId,
+            clusterNodeIds,
+            storageMode: "DURABLE_ATOMIC_FSYNC",
+            readConsistency: "READ_AS_LOG_ENTRY",
+            heartbeatIntervalMs: 25,
+            electionTimeoutMinMs: 120,
+            electionTimeoutMaxMs: 220,
+            diskFlushLatencyMs: 1
+          }
+        }));
+
+        const nextLinks = [...draft.links];
+        for (let i = 0; i < clusterNodeIds.length; i++) {
+          for (let j = i + 1; j < clusterNodeIds.length; j++) {
+            const created = createDefaultLink(clusterNodeIds[i]!, clusterNodeIds[j]!, nextLinks);
+            if (created) {
+              nextLinks.push(created);
+            }
+          }
+        }
+
+        return {
+          ...draft,
+          nodes: [...draft.nodes, ...newNodes],
+          links: nextLinks
+        };
+      });
+      if (res.ok && firstCreatedId) {
+        set({ selectedNodeId: firstCreatedId, selectedLinkId: null });
+      }
+      return res;
+    },
+
     updateNode: (nodeId, updater) =>
       applyDraft((draft) => ({
         ...draft,
@@ -499,10 +604,12 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
             }
             if (n.kind === "app_server") {
               const filteredReads = n.config.downstreamReadTargets?.filter((id) => id !== nodeId);
+              const filteredConsensus = n.config.downstreamConsensusTargets?.filter((id) => id !== nodeId);
               const {
                 downstreamTargetId: oldTarget,
                 downstreamWriteTargetId: oldWrite,
                 downstreamReadTargets: _oldReads,
+                downstreamConsensusTargets: _oldConsensus,
                 ...restCfg
               } = n.config;
               return {
@@ -511,7 +618,21 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
                   ...restCfg,
                   ...(oldTarget && oldTarget !== nodeId ? { downstreamTargetId: oldTarget } : {}),
                   ...(oldWrite && oldWrite !== nodeId ? { downstreamWriteTargetId: oldWrite } : {}),
-                  ...(filteredReads && filteredReads.length > 0 ? { downstreamReadTargets: filteredReads } : {})
+                  ...(filteredReads && filteredReads.length > 0 ? { downstreamReadTargets: filteredReads } : {}),
+                  ...(filteredConsensus && filteredConsensus.length > 0
+                    ? { downstreamConsensusTargets: filteredConsensus }
+                    : {})
+                }
+              };
+            }
+            if (n.kind === "client" && n.config.consensusPeerIds?.includes(nodeId)) {
+              const filteredPeers = n.config.consensusPeerIds.filter((id) => id !== nodeId);
+              const { consensusPeerIds: _oldPeers, ...restCfg } = n.config;
+              return {
+                ...n,
+                config: {
+                  ...restCfg,
+                  ...(filteredPeers.length > 0 ? { consensusPeerIds: filteredPeers } : {})
                 }
               };
             }
@@ -623,6 +744,10 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
         resilienceSummary: null,
         resilienceTimeSeries: [],
         resilienceNodeDetails: {},
+        consensusSummary: null,
+        consensusTimeSeries: [],
+        consensusNodeDetails: {},
+        consensusClusters: [],
         faultMarkers: [],
         canonicalStateHash: undefined,
         workerError: null,
@@ -785,6 +910,10 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
             resilienceSummary: null,
             resilienceTimeSeries: [],
             resilienceNodeDetails: {},
+            consensusSummary: null,
+            consensusTimeSeries: [],
+            consensusNodeDetails: {},
+            consensusClusters: [],
             faultMarkers: [],
             canonicalStateHash: undefined,
             traceEvents: [],
@@ -1416,6 +1545,10 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
           resilienceSummary: snapshot.resilienceSummary ?? null,
           resilienceTimeSeries: snapshot.resilienceTimeSeries ?? [],
           resilienceNodeDetails: snapshot.resilienceNodeDetails ?? {},
+          consensusSummary: snapshot.consensusSummary ?? null,
+          consensusTimeSeries: snapshot.consensusTimeSeries ?? [],
+          consensusNodeDetails: snapshot.consensusNodeDetails ?? {},
+          consensusClusters: snapshot.consensusClusters ?? [],
           faultMarkers: snapshot.faultMarkers,
           canonicalStateHash: snapshot.canonicalStateHash,
           workerError: snapshot.error ?? null,
