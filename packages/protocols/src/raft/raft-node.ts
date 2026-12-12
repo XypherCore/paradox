@@ -158,13 +158,13 @@ export interface RaftNodeOptions {
   readonly invariantMonitor?: RaftInvariantMonitor | undefined;
 }
 
-interface DurableRaftState {
+export interface DurableRaftState {
   currentTerm: number;
   votedFor: string | null;
   log: RaftLogEntry[];
 }
 
-type PersistAction =
+export type PersistAction =
   | { readonly kind: "NONE" }
   | { readonly kind: "CANDIDATE_SELF_VOTE_AND_BROADCAST"; readonly tenureGen: number }
   | {
@@ -192,7 +192,7 @@ type PersistAction =
       readonly term: number;
     };
 
-interface PersistQueueItem {
+export interface PersistQueueItem {
   readonly persistId: string;
   readonly persistKind: "VOTE" | "TERM_FENCE" | "LOG_APPEND" | "LOG_TRUNCATE_APPEND";
   readonly term: number;
@@ -202,7 +202,7 @@ interface PersistQueueItem {
   readonly onDurableAction: PersistAction;
 }
 
-interface PendingOutboundRpc {
+export interface PendingOutboundRpc {
   readonly rpcId: string;
   readonly rpcSeq: number;
   readonly kind: "REQUEST_VOTE" | "APPEND_ENTRIES";
@@ -214,7 +214,7 @@ interface PendingOutboundRpc {
   readonly expectedMatchEnd: number;
 }
 
-interface PendingRaftClientOp {
+export interface PendingRaftClientOp {
   readonly logIndex: number;
   readonly term: number;
   readonly leaderTenureGen: number;
@@ -230,7 +230,7 @@ interface PendingRaftClientOp {
   readonly admittedAtUs: SimTimeUs;
 }
 
-interface RaftNodeSerializedSnapshot {
+export interface RaftNodeSerializedSnapshot {
   readonly availability: "HEALTHY" | "CRASHED";
   readonly role: RaftRole;
   readonly clusterId: string;
@@ -910,6 +910,7 @@ export class RaftNodeComponent implements SimulationComponent {
       (s.availability !== "HEALTHY" && s.availability !== "CRASHED") ||
       (s.role !== "FOLLOWER" && s.role !== "CANDIDATE" && s.role !== "LEADER") ||
       typeof s.clusterId !== "string" ||
+      s.clusterId !== this.clusterId ||
       typeof s.branchId !== "string" ||
       !Number.isSafeInteger(s.crashGeneration) ||
       !Number.isSafeInteger(s.persistGeneration) ||
@@ -962,29 +963,60 @@ export class RaftNodeComponent implements SimulationComponent {
     this.lastApplied = verified.lastApplied;
 
     this.kv.clear();
-    for (const [k, entry] of verified.kv) {
-      this.kv.set(k, { ...entry });
+    for (const pair of verified.kv as readonly unknown[]) {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || !pair[1] || typeof pair[1] !== "object") {
+        throw new ParadoxError("INVALID_STATE", `Malformed kv entry in RaftNode snapshot for "${this.id}"`);
+      }
+      this.kv.set(pair[0], { ...(pair[1] as VersionedKvEntry) });
     }
     this.pendingClientOps.clear();
-    for (const op of verified.pendingClientOps) {
-      this.pendingClientOps.set(op.logIndex, deepCloneJson(op));
+    for (const op of verified.pendingClientOps as readonly unknown[]) {
+      if (
+        !op ||
+        typeof op !== "object" ||
+        !Number.isSafeInteger((op as PendingRaftClientOp).logIndex) ||
+        typeof (op as PendingRaftClientOp).requestId !== "string" ||
+        typeof (op as PendingRaftClientOp).replyToNodeId !== "string"
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Malformed pendingClientOp in RaftNode snapshot for "${this.id}"`);
+      }
+      const typedOp = op as PendingRaftClientOp;
+      this.pendingClientOps.set(typedOp.logIndex, deepCloneJson(typedOp));
     }
 
     this.votersGrantedThisElection.clear();
     for (const v of verified.votersGrantedThisElection) {
+      if (typeof v !== "string") {
+        throw new ParadoxError("INVALID_STATE", `Malformed voter entry in RaftNode snapshot for "${this.id}"`);
+      }
       this.votersGrantedThisElection.add(v);
     }
     this.nextIndex.clear();
-    for (const [k, val] of verified.nextIndex) {
-      this.nextIndex.set(k, val);
+    for (const pair of verified.nextIndex as readonly unknown[]) {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || !Number.isSafeInteger(pair[1])) {
+        throw new ParadoxError("INVALID_STATE", `Malformed nextIndex tuple in RaftNode snapshot for "${this.id}"`);
+      }
+      this.nextIndex.set(pair[0], pair[1] as number);
     }
     this.matchIndex.clear();
-    for (const [k, val] of verified.matchIndex) {
-      this.matchIndex.set(k, val);
+    for (const pair of verified.matchIndex as readonly unknown[]) {
+      if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || !Number.isSafeInteger(pair[1])) {
+        throw new ParadoxError("INVALID_STATE", `Malformed matchIndex tuple in RaftNode snapshot for "${this.id}"`);
+      }
+      this.matchIndex.set(pair[0], pair[1] as number);
     }
     this.outboundRpcs.clear();
-    for (const rpc of verified.outboundRpcs) {
-      this.outboundRpcs.set(rpc.rpcId, { ...rpc });
+    for (const rpc of verified.outboundRpcs as readonly unknown[]) {
+      if (
+        !rpc ||
+        typeof rpc !== "object" ||
+        typeof (rpc as PendingOutboundRpc).rpcId !== "string" ||
+        typeof (rpc as PendingOutboundRpc).targetPeerId !== "string"
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Malformed outboundRpc in RaftNode snapshot for "${this.id}"`);
+      }
+      const typedRpc = rpc as PendingOutboundRpc;
+      this.outboundRpcs.set(typedRpc.rpcId, { ...typedRpc });
     }
 
     this.inFlightPersist = verified.inFlightPersist ? deepCloneJson(verified.inFlightPersist) : null;
@@ -3155,9 +3187,11 @@ export function extractConsensusSummaryView(
   let stalePersistencesIgnored = 0;
   let diskIoErrors = 0;
 
+  const clusterBranchPairs: Array<readonly [string, string]> = [];
   for (const node of nodes) {
     nodeCount += 1;
     clusters.add(node.getClusterId());
+    clusterBranchPairs.push([node.getClusterId(), node.getBranchId()]);
     const t = node.getTelemetry();
     const extra = t.extra ?? {};
     const term = typeof extra.currentTerm === "number" ? extra.currentTerm : 0;
@@ -3183,7 +3217,7 @@ export function extractConsensusSummaryView(
     diskIoErrors += typeof extra.diskIoErrors === "number" ? extra.diskIoErrors : 0;
   }
 
-  const report = invariantMonitor?.getReport();
+  const report = invariantMonitor?.summarizeLedgers(clusterBranchPairs);
   return {
     clusterCount: clusters.size,
     nodeCount,

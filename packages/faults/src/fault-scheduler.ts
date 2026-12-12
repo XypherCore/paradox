@@ -20,7 +20,7 @@ import {
 export const FAULT_SCHEDULER_ID = "__paradox_fault_scheduler__" as const;
 const FAULT_DISPATCH_EVENT = "paradox.fault_scheduler.dispatch" as const;
 
-interface FaultSchedulerSnapshot {
+export interface FaultSchedulerSnapshot {
   appliedFaults: number;
   faults: readonly ScheduledFault[];
   scheduledDispatchIds: readonly (readonly [string, string])[];

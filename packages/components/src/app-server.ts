@@ -80,7 +80,7 @@ export interface ApplicationServerOptions {
   readonly metricsSink?: SimulationMetricsSink | undefined;
 }
 
-interface ActiveWorkerSlot {
+export interface ActiveWorkerSlot {
   slotKey?: string | undefined;
   requestId: string;
   phase: "LOCAL_WORK" | "AWAITING_DB";
@@ -99,7 +99,7 @@ interface ActiveWorkerSlot {
   consensusRedirectCount?: number | undefined;
 }
 
-interface AppServerSerializedSnapshot {
+export interface AppServerSerializedSnapshot {
   availability: "HEALTHY" | "CRASHED";
   generation: number;
   activeSlots: ActiveWorkerSlot[];

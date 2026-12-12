@@ -63,7 +63,7 @@ export interface ReplicatedReplicaOptions {
   readonly resilienceMonitor?: ResilienceMonitor | undefined;
 }
 
-interface ActiveReplicaRead {
+export interface ActiveReplicaRead {
   opKey?: string | undefined;
   requestId: string;
   generation: number;
@@ -71,7 +71,7 @@ interface ActiveReplicaRead {
   envelope: NetworkEnvelope;
 }
 
-interface PendingConsistencyWaiter {
+export interface PendingConsistencyWaiter {
   requestId: string;
   generation: number;
   minEpoch: number;
@@ -80,7 +80,7 @@ interface PendingConsistencyWaiter {
   envelope: NetworkEnvelope;
 }
 
-interface ReplicaSerializedSnapshot {
+export interface ReplicaSerializedSnapshot {
   availability: "HEALTHY" | "CRASHED";
   generation: number;
   knownPrimaryEpoch: number;

@@ -17,7 +17,7 @@ import {
 
 export const REPLICATION_MONITOR_ID = "__paradox_repl_monitor__" as const;
 
-interface TrackedWriteRecord {
+export interface TrackedWriteRecord {
   id: string;
   key: string;
   value: string;
@@ -28,7 +28,7 @@ interface TrackedWriteRecord {
   lostOnCrash: boolean;
 }
 
-interface MonitorSerializedSnapshot {
+export interface MonitorSerializedSnapshot {
   primaryIds?: string[];
   latestByKey: Record<string, { value: string; epoch: number; lsn: number }>;
   writeRecords: TrackedWriteRecord[];

@@ -33,7 +33,8 @@ export {
 export {
   FAULT_SCHEDULER_ID,
   FaultSchedulerComponent,
-  scheduleCommandRestoreIfNeeded
+  scheduleCommandRestoreIfNeeded,
+  type FaultSchedulerSnapshot
 } from "./fault-scheduler.js";
 
 export const FAULTS_PACKAGE_INFO = {

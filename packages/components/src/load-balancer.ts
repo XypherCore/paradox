@@ -41,13 +41,13 @@ export interface LoadBalancerOptions {
   readonly metricsSink?: SimulationMetricsSink | undefined;
 }
 
-interface BackendHealthState {
+export interface BackendHealthState {
   status: "HEALTHY" | "UNHEALTHY";
   consecutiveFailures: number;
   consecutiveSuccesses: number;
 }
 
-interface ActiveRouteEntry {
+export interface ActiveRouteEntry {
   routeKey?: string | undefined;
   seq?: number | undefined;
   requestId: string;
@@ -56,13 +56,13 @@ interface ActiveRouteEntry {
   correlationTag?: string | undefined;
 }
 
-interface ActiveProbeEntry {
+export interface ActiveProbeEntry {
   probeId: string;
   targetId: string;
   timeoutEventId: string;
 }
 
-interface LoadBalancerSerializedSnapshot {
+export interface LoadBalancerSerializedSnapshot {
   availability: "HEALTHY" | "CRASHED";
   rrCursor: number;
   probeSeq: number;

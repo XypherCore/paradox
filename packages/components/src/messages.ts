@@ -324,13 +324,14 @@ export function sendOverLink(
       });
       return;
     }
-    throw new Error(
+    throw new ParadoxError(
+      "UNKNOWN_LINK",
       `No bidirectional link registered between "${envelope.sourceNodeId}" and "${envelope.targetNodeId}"`
     );
   }
   const comp = ctx.getComponent(linkId) as (NetworkTransmitter & { kind: string }) | undefined;
   if (!comp || typeof comp.transmit !== "function") {
-    throw new Error(`Link component "${linkId}" does not implement NetworkTransmitter`);
+    throw new ParadoxError("INVALID_STATE", `Link component "${linkId}" does not implement NetworkTransmitter`);
   }
   comp.transmit(envelope, ctx);
 }

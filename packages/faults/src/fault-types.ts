@@ -1,4 +1,4 @@
-import type { ExternalCommandAction, RecordedCommand } from "@paradox/core";
+import { ParadoxError, type ExternalCommandAction, type RecordedCommand } from "@paradox/core";
 
 export type FaultDirection = "BOTH" | "FORWARD" | "REVERSE";
 
@@ -489,6 +489,6 @@ export function externalCommandToFaultPayload(command: RecordedCommand): FaultDi
         ...(typeof params.durationMs === "number" ? { durationMs: params.durationMs } : {})
       };
     default:
-      throw new Error(`Unsupported fault command kind: ${kind}`);
+      throw new ParadoxError("INVALID_EXPERIMENT_SCHEMA", `Unsupported fault command kind: ${kind}`);
   }
 }
