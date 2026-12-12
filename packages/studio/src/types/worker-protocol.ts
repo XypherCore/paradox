@@ -12,8 +12,13 @@ import type {
 import type { InFlightMessageTelemetry, LinkTelemetrySnapshot, NodeTelemetrySnapshot } from "@paradox/components";
 import type { ParadoxErrorCode, RecordedCommand, RunStatus, SimTimeUs } from "@paradox/core";
 import type { LiveFaultInput } from "@paradox/faults";
-import type { MetricsSnapshot, ResilienceSummaryView } from "@paradox/metrics";
-import type { ReplicationConsistencySummary, VersionedKvEntry } from "@paradox/protocols";
+import type { ConsensusSummaryView, MetricsSnapshot, ResilienceSummaryView } from "@paradox/metrics";
+import type {
+  ClusterInvariantReport,
+  RaftNodeInspectionSnapshot,
+  ReplicationConsistencySummary,
+  VersionedKvEntry
+} from "@paradox/protocols";
 import type { ExperimentDefinitionV1, ValidationIssue } from "@paradox/schema";
 import type { TraceEvent, TraceFilter } from "@paradox/trace";
 
@@ -182,6 +187,42 @@ export interface ResilienceNodeDetailSnapshot {
   readonly dlqPreview: readonly ResilienceDlqEntryPreview[];
 }
 
+export interface ConsensusTelemetryPoint {
+  readonly timestampUs: SimTimeUs;
+  readonly maxTermObserved: number;
+  readonly electionsStarted: number;
+  readonly electionWins: number;
+  readonly leaderCountCurrent: number;
+  readonly maxCommitIndex: number;
+  readonly maxLastApplied: number;
+  readonly committedEntriesTotal: number;
+  readonly appliedClientOpsTotal: number;
+  readonly diskIoErrors: number;
+  readonly invariantViolationsTotal: number;
+}
+
+export interface ConsensusNodeDetailSnapshot extends RaftNodeInspectionSnapshot {
+  readonly reachablePeerIds: readonly string[];
+}
+
+export interface ConsensusObservedLeaderEntry {
+  readonly nodeId: string;
+  readonly term: number;
+  readonly reachablePeersCount: number;
+  readonly clusterSize: number;
+  readonly quorumSize: number;
+  readonly staleRelativeToMaxTerm: boolean;
+}
+
+export interface ConsensusClusterReportView {
+  readonly clusterId: string;
+  readonly branchId: string;
+  readonly memberIds: readonly string[];
+  readonly quorumSize: number;
+  readonly observedLeaders: readonly ConsensusObservedLeaderEntry[];
+  readonly invariantReport: ClusterInvariantReport;
+}
+
 export interface SimulationTelemetrySnapshot {
   readonly runStatus: RunStatus;
   readonly virtualTimeUs: SimTimeUs;
@@ -197,6 +238,10 @@ export interface SimulationTelemetrySnapshot {
   readonly resilienceSummary?: ResilienceSummaryView | null | undefined;
   readonly resilienceTimeSeries?: readonly ResilienceTelemetryPoint[] | undefined;
   readonly resilienceNodeDetails?: Readonly<Record<string, ResilienceNodeDetailSnapshot>> | undefined;
+  readonly consensusSummary?: ConsensusSummaryView | null | undefined;
+  readonly consensusTimeSeries?: readonly ConsensusTelemetryPoint[] | undefined;
+  readonly consensusNodeDetails?: Readonly<Record<string, ConsensusNodeDetailSnapshot>> | undefined;
+  readonly consensusClusters?: readonly ConsensusClusterReportView[] | undefined;
   readonly faultMarkers: readonly FaultTimelineMarker[];
   readonly traceDelta: readonly TraceEvent[];
   readonly traceReset: boolean;

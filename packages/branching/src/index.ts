@@ -30,6 +30,7 @@ export {
   type BranchReplicationComparison,
   type BranchReplicationEntry,
   type BranchResilienceComparison,
+  type BranchConsensusComparison,
   type CompareBranchesInput,
   type ComparisonMetricSummary,
   type ComparisonObservationWindow,
@@ -50,6 +51,7 @@ export {
   deepFreeze,
   extractReplicationStats,
   extractResilienceStats,
+  extractConsensusStats,
   verifyAndRestoreSnapshotV2,
   type CaptureSnapshotV2Input,
   type CapturedSnapshotResult,
@@ -74,5 +76,5 @@ export {
 
 export const BRANCHING_PACKAGE_INFO = {
   packageName: "@paradox/branching",
-  version: "0.4.0"
+  version: "0.5.0"
 } as const;

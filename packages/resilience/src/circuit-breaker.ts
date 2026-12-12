@@ -430,12 +430,21 @@ export class CircuitBreaker {
       };
     }
 
-    const effectiveFailure =
-      !input.ok &&
-      !(input.failureReason === "RATE_LIMITED_429" && !this.config.countRateLimitAsFailure);
+    const isIgnoredRateLimit =
+      !input.ok && input.failureReason === "RATE_LIMITED_429" && !this.config.countRateLimitAsFailure;
+    const effectiveFailure = !input.ok && !isIgnoredRateLimit;
 
     if (this.state === "HALF_OPEN") {
       this.halfOpenInFlight = Math.max(0, this.halfOpenInFlight - 1);
+      if (isIgnoredRateLimit) {
+        return {
+          accepted: true,
+          staleIgnored: false,
+          permitGeneration: input.probeGeneration,
+          currentGeneration: this.generation,
+          currentState: this.state
+        };
+      }
       this.halfOpenCompleted += 1;
       if (effectiveFailure) {
         const trans = this.enterOpen(input.canonicalNowUs, input.localClock);
@@ -470,6 +479,15 @@ export class CircuitBreaker {
     }
 
     if (this.state === "CLOSED") {
+      if (isIgnoredRateLimit) {
+        return {
+          accepted: true,
+          staleIgnored: false,
+          permitGeneration: input.probeGeneration,
+          currentGeneration: this.generation,
+          currentState: this.state
+        };
+      }
       const val: 0 | 1 = effectiveFailure ? 1 : 0;
       if (this.ringCount < this.config.slidingWindowSize) {
         this.ringBuffer.push(val);

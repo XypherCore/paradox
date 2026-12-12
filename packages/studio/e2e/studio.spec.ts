@@ -1294,9 +1294,9 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await expect(page.locator("#mq-guarantee-select")).toBeVisible();
     await expect(page.locator("#mq-prod-ack-select")).toBeVisible();
 
-    // Open Model Docs straight from Message Queue node card & verify v0.4.0 resilience header/content
+    // Open Model Docs straight from Message Queue node card & verify v0.5.0 consensus model docs header & MQ content
     await page.locator("aside.zone-inspector").getByRole("button", { name: "Model Docs", exact: true }).click();
-    await expect(page.locator("#model-docs-title")).toContainText("v0.4.0 — Resilience");
+    await expect(page.locator("#model-docs-title")).toContainText("v0.5.0 — Consensus");
     await expect(page.getByRole("heading", { name: /Message Queue Broker/i })).toBeVisible();
     await page.getByRole("button", { name: "Close", exact: true }).click();
 
@@ -1519,6 +1519,297 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     );
 
     expect(externalRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("builds 3-node Raft cluster, imports Schema 1.3.0 consensus topology, renders grounded Consensus Inspector/Charts/Compare/ModelDocs offline", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    const externalRequests: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("request", (req) => {
+      const url = req.url();
+      if (
+        !url.startsWith("http://127.0.0.1:4173") &&
+        !url.startsWith("http://localhost:4173") &&
+        !url.startsWith("blob:") &&
+        !url.startsWith("data:")
+      ) {
+        externalRequests.push(url);
+      }
+    });
+
+    await page.goto("/");
+
+    // 1. Verify LeftSidebar IDLE cluster builder adds 3 Raft nodes cleanly
+    await page.getByRole("button", { name: "+ 3-Node Raft Cluster", exact: true }).click();
+    await expect(page.locator(".rf-infra-node", { hasText: "raft-1" })).toBeVisible();
+    await expect(page.locator(".rf-infra-node", { hasText: "raft-2" })).toBeVisible();
+    await expect(page.locator(".rf-infra-node", { hasText: "raft-3" })).toBeVisible();
+
+    // 2. Import a connected 3-node Schema 1.3.0 consensus experiment via Import/Export modal
+    const clusterNodeIds = ["raft-1", "raft-2", "raft-3"];
+    const e2eConsensusExp = {
+      schemaVersion: "1.3.0",
+      engineCompatibility: ">=0.5.0 <0.6.0",
+      metadata: {
+        id: "e2e-cons-1-3",
+        name: "E2E Schema 1.3 Consensus Workbench"
+      },
+      seed: "e2e-cons-seed",
+      termination: { maxVirtualTimeMs: 1_200, stopWhenIdle: false },
+      nodes: [
+        {
+          id: "client-1",
+          kind: "client",
+          label: "Client",
+          position: { x: 40, y: 180 },
+          config: {
+            targetId: "app-1",
+            arrivalPattern: "finite_batch",
+            rateRps: 50,
+            maxRequests: 32,
+            requestTimeoutMs: 700,
+            readRatio: 0.4,
+            keySpaceSize: 6
+          }
+        },
+        {
+          id: "app-1",
+          kind: "app_server",
+          label: "Gateway",
+          position: { x: 220, y: 180 },
+          config: {
+            serviceTimeMs: 2,
+            maxConcurrency: 16,
+            maxQueueDepth: 64,
+            downstreamTargetId: "raft-1",
+            downstreamConsensusTargets: clusterNodeIds,
+            downstreamTimeoutMs: 500,
+            raftReadConsistency: "READ_AS_LOG_ENTRY"
+          }
+        },
+        ...clusterNodeIds.map((id, idx) => ({
+          id,
+          kind: "raft_node",
+          label: `Raft ${String(idx + 1)}`,
+          position: { x: 460, y: 80 + idx * 120 },
+          config: {
+            clusterId: "e2e-cluster",
+            clusterNodeIds,
+            storageMode: "DURABLE_ATOMIC_FSYNC",
+            readConsistency: "READ_AS_LOG_ENTRY",
+            heartbeatIntervalMs: 15,
+            electionTimeoutMinMs: 70,
+            electionTimeoutMaxMs: 120,
+            diskFlushLatencyMs: 1
+          }
+        }))
+      ],
+      links: [
+        {
+          id: "l-c-a",
+          sourceId: "client-1",
+          targetId: "app-1",
+          forward: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        ...clusterNodeIds.map((id) => ({
+          id: `l-a-${id}`,
+          sourceId: "app-1",
+          targetId: id,
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        })),
+        {
+          id: "l-r1-r2",
+          sourceId: "raft-1",
+          targetId: "raft-2",
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        {
+          id: "l-r1-r3",
+          sourceId: "raft-1",
+          targetId: "raft-3",
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        {
+          id: "l-r2-r3",
+          sourceId: "raft-2",
+          targetId: "raft-3",
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        }
+      ],
+      faults: [],
+      recordedCommands: []
+    };
+
+    await page.getByRole("button", { name: "Import / Export" }).click();
+    await page.locator("#import-json-textarea").fill(JSON.stringify(e2eConsensusExp));
+    await page.getByRole("button", { name: "Validate & Load Experiment" }).click();
+    await expect(page.locator("#exp-name-input")).toHaveValue("E2E Schema 1.3 Consensus Workbench");
+
+    // 3. Run with periodic checkpoint and verify Consensus Monitor, Observed Leaders, Bounded Log Inspector & SVG Charts
+    await page.locator("#auto-checkpoint-select").selectOption("INTERVAL_1000MS");
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await page.locator("#auto-checkpoint-select").selectOption("OFF");
+
+    await page
+      .locator(".rf-infra-node")
+      .filter({ has: page.locator(".rf-infra-node-label", { hasText: /^Raft 1$/ }) })
+      .click();
+    await page.getByRole("tab", { name: "Live State", exact: true }).click();
+    await expect(page.getByTestId("consensus-monitor-card")).toBeVisible();
+    await expect(page.getByTestId("consensus-monitor-card")).toContainText("5 SAFETY PASSING");
+    await expect(page.getByTestId("consensus-observed-leader-row")).toHaveCount(1);
+    await expect(page.getByTestId("consensus-node-inspection-card")).toBeVisible();
+    await expect(page.getByTestId("consensus-node-inspection-card")).toContainText("Durable Replicated Log");
+
+    await page.getByRole("tab", { name: "Metrics & Timeline" }).click();
+    await expect(page.locator("figure.chart-card", { hasText: "Consensus Term & Elections" })).toBeVisible();
+    await expect(page.locator("figure.chart-card", { hasText: "Raft Log Commit vs Applied" })).toBeVisible();
+
+    // 4. Verify Model Docs v0.5.0 consensus docs
+    await page.getByRole("banner").getByRole("button", { name: "Model Docs", exact: true }).click();
+    const docsTitle = page.getByRole("heading", {
+      name: /PARADOX Simulation Model Boundaries \(v0\.5\.0 — Consensus\)/i
+    });
+    await expect(docsTitle).toBeVisible();
+    await page
+      .getByRole("group", { name: "Filter component model docs" })
+      .getByRole("button", { name: /Raft Consensus Node/i })
+      .click();
+    await expect(page.locator("dialog[open]")).toContainText("DURABLE_ATOMIC_FSYNC");
+    await page.keyboard.press("Escape");
+    await expect(docsTitle).toBeHidden();
+
+    // 5. Fork branch with UPDATE_CONSENSUS_CONFIG & compare consensus deltas
+    await page.getByRole("tab", { name: /Branches/i }).click();
+    await page
+      .getByTestId("checkpoints-list")
+      .locator("li.item-card")
+      .first()
+      .getByRole("button", { name: "Fork & Mutate", exact: true })
+      .click();
+    await page.locator("#fork-branch-name-input").fill("Consensus Tuning Fork");
+    await page.locator("#mutation-category-select").selectOption("consensus_config");
+    await page.locator("#mut-cons-read").selectOption("STALE_LOCAL_READ");
+    await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+    await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    await page
+      .getByTestId("branches-list")
+      .locator("li.item-card", { hasText: "Consensus Tuning Fork" })
+      .getByRole("button", { name: "Compare vs Trunk", exact: true })
+      .click();
+    await expect(page.getByTestId("compare-consensus-section")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("compare-consensus-section")).toContainText("Safety Invariant Violations");
+
+    expect(externalRequests).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("loads curated consensus reference labs (20, 25 & 29), verifies lazy chunk load, and restores IndexedDB v3 hash parity", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    // Load curated Lab 20 from Reference Labs and verify deterministic completion + 5/5 Safety
+    const lab20Card = page.locator("li.item-card", {
+      hasText: "20 — Consensus: Healthy Quorum & Logged Reads"
+    });
+    await expect(lab20Card).toBeVisible();
+    await lab20Card.getByRole("button", { name: /Load Lab/i }).click();
+    await expect(page.locator("#exp-name-input")).toHaveValue("Healthy 3-Node Raft Consensus");
+
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    const lab20Hash = await page.getByTestId("worker-status-pill").getAttribute("data-canonical-hash");
+    expect(lab20Hash).toMatch(/^[0-9a-f]{64}$/);
+    await page.getByRole("tab", { name: "Live State", exact: true }).click();
+    await expect(page.getByTestId("consensus-monitor-card")).toContainText("5 SAFETY PASSING");
+
+    // Load Lab 25 (Conflicting Logs) and verify clean completion
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    const lab25Card = page.locator("li.item-card", {
+      hasText: "25 — Consensus: Uncommitted Log Conflict Reconciliation"
+    });
+    await lab25Card.getByRole("button", { name: /Load Lab/i }).click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    // Load Lab 29 (Counterfactual Timeout Tuning), save to IndexedDB v3, reload page, restore, and match hash
+    const lab29Card = page.locator("li.item-card", {
+      hasText: "29 — Consensus: Counterfactual Timeout & Read-Policy Comparison"
+    });
+    await lab29Card.getByRole("button", { name: /Load Lab/i }).click();
+    await expect(page.locator("#exp-name-input")).toHaveValue("Counterfactual Raft Timeout Tuning Comparison");
+
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    const lab29HashA = await page.getByTestId("worker-status-pill").getAttribute("data-canonical-hash");
+    expect(lab29HashA).toMatch(/^[0-9a-f]{64}$/);
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const savedLab29 = page
+      .locator("section", { hasText: "Local Saved (IndexedDB)" })
+      .locator("li.item-card", { hasText: "Counterfactual Raft Timeout Tuning Comparison" });
+    await expect(savedLab29).toBeVisible();
+
+    await page.reload();
+    await expect(savedLab29).toBeVisible();
+    await savedLab29.getByRole("button", { name: "Load", exact: true }).click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-canonical-hash",
+      lab29HashA!
+    );
+
+    await savedLab29.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(savedLab29).toHaveCount(0);
     expect(consoleErrors).toEqual([]);
   });
 });

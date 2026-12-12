@@ -76,7 +76,11 @@ export type MessageKind =
   | "MQ_ENQUEUE_ACK"
   | "MQ_DELIVER"
   | "MQ_ACK"
-  | "MQ_NACK";
+  | "MQ_NACK"
+  | "RAFT_REQUEST_VOTE"
+  | "RAFT_REQUEST_VOTE_RESP"
+  | "RAFT_APPEND_ENTRIES"
+  | "RAFT_APPEND_ENTRIES_RESP";
 
 export interface NetworkEnvelope {
   readonly messageId: string;
@@ -90,6 +94,7 @@ export interface NetworkEnvelope {
   readonly ok?: boolean | undefined;
   readonly failureReason?: string | undefined;
   readonly meta?: ReplicationEnvelopeMeta | undefined;
+  readonly protocolPayload?: Readonly<Record<string, unknown>> | undefined;
   readonly causalParentEventId: string | null;
 }
 
@@ -148,7 +153,8 @@ export interface NodeTelemetrySnapshot {
     | "database"
     | "replicated_primary"
     | "replicated_replica"
-    | "message_queue";
+    | "message_queue"
+    | "raft_node";
   readonly availability: "HEALTHY" | "CRASHED";
   readonly activeSlots: number;
   readonly maxSlots: number;
@@ -239,7 +245,11 @@ const VALID_MESSAGE_KINDS: ReadonlySet<string> = new Set([
   "MQ_ENQUEUE_ACK",
   "MQ_DELIVER",
   "MQ_ACK",
-  "MQ_NACK"
+  "MQ_NACK",
+  "RAFT_REQUEST_VOTE",
+  "RAFT_REQUEST_VOTE_RESP",
+  "RAFT_APPEND_ENTRIES",
+  "RAFT_APPEND_ENTRIES_RESP"
 ]);
 
 /**
@@ -252,6 +262,9 @@ export function cloneAndValidateEnvelope(raw: unknown, componentLabel: string): 
   const env = deepCloneJson(raw) as Partial<NetworkEnvelope>;
   if (env.meta !== undefined) {
     assertSafeJsonStructure(env.meta);
+  }
+  if (env.protocolPayload !== undefined) {
+    assertSafeJsonStructure(env.protocolPayload);
   }
   if (
     typeof env.messageId !== "string" ||
@@ -291,7 +304,9 @@ export function sendOverLink(
       envelope.kind === "REPL_FORWARD_RESP" ||
       envelope.kind === "MQ_ENQUEUE_ACK" ||
       envelope.kind === "MQ_ACK" ||
-      envelope.kind === "MQ_NACK";
+      envelope.kind === "MQ_NACK" ||
+      envelope.kind === "RAFT_REQUEST_VOTE_RESP" ||
+      envelope.kind === "RAFT_APPEND_ENTRIES_RESP";
     if (
       links.wasRemoved(envelope.sourceNodeId, envelope.targetNodeId) ||
       isReplyPacket ||
@@ -318,4 +333,43 @@ export function sendOverLink(
     throw new Error(`Link component "${linkId}" does not implement NetworkTransmitter`);
   }
   comp.transmit(envelope, ctx);
+}
+
+/**
+ * Selects the next reachable Raft peer without global oracle access, using only
+ * explicitly configured peer identities, optional leaderIdHint from prior replies, and registered links.
+ */
+export function selectConsensusRedirectPeer(input: {
+  readonly ownerId: string;
+  readonly peers: readonly string[];
+  readonly previousTargetId: string | undefined;
+  readonly leaderHint: unknown;
+  readonly cursor: number;
+  readonly links: LinkDirectory;
+}): { readonly targetId: string | undefined; readonly nextCursor: number } {
+  const { ownerId, peers, previousTargetId, leaderHint, cursor, links } = input;
+  if (
+    typeof leaderHint === "string" &&
+    leaderHint !== previousTargetId &&
+    peers.includes(leaderHint) &&
+    links.getLinkId(ownerId, leaderHint) !== undefined
+  ) {
+    return { targetId: leaderHint, nextCursor: cursor };
+  }
+  const len = peers.length;
+  for (let step = 0; step < len; step++) {
+    const idx = (cursor + step) % len;
+    const candidate = peers[idx]!;
+    if (candidate !== previousTargetId && links.getLinkId(ownerId, candidate) !== undefined) {
+      return { targetId: candidate, nextCursor: (idx + 1) % len };
+    }
+  }
+  if (
+    previousTargetId &&
+    peers.includes(previousTargetId) &&
+    links.getLinkId(ownerId, previousTargetId) !== undefined
+  ) {
+    return { targetId: previousTargetId, nextCursor: cursor };
+  }
+  return { targetId: undefined, nextCursor: cursor };
 }

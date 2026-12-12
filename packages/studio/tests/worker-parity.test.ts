@@ -17,34 +17,39 @@ interface WorkerParityResponse {
 }
 
 describe("Node vs @vitest/web-worker canonical determinism parity", () => {
-  it("produces identical canonical state hashes and trace SHA-256 digests across all reference labs", async () => {
-    for (const lab of REFERENCE_LABS) {
+  it.each(REFERENCE_LABS.map((lab) => [lab.id, lab] as const))(
+    "produces identical canonical state hashes and trace SHA-256 digests for %s",
+    async (_labId, lab) => {
       const nodeSim = hydrateExperiment(lab.definition);
       const nodeOut = nodeSim.engine.runToCompletion();
       const nodeTraceDigest = computeTraceDigest(nodeSim.trace);
       const nodeSummary = nodeSim.metrics.getSummary(nodeOut.virtualTimeUs);
 
       const worker = new LabRunnerWorker();
-      const workerRes = await new Promise<WorkerParityResponse>((resolve, reject) => {
-        worker.onmessage = (event: MessageEvent<WorkerParityResponse>) => {
-          resolve(event.data);
-        };
-        worker.onerror = (err) => {
-          reject(new Error(err.message));
-        };
-        worker.postMessage({ labId: lab.id, definition: lab.definition });
-      });
-      worker.terminate();
+      try {
+        const workerRes = await new Promise<WorkerParityResponse>((resolve, reject) => {
+          worker.onmessage = (event: MessageEvent<WorkerParityResponse>) => {
+            resolve(event.data);
+          };
+          worker.onerror = (err) => {
+            reject(new Error(err.message));
+          };
+          worker.postMessage({ labId: lab.id, definition: lab.definition });
+        });
 
-      expect(workerRes.labId).toBe(lab.id);
-      expect(workerRes.status).toBe(nodeOut.status);
-      expect(workerRes.virtualTimeUs).toBe(nodeOut.virtualTimeUs);
-      expect(workerRes.eventsProcessed).toBe(nodeOut.eventsProcessed);
-      expect(workerRes.canonicalStateHash).toBe(nodeOut.canonicalStateHash);
-      expect(workerRes.traceDigest).toBe(nodeTraceDigest);
-      expect(workerRes.generatedRequests).toBe(nodeSummary.generatedRequests);
-      expect(workerRes.completedRequests).toBe(nodeSummary.completedRequests);
-      expect(workerRes.failedRequests).toBe(nodeSummary.failedRequests);
-    }
-  });
+        expect(workerRes.labId).toBe(lab.id);
+        expect(workerRes.status).toBe(nodeOut.status);
+        expect(workerRes.virtualTimeUs).toBe(nodeOut.virtualTimeUs);
+        expect(workerRes.eventsProcessed).toBe(nodeOut.eventsProcessed);
+        expect(workerRes.canonicalStateHash).toBe(nodeOut.canonicalStateHash);
+        expect(workerRes.traceDigest).toBe(nodeTraceDigest);
+        expect(workerRes.generatedRequests).toBe(nodeSummary.generatedRequests);
+        expect(workerRes.completedRequests).toBe(nodeSummary.completedRequests);
+        expect(workerRes.failedRequests).toBe(nodeSummary.failedRequests);
+      } finally {
+        worker.terminate();
+      }
+    },
+    10_000
+  );
 });

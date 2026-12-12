@@ -1,3 +1,4 @@
+import { RAFT_RESOURCE_CEILINGS } from "@paradox/protocols";
 import { RESILIENCE_LIMIT_CEILINGS } from "@paradox/resilience";
 import type { ExperimentNode } from "@paradox/schema";
 import { useStudioStore } from "../../state/studio-store.js";
@@ -47,6 +48,7 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
   const primaryNodes = allNodes.filter((n) => n.kind === "replicated_primary");
   const replicaNodes = allNodes.filter((n) => n.kind === "replicated_replica");
   const messageQueueNodes = allNodes.filter((n) => n.kind === "message_queue");
+  const raftNodes = allNodes.filter((n) => n.kind === "raft_node");
   const consumerCandidates = allNodes.filter(
     (n) => n.kind === "app_server" || n.kind === "database" || n.kind === "replicated_primary"
   );
@@ -57,6 +59,7 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
     (n) => n.kind === "database" || n.kind === "replicated_primary" || n.kind === "replicated_replica"
   );
   const hasReplicationNodes = primaryNodes.length > 0 || replicaNodes.length > 0;
+  const hasConsensusNodes = raftNodes.length > 0;
 
   return (
     <div className="form-grid">
@@ -375,6 +378,79 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
               });
             }}
           />
+
+          {(hasConsensusNodes ||
+            Boolean(node.config.consensusPeerIds?.length) ||
+            node.config.raftReadConsistency !== undefined) && (
+            <fieldset className="fieldset-panel">
+              <legend className="form-label">Raft Consensus Routing (v1.3.0)</legend>
+              <div className="form-row mb-6">
+                <label htmlFor="client-raft-read-select" className="form-label">
+                  Consensus Read Consistency
+                </label>
+                <select
+                  id="client-raft-read-select"
+                  className="select-field mono"
+                  disabled={disabled}
+                  value={node.config.raftReadConsistency ?? ""}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateNode(node.id, (n) => {
+                      if (n.kind !== "client") return n;
+                      const { raftReadConsistency: _omit, ...rest } = n.config;
+                      return val
+                        ? {
+                            ...n,
+                            config: {
+                              ...rest,
+                              raftReadConsistency: val as "READ_AS_LOG_ENTRY" | "STALE_LOCAL_READ"
+                            }
+                          }
+                        : { ...n, config: rest };
+                    });
+                  }}
+                >
+                  <option value="">Default (cluster node policy)</option>
+                  <option value="READ_AS_LOG_ENTRY">READ_AS_LOG_ENTRY (ordered Raft log)</option>
+                  <option value="STALE_LOCAL_READ">STALE_LOCAL_READ (non-linearizable)</option>
+                </select>
+              </div>
+              <div className="form-row">
+                <span className="form-label">Redirectable Raft Peer IDs</span>
+                {raftNodes.length === 0 ? (
+                  <p className="item-card-meta">Add a Raft cluster first.</p>
+                ) : (
+                  raftNodes.map((cand) => {
+                    const checked = node.config.consensusPeerIds?.includes(cand.id) ?? false;
+                    return (
+                      <label key={cand.id} className="checkbox-row mono">
+                        <input
+                          type="checkbox"
+                          disabled={disabled}
+                          checked={checked}
+                          onChange={(e) => {
+                            const nextChecked = e.target.checked;
+                            updateNode(node.id, (n) => {
+                              if (n.kind !== "client") return n;
+                              const current = n.config.consensusPeerIds ?? [];
+                              const nextList = nextChecked
+                                ? Array.from(new Set([...current, cand.id]))
+                                : current.filter((id) => id !== cand.id);
+                              const { consensusPeerIds: _omit, ...rest } = n.config;
+                              return nextList.length > 0
+                                ? { ...n, config: { ...rest, consensusPeerIds: nextList } }
+                                : { ...n, config: rest };
+                            });
+                          }}
+                        />
+                        {cand.id} ({cand.label})
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </fieldset>
+          )}
 
           <CircuitBreakerEditor
             idPrefix={`node-${node.id}`}
@@ -696,6 +772,11 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
                     {mq.id} (Message Queue)
                   </option>
                 ))}
+                {raftNodes.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.id} (Raft)
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -709,7 +790,10 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
                 min={1}
                 className="input-field mono"
                 disabled={
-                  disabled || (!node.config.downstreamTargetId && !node.config.downstreamWriteTargetId)
+                  disabled ||
+                  (!node.config.downstreamTargetId &&
+                    !node.config.downstreamWriteTargetId &&
+                    !node.config.downstreamConsensusTargets?.length)
                 }
                 value={node.config.downstreamTimeoutMs ?? ""}
                 onChange={(e) => {
@@ -830,6 +914,79 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
                           }}
                         />
                         {cand.id} ({cand.kind})
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </fieldset>
+          )}
+
+          {(hasConsensusNodes ||
+            Boolean(node.config.downstreamConsensusTargets?.length) ||
+            node.config.raftReadConsistency !== undefined) && (
+            <fieldset className="fieldset-panel">
+              <legend className="form-label">Raft Consensus Downstream Targets (v1.3.0)</legend>
+              <div className="form-row mb-6">
+                <label htmlFor="app-raft-read-select" className="form-label">
+                  Consensus Read Consistency
+                </label>
+                <select
+                  id="app-raft-read-select"
+                  className="select-field mono"
+                  disabled={disabled}
+                  value={node.config.raftReadConsistency ?? ""}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    updateNode(node.id, (n) => {
+                      if (n.kind !== "app_server") return n;
+                      const { raftReadConsistency: _omit, ...rest } = n.config;
+                      return val
+                        ? {
+                            ...n,
+                            config: {
+                              ...rest,
+                              raftReadConsistency: val as "READ_AS_LOG_ENTRY" | "STALE_LOCAL_READ"
+                            }
+                          }
+                        : { ...n, config: rest };
+                    });
+                  }}
+                >
+                  <option value="">Default (cluster node policy)</option>
+                  <option value="READ_AS_LOG_ENTRY">READ_AS_LOG_ENTRY (ordered Raft log)</option>
+                  <option value="STALE_LOCAL_READ">STALE_LOCAL_READ (non-linearizable)</option>
+                </select>
+              </div>
+              <div className="form-row">
+                <span className="form-label">Consensus Failover Peer List</span>
+                {raftNodes.length === 0 ? (
+                  <p className="item-card-meta">Add a Raft cluster first.</p>
+                ) : (
+                  raftNodes.map((cand) => {
+                    const checked = node.config.downstreamConsensusTargets?.includes(cand.id) ?? false;
+                    return (
+                      <label key={cand.id} className="checkbox-row mono">
+                        <input
+                          type="checkbox"
+                          disabled={disabled}
+                          checked={checked}
+                          onChange={(e) => {
+                            const nextChecked = e.target.checked;
+                            updateNode(node.id, (n) => {
+                              if (n.kind !== "app_server") return n;
+                              const current = n.config.downstreamConsensusTargets ?? [];
+                              const nextList = nextChecked
+                                ? Array.from(new Set([...current, cand.id]))
+                                : current.filter((id) => id !== cand.id);
+                              const { downstreamConsensusTargets: _omit, ...rest } = n.config;
+                              return nextList.length > 0
+                                ? { ...n, config: { ...rest, downstreamConsensusTargets: nextList } }
+                                : { ...n, config: rest };
+                            });
+                          }}
+                        />
+                        {cand.id} ({cand.label})
                       </label>
                     );
                   })
@@ -1955,6 +2112,246 @@ export function NodeConfigForm({ node, allNodes, disabled }: NodeConfigFormProps
               });
             }}
           />
+        </>
+      )}
+
+      {node.kind === "raft_node" && (
+        <>
+          <fieldset className="fieldset-panel">
+            <legend className="form-label">Raft Consensus Configuration (v1.3.0)</legend>
+            <div className="form-row-2col mb-6">
+              <div className="form-row">
+                <label htmlFor="raft-cluster-id" className="form-label">
+                  Cluster ID
+                </label>
+                <input
+                  id="raft-cluster-id"
+                  type="text"
+                  className="input-field mono"
+                  disabled={disabled}
+                  value={node.config.clusterId}
+                  onChange={(e) => {
+                    const clusterId = e.target.value;
+                    updateNode(node.id, (n) =>
+                      n.kind === "raft_node" ? { ...n, config: { ...n.config, clusterId } } : n
+                    );
+                  }}
+                />
+              </div>
+
+              <div className="form-row">
+                <span className="form-label">Persistence Mode</span>
+                <span className="badge mono">{node.config.storageMode}</span>
+              </div>
+            </div>
+
+            <div className="form-row mb-6">
+              <span className="form-label">
+                Fixed Cluster Membership ({node.config.clusterNodeIds.length} nodes · Q=
+                {Math.floor(node.config.clusterNodeIds.length / 2) + 1})
+              </span>
+              <span className="item-card-meta mono">{node.config.clusterNodeIds.join(", ")}</span>
+            </div>
+
+            <div className="form-row mb-6">
+              <label htmlFor="raft-read-consistency" className="form-label">
+                Client Read Consistency Policy
+              </label>
+              <select
+                id="raft-read-consistency"
+                className="select-field mono"
+                disabled={disabled}
+                value={node.config.readConsistency}
+                onChange={(e) => {
+                  const readConsistency = e.target.value;
+                  updateNode(node.id, (n) =>
+                    n.kind === "raft_node" ? { ...n, config: { ...n.config, readConsistency } } : n
+                  );
+                }}
+              >
+                <option value="READ_AS_LOG_ENTRY">READ_AS_LOG_ENTRY (ordered Raft log)</option>
+                <option value="STALE_LOCAL_READ">STALE_LOCAL_READ (non-linearizable)</option>
+              </select>
+            </div>
+
+            <div className="form-row-2col mb-6">
+              <div className="form-row">
+                <label htmlFor="raft-heartbeat-ms" className="form-label">
+                  Heartbeat Interval (ms)
+                </label>
+                <input
+                  id="raft-heartbeat-ms"
+                  type="number"
+                  min={1}
+                  step="any"
+                  className="input-field mono"
+                  disabled={disabled}
+                  value={node.config.heartbeatIntervalMs}
+                  onChange={(e) => {
+                    const heartbeatIntervalMs = parseFiniteOrFallback(
+                      e.target.value,
+                      node.config.heartbeatIntervalMs,
+                      0.1
+                    );
+                    updateNode(node.id, (n) =>
+                      n.kind === "raft_node" ? { ...n, config: { ...n.config, heartbeatIntervalMs } } : n
+                    );
+                  }}
+                />
+              </div>
+
+              <div className="form-row">
+                <label htmlFor="raft-disk-flush-ms" className="form-label">
+                  Disk Flush Latency (ms)
+                </label>
+                <input
+                  id="raft-disk-flush-ms"
+                  type="number"
+                  min={0}
+                  step="any"
+                  className="input-field mono"
+                  disabled={disabled}
+                  value={node.config.diskFlushLatencyMs}
+                  onChange={(e) => {
+                    const diskFlushLatencyMs = parseFiniteOrFallback(
+                      e.target.value,
+                      node.config.diskFlushLatencyMs,
+                      0
+                    );
+                    updateNode(node.id, (n) =>
+                      n.kind === "raft_node" ? { ...n, config: { ...n.config, diskFlushLatencyMs } } : n
+                    );
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="form-row-2col mb-6">
+              <div className="form-row">
+                <label htmlFor="raft-election-min-ms" className="form-label">
+                  Election Timeout Min (ms)
+                </label>
+                <input
+                  id="raft-election-min-ms"
+                  type="number"
+                  min={1}
+                  step="any"
+                  className="input-field mono"
+                  disabled={disabled}
+                  value={node.config.electionTimeoutMinMs}
+                  onChange={(e) => {
+                    const electionTimeoutMinMs = parseFiniteOrFallback(
+                      e.target.value,
+                      node.config.electionTimeoutMinMs,
+                      1
+                    );
+                    updateNode(node.id, (n) =>
+                      n.kind === "raft_node" ? { ...n, config: { ...n.config, electionTimeoutMinMs } } : n
+                    );
+                  }}
+                />
+              </div>
+
+              <div className="form-row">
+                <label htmlFor="raft-election-max-ms" className="form-label">
+                  Election Timeout Max (ms)
+                </label>
+                <input
+                  id="raft-election-max-ms"
+                  type="number"
+                  min={1}
+                  step="any"
+                  className="input-field mono"
+                  disabled={disabled}
+                  value={node.config.electionTimeoutMaxMs}
+                  onChange={(e) => {
+                    const electionTimeoutMaxMs = parseFiniteOrFallback(
+                      e.target.value,
+                      node.config.electionTimeoutMaxMs,
+                      1
+                    );
+                    updateNode(node.id, (n) =>
+                      n.kind === "raft_node" ? { ...n, config: { ...n.config, electionTimeoutMaxMs } } : n
+                    );
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="form-row-2col">
+              <div className="form-row">
+                <label htmlFor="raft-max-log" className="form-label">
+                  Max Log Entries
+                </label>
+                <input
+                  id="raft-max-log"
+                  type="number"
+                  min={1}
+                  max={RAFT_RESOURCE_CEILINGS.hardMaxLogEntries}
+                  placeholder={String(RAFT_RESOURCE_CEILINGS.defaultMaxLogEntries)}
+                  className="input-field mono"
+                  disabled={disabled}
+                  value={node.config.maxLogEntries ?? ""}
+                  onChange={(e) => {
+                    const trimmed = e.target.value.trim();
+                    updateNode(node.id, (n) => {
+                      if (n.kind !== "raft_node") return n;
+                      const { maxLogEntries: _omit, ...rest } = n.config;
+                      if (!trimmed) return { ...n, config: rest };
+                      return {
+                        ...n,
+                        config: {
+                          ...rest,
+                          maxLogEntries: Math.min(
+                            RAFT_RESOURCE_CEILINGS.hardMaxLogEntries,
+                            parsePositiveIntOrFallback(trimmed, RAFT_RESOURCE_CEILINGS.defaultMaxLogEntries, 1)
+                          )
+                        }
+                      };
+                    });
+                  }}
+                />
+              </div>
+
+              <div className="form-row">
+                <label htmlFor="raft-max-persist" className="form-label">
+                  Max Persist Queue
+                </label>
+                <input
+                  id="raft-max-persist"
+                  type="number"
+                  min={1}
+                  max={RAFT_RESOURCE_CEILINGS.hardMaxPendingPersistenceOpsPerNode}
+                  placeholder={String(RAFT_RESOURCE_CEILINGS.defaultMaxPendingPersistenceOpsPerNode)}
+                  className="input-field mono"
+                  disabled={disabled}
+                  value={node.config.maxPendingPersistenceOpsPerNode ?? ""}
+                  onChange={(e) => {
+                    const trimmed = e.target.value.trim();
+                    updateNode(node.id, (n) => {
+                      if (n.kind !== "raft_node") return n;
+                      const { maxPendingPersistenceOpsPerNode: _omit, ...rest } = n.config;
+                      if (!trimmed) return { ...n, config: rest };
+                      return {
+                        ...n,
+                        config: {
+                          ...rest,
+                          maxPendingPersistenceOpsPerNode: Math.min(
+                            RAFT_RESOURCE_CEILINGS.hardMaxPendingPersistenceOpsPerNode,
+                            parsePositiveIntOrFallback(
+                              trimmed,
+                              RAFT_RESOURCE_CEILINGS.defaultMaxPendingPersistenceOpsPerNode,
+                              1
+                            )
+                          )
+                        }
+                      };
+                    });
+                  }}
+                />
+              </div>
+            </div>
+          </fieldset>
         </>
       )}
 

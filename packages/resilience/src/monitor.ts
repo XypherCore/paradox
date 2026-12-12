@@ -307,6 +307,10 @@ export class ResilienceMonitor implements SimulationComponent {
     if (rescheduledTimers > 0) this.bump("clockSkewTimersRescheduled", rescheduledTimers);
   }
 
+  public recordClockSkewTimersRescheduled(rescheduledTimers: number): void {
+    if (rescheduledTimers > 0) this.bump("clockSkewTimersRescheduled", rescheduledTimers);
+  }
+
   public recordClockSkewAnomaly(): void {
     this.bump("clockSkewAnomalies");
   }

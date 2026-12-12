@@ -17,6 +17,16 @@ import { LAB_RESIL_CLOCK_SKEW_ANOMALIES } from "./scenarios/16-resil-clock-skew-
 import { LAB_RESIL_DISK_FAILURE_DURABILITY } from "./scenarios/17-resil-disk-failure-durability.js";
 import { LAB_RESIL_CASCADING_OVERLOAD } from "./scenarios/18-resil-cascading-overload.js";
 import { LAB_RESIL_COUNTERFACTUAL_COMPARISON } from "./scenarios/19-resil-counterfactual-comparison.js";
+import { LAB_CONS_HEALTHY_CONSENSUS } from "./scenarios/20-cons-healthy-consensus.js";
+import { LAB_CONS_SPLIT_VOTE } from "./scenarios/21-cons-split-vote.js";
+import { LAB_CONS_LEADER_CRASH } from "./scenarios/22-cons-leader-crash.js";
+import { LAB_CONS_MINORITY_PARTITION } from "./scenarios/23-cons-minority-partition.js";
+import { LAB_CONS_MAJORITY_RECOVERY } from "./scenarios/24-cons-majority-recovery.js";
+import { LAB_CONS_CONFLICTING_LOGS } from "./scenarios/25-cons-conflicting-logs.js";
+import { LAB_CONS_STALE_LEADER } from "./scenarios/26-cons-stale-leader.js";
+import { LAB_CONS_PRIOR_TERM_COMMIT_TRAP } from "./scenarios/27-cons-prior-term-commit-trap.js";
+import { LAB_CONS_PERSISTENCE_AND_CRASH } from "./scenarios/28-cons-persistence-and-crash.js";
+import { LAB_CONS_COUNTERFACTUAL_COMPARISON } from "./scenarios/29-cons-counterfactual-comparison.js";
 import type { ReferenceLab } from "./types.js";
 
 export {
@@ -38,7 +48,17 @@ export {
   LAB_RESIL_DISK_FAILURE_DURABILITY,
   LAB_RESIL_QUEUE_BACKPRESSURE,
   LAB_RESIL_RATE_LIMITER_SHAPING,
-  LAB_RESIL_RETRY_STORM_BACKOFF
+  LAB_RESIL_RETRY_STORM_BACKOFF,
+  LAB_CONS_HEALTHY_CONSENSUS,
+  LAB_CONS_SPLIT_VOTE,
+  LAB_CONS_LEADER_CRASH,
+  LAB_CONS_MINORITY_PARTITION,
+  LAB_CONS_MAJORITY_RECOVERY,
+  LAB_CONS_CONFLICTING_LOGS,
+  LAB_CONS_STALE_LEADER,
+  LAB_CONS_PRIOR_TERM_COMMIT_TRAP,
+  LAB_CONS_PERSISTENCE_AND_CRASH,
+  LAB_CONS_COUNTERFACTUAL_COMPARISON
 };
 export type { LabDifficulty, ReferenceLab } from "./types.js";
 
@@ -61,7 +81,17 @@ export const REFERENCE_LABS: readonly ReferenceLab[] = [
   LAB_RESIL_CLOCK_SKEW_ANOMALIES,
   LAB_RESIL_DISK_FAILURE_DURABILITY,
   LAB_RESIL_CASCADING_OVERLOAD,
-  LAB_RESIL_COUNTERFACTUAL_COMPARISON
+  LAB_RESIL_COUNTERFACTUAL_COMPARISON,
+  LAB_CONS_HEALTHY_CONSENSUS,
+  LAB_CONS_SPLIT_VOTE,
+  LAB_CONS_LEADER_CRASH,
+  LAB_CONS_MINORITY_PARTITION,
+  LAB_CONS_MAJORITY_RECOVERY,
+  LAB_CONS_CONFLICTING_LOGS,
+  LAB_CONS_STALE_LEADER,
+  LAB_CONS_PRIOR_TERM_COMMIT_TRAP,
+  LAB_CONS_PERSISTENCE_AND_CRASH,
+  LAB_CONS_COUNTERFACTUAL_COMPARISON
 ] as const;
 
 export function getReferenceLabById(id: string): ReferenceLab | undefined {
@@ -70,5 +100,5 @@ export function getReferenceLabById(id: string): ReferenceLab | undefined {
 
 export const LABS_PACKAGE_INFO = {
   packageName: "@paradox/labs",
-  version: "0.4.0"
+  version: "0.5.0"
 } as const;

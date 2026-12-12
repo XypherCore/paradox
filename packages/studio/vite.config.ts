@@ -59,27 +59,57 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          minSize: 20_000,
+          minSize: 10_000,
           groups: [
             {
               name: "react-vendor",
+              priority: 40,
               test: /[/\\]node_modules[/\\](react|react-dom|scheduler)[/\\]/
             },
             {
               name: "xyflow-vendor",
+              priority: 40,
               test: /[/\\]node_modules[/\\](@xyflow|d3-|@tanstack)[/\\]/
             },
             {
               name: "zod-vendor",
+              priority: 40,
               test: /[/\\]node_modules[/\\]zod[/\\]/
             },
             {
-              name: "paradox-labs",
-              test: /[/\\]packages[/\\]labs[/\\]/
+              name: "paradox-engine",
+              priority: 30,
+              test: /[/\\]packages[/\\](core|trace|metrics|faults|resilience|components)[/\\]/
             },
             {
-              name: "paradox-engine",
-              test: /[/\\]packages[/\\](core|trace|metrics|faults|resilience|components|protocols|schema|branching)[/\\]/
+              name: "paradox-protocols",
+              priority: 30,
+              test: /[/\\]packages[/\\](protocols|schema|branching)[/\\]/
+            },
+            {
+              name: "paradox-labs-core",
+              priority: 25,
+              test: /[/\\]packages[/\\]labs[/\\](?:dist|src)[/\\]scenarios[/\\]0[1-4]-/
+            },
+            {
+              name: "paradox-labs-repl",
+              priority: 25,
+              test: /[/\\]packages[/\\]labs[/\\](?:dist|src)[/\\]scenarios[/\\](?:0[5-9]|1[01]|replication-helpers)/
+            },
+            {
+              name: "paradox-labs-resil",
+              priority: 25,
+              test: /[/\\]packages[/\\]labs[/\\](?:dist|src)[/\\]scenarios[/\\]1[2-9]-/
+            },
+            {
+              name: "paradox-labs-cons",
+              priority: 25,
+              test: /[/\\]packages[/\\]labs[/\\](?:dist|src)[/\\]scenarios[/\\]2[0-9]-/
+            },
+            {
+              name: "paradox-labs",
+              priority: 20,
+              test: /[/\\]packages[/\\]labs[/\\]/
             }
           ]
         }

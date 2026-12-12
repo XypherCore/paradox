@@ -1,8 +1,8 @@
 # PARADOX — Checkpoints, Branching & Comparative Analytics Specification (`v0.2.0`+ — Divergence)
 
-**Last Updated:** 2026-12-03  
-**Version Target:** `v0.2.0` (`release/v0.2.0` merged) · `v0.3.0` (`release/v0.3.0` complete)  
-**Engine & Snapshot Contract:** `engineVersion: "0.3.0"` (active; strict same-version match), `snapshotFormatVersion: 2`  
+**Last Updated:** 2026-12-12  
+**Version Target:** `v0.2.0` (`497bac3`) · `v0.3.0` (`97a42c0`) · `v0.4.0` (`5652f7e`) · `v0.5.0` (`release/v0.5.0` active)  
+**Engine & Snapshot Contract:** `engineVersion: "0.5.0"` (active on `release/v0.5.0`; strict same-version match), `snapshotFormatVersion: 2`  
 **Owner Packages:** `@paradox/core`, `@paradox/protocols`, `@paradox/branching`, `@paradox/schema`, `@paradox/studio`
 
 ---
@@ -13,7 +13,7 @@
 2. **Complete Branch Isolation:** Mutating, stepping, running, or deleting a forked branch never modifies any parent checkpoint, parent branch state, or sibling branch. Parent checkpoints remain deeply immutable once sealed, and changing branch replication policies (`Correction #7`) **never retroactively alters durability or acknowledgment metadata on pre-fork log entries**.
 3. **Order-Independent Randomness:** Newly introduced entities derive per-stream PRNG state deterministically from `(masterSeed, streamKey)` without `branchId` salting, so identical edits at identical fork points produce identical random sequences regardless of branch creation order.
 4. **Decoupled Kernel & Ancestry-Shared Traces:** Kernel checkpoints exclude bulk trace event logs (`traceState`) to prevent `~15–30 MB` per-checkpoint duplication (`~300 B/event` observed baseline), using immutable ancestor trace segments plus branch-local trace deltas instead.
-5. **Strict Scope Discipline:** Replication & consistency (`v0.3.0`) participate fully; message queues/retries/circuit breakers/rate limiters (`v0.4.0`), consensus (`v0.5.0`), auth, cloud workspaces, and `eval`/`Function` remain excluded.
+5. **Strict Scope Discipline:** Replication & consistency (`v0.3.0`), message queues/retries/circuit breakers/rate limiters (`v0.4.0`), and fixed-membership Raft consensus (`v0.5.0` `P5.4`) participate fully; dynamic consensus membership (`ADD_NODE`/`REMOVE_NODE`/`REMOVE_LINK` on `raft_node`), auth, cloud workspaces, and `eval`/`Function` remain excluded.
 
 ---
 
@@ -23,8 +23,8 @@
 ```ts
 export interface SimulationSnapshotV2 {
   readonly snapshotFormatVersion: 2;
-  readonly engineVersion: string; // strict equality against active PARADOX_CORE_VERSION ("0.3.0" in v0.3.0)
-  readonly experimentSchemaVersion: "1.0.0" | "1.1.0";
+  readonly engineVersion: string; // strict equality against active PARADOX_CORE_VERSION ("0.5.0" on release/v0.5.0)
+  readonly experimentSchemaVersion: "1.0.0" | "1.1.0" | "1.2.0" | "1.3.0";
   readonly integrity: {
     readonly algorithm: "SHA-256";
     readonly snapshotDigest: string; // sha256Hex(canonicalStringify(snapshotBodyWithoutIntegrity))
@@ -74,7 +74,7 @@ export interface SimulationSnapshotV2 {
 
 ### 2.3 Validation & Cross-Version Rejection
 `restore()` verifies before mutating any live engine state:
-1. `snapshotFormatVersion === 2` and exact matching `engineVersion === PARADOX_CORE_VERSION` (`"0.3.0"` in `v0.3.0`; mismatch throws `INCOMPATIBLE_SNAPSHOT_VERSION`).
+1. `snapshotFormatVersion === 2` and exact matching `engineVersion === PARADOX_CORE_VERSION` (`"0.5.0"` on `release/v0.5.0`; mismatch throws `INCOMPATIBLE_SNAPSHOT_VERSION`).
 2. `snapshotDigest === sha256Hex(canonicalStringify(bodyWithoutIntegrity))` (mismatch throws `SNAPSHOT_INTEGRITY_FAILED`).
 3. Deep prototype-pollution check (`__proto__`, `constructor`, `prototype`), depth `<= 32`, and component state schema validation.
 4. Referential heap integrity: all `pendingEvents[].targetComponentId` exist in registered components and active component timer IDs (`timeoutEventId`, `nextProbeTimerId`, `workTimerId`, `downstreamTimeoutId`, `timerId`, `deliveryEventId`) resolve cleanly against `pendingEvents`.
@@ -92,7 +92,7 @@ export interface SimulationSnapshotV2 {
 - **Defaults & Hard Ceilings:**
   - `maxCheckpointsPerExperiment = 50` (hard ceiling `100`), `maxAutoCheckpointsPerBranch = 20`.
   - `maxBranchesPerExperiment = 16` (hard ceiling `32`).
-  - `maxSnapshotJsonBytes = 8_388_608` (8 MiB hard kernel cap; warn `4 MiB`).
+  - `maxSnapshotJsonBytes = 8_388_608` (8 MiB hard kernel cap; warn `4 MiB`), plus `maxConsensusSnapshotBytes = 2_097_152` (2 MiB aggregate runtime cap on `raft_node` + `RaftInvariantMonitor` state in `captureSnapshotV2`).
   - `maxTraceEventsPerBranch = 50_000` (hard ceiling `100_000`).
   - `maxWorkspaceBundleBytes = 16_777_216` (16 MiB pre-parse import ceiling).
 - **Protected vs. Evictable Checkpoints:**
@@ -121,6 +121,7 @@ Mutations execute deterministically at `(forkTimeUs = checkpoint.virtualTimeUs, 
 9. **`UPDATE_REPLICATION_POLICY` (`v0.3.0`):** Counterfactually updates `replicated_primary` parameters (`replicationMode`, `writeAckPolicy`, `requiredSyncReplicas`, `standbyAckStage`, `writeAckTimeoutMs`, `replicationDelayMs`, `replicationBatchSize`, `catchupIntervalMs`) via `validateReplicationPolicyConfig()`. Preserves existing log `(epoch, lsn)` identities, pre-fork `primaryDurableAtWrite` flags, and pending ack entries intact (`Correction #7`) without retroactively rewriting past guarantees.
 10. **`UPDATE_READ_CONSISTENCY` (`v0.3.0`):** Counterfactually updates `client.operationConsistency`, `app_server.readRoutingPolicy` / `downstreamWriteTargetId` / `downstreamReadTargets`, or `replicated_replica.defaultReadConsistency` / `consistencyViolationBehavior` atomically on the forked timeline.
 11. **`UPDATE_RETRY_POLICY`, `UPDATE_CIRCUIT_BREAKER`, `UPDATE_RATE_LIMITER`, `UPDATE_QUEUE_CONFIG`, `UPDATE_IDEMPOTENCY_POLICY` (`v0.4.0`):** Counterfactually reconfigures resilience parameters on target nodes (preserving prior in-flight attempts, queue leases, circuit generations, and historical counters untouched without fabricating retroactive delivery guarantees per `DEC-029`). `REMOVE_NODE` cleanly prunes removed consumers from `MessageQueue.consumerIds`. Comparative analytics emit `BranchResilienceComparison` (`report.resilience`) across post-fork deltas including `attemptAmplificationA`/`B`/`Delta` and `duplicateMutationsExecutedDelta`.
+12. **`UPDATE_CONSENSUS_CONFIG` & Consensus Ledger Forking (`v0.5.0` `P5.4`):** Counterfactually updates `readConsistency` (`READ_AS_LOG_ENTRY | STALE_LOCAL_READ`), `heartbeatIntervalMs`, `electionTimeoutMinMs`, `electionTimeoutMaxMs`, and `diskFlushLatencyMs` on a target `raft_node` or its full cluster (`applyToCluster: true`) from fork time forward without rewriting durable logs or pre-fork commit history. `forkBranch()` forks `(clusterId, sourceBranchId)` ledgers in `RaftInvariantMonitor` via `forkClusterLedger()` and updates `RaftNodeComponent.setBranchId()`, while dynamic membership mutations (`ADD_NODE`, `REMOVE_NODE`, and peer-to-peer `REMOVE_LINK` on `raft_node`) reject with `DYNAMIC_MEMBERSHIP_OUT_OF_SCOPE`. Comparative analytics emit `BranchConsensusComparison` (`report.consensus`) plus `CONSENSUS_EVIDENCE_INCOMPLETE` / `CONSENSUS_INVARIANT_VIOLATION` warnings when applicable.
 
 ---
 

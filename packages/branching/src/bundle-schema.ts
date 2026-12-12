@@ -10,6 +10,7 @@ import {
   LinkDirectionConfigSchema,
   NetworkLinkSchema,
   NodeSchema,
+  RaftReadConsistencyPolicySchema,
   ReplicationConsistencyModeSchema,
   RetryPolicyConfigSchema,
   ScheduledFaultSchema,
@@ -180,6 +181,16 @@ export const BranchMutationSchema = z.discriminatedUnion("kind", [
     kind: z.literal("UPDATE_IDEMPOTENCY_POLICY"),
     targetId: NonEmptyId,
     idempotency: IdempotencyCacheConfigSchema
+  }),
+  z.strictObject({
+    kind: z.literal("UPDATE_CONSENSUS_CONFIG"),
+    targetId: NonEmptyId,
+    applyToCluster: z.boolean().optional(),
+    readConsistency: RaftReadConsistencyPolicySchema.optional(),
+    heartbeatIntervalMs: z.number().finite().gt(0).optional(),
+    electionTimeoutMinMs: z.number().finite().gt(0).optional(),
+    electionTimeoutMaxMs: z.number().finite().gt(0).optional(),
+    diskFlushLatencyMs: z.number().finite().min(0).optional()
   })
 ]);
 

@@ -7,6 +7,7 @@ import {
   DEFAULT_RESOURCE_LIMITS,
   EventPriority,
   HARD_RESOURCE_CEILINGS,
+  MAX_SYSTEM_COMPONENTS,
   type ExternalCommandAction,
   type MetricsHook,
   type RecordedCommand,
@@ -128,6 +129,7 @@ export class SimulationEngine {
 
   private readonly components = new Map<string, SimulationComponent>();
   private readonly componentOrder: string[] = [];
+  private readonly systemComponentIds = new Set<string>();
   private readonly heap: IndexedEventMinHeap;
   private readonly prngRegistry: PrngRegistry;
   private readonly traceRecorder: TraceRecorder | undefined;
@@ -185,11 +187,41 @@ export class SimulationEngine {
     if (this.components.has(component.id)) {
       throw new ParadoxError("INVALID_TOPOLOGY", `Duplicate component id: ${component.id}`);
     }
-    if (this.components.size >= this.limits.maxNodes + this.limits.maxLinks) {
+    if (this.topologyComponentCount() >= this.limits.maxNodes + this.limits.maxLinks) {
       throw new ParadoxError("RESOURCE_LIMIT_EXCEEDED", "Exceeded maximum registered entity count");
     }
     this.components.set(component.id, component);
     this.componentOrder.push(component.id);
+  }
+
+  /**
+   * Registers an explicit internal infrastructure component (monitors, fault schedulers, verifiers)
+   * bounded by MAX_SYSTEM_COMPONENTS rather than consuming user topology node/link capacity.
+   */
+  public registerSystemComponent(component: SimulationComponent): void {
+    if (this.initialized) {
+      throw new ParadoxError("INVALID_STATE", "Cannot register system components after engine initialization");
+    }
+    if (this.components.has(component.id)) {
+      throw new ParadoxError("INVALID_TOPOLOGY", `Duplicate component id: ${component.id}`);
+    }
+    if (this.systemComponentIds.size >= MAX_SYSTEM_COMPONENTS) {
+      throw new ParadoxError(
+        "RESOURCE_LIMIT_EXCEEDED",
+        `Exceeded maximum registered system component count (${String(MAX_SYSTEM_COMPONENTS)})`
+      );
+    }
+    this.systemComponentIds.add(component.id);
+    this.components.set(component.id, component);
+    this.componentOrder.push(component.id);
+  }
+
+  public isSystemComponent(componentId: string): boolean {
+    return this.systemComponentIds.has(componentId);
+  }
+
+  private topologyComponentCount(): number {
+    return this.componentOrder.length - this.systemComponentIds.size;
   }
 
   public getComponent(componentId: string): SimulationComponent | undefined {
@@ -236,7 +268,7 @@ export class SimulationEngine {
     if (this.components.has(component.id)) {
       throw new ParadoxError("INVALID_TOPOLOGY", `Duplicate component id: ${component.id}`);
     }
-    if (this.components.size >= this.limits.maxNodes + this.limits.maxLinks) {
+    if (this.topologyComponentCount() >= this.limits.maxNodes + this.limits.maxLinks) {
       throw new ParadoxError("RESOURCE_LIMIT_EXCEEDED", "Exceeded maximum registered entity count");
     }
     this.components.set(component.id, component);
@@ -252,6 +284,9 @@ export class SimulationEngine {
     }
     if (!this.components.has(componentId)) {
       return false;
+    }
+    if (this.systemComponentIds.has(componentId)) {
+      throw new ParadoxError("INVALID_STATE", `Cannot unregister system component: ${componentId}`);
     }
     this.components.delete(componentId);
     const idx = this.componentOrder.indexOf(componentId);
@@ -337,12 +372,23 @@ export class SimulationEngine {
     this.initialized = true;
     this.runStatus = "PAUSED";
     const ctx = this.createContext();
-    for (const id of this.componentOrder) {
-      const comp = this.components.get(id)!;
-      comp.init(ctx);
+    try {
+      for (const id of this.componentOrder) {
+        const comp = this.components.get(id)!;
+        comp.init(ctx);
+      }
+      this.flushReplayCommandsForCurrentSeq();
+      this.evaluateTerminationPrePop();
+    } catch (error) {
+      if (
+        error instanceof ParadoxError &&
+        (error.code === "RESOURCE_LIMIT_EXCEEDED" || error.code === "ZERO_TIME_CYCLE_LIMIT_EXCEEDED")
+      ) {
+        this.runStatus = "ABORTED_LIMIT_EXCEEDED";
+        this.lastError = error;
+      }
+      throw error;
     }
-    this.flushReplayCommandsForCurrentSeq();
-    this.evaluateTerminationPrePop();
   }
 
   /**
@@ -352,18 +398,27 @@ export class SimulationEngine {
     if (!this.initialized) {
       throw new ParadoxError("INVALID_STATE", "Cannot enqueue live command before initialize()");
     }
+    if (this.currentEventId !== null) {
+      throw new ParadoxError("INVALID_STATE", "Cannot enqueue live command mid-event execution");
+    }
     if (this.isTerminalStatus(this.runStatus)) {
       throw new ParadoxError("INVALID_STATE", `Cannot enqueue live command while status is ${this.runStatus}`);
     }
     const command: RecordedCommand = {
-      commandSeq: this.nextCommandSeq++,
+      commandSeq: this.nextCommandSeq,
       atTimeUs: this.virtualTimeUs,
       afterSeq: this.lastProcessedSeq,
       action
     };
-    this.recordedCommands.push(command);
-    this.replayCursor = this.recordedCommands.length;
     this.scheduleExternalCommandEvent(command);
+    this.nextCommandSeq += 1;
+    if (this.replayCursor >= this.recordedCommands.length) {
+      this.recordedCommands.push(command);
+      this.replayCursor = this.recordedCommands.length;
+    } else {
+      this.recordedCommands.splice(this.replayCursor, 0, command);
+      this.replayCursor += 1;
+    }
     return command;
   }
 
@@ -484,6 +539,15 @@ export class SimulationEngine {
         }
         target.onEvent(event, ctx);
       }
+    } catch (error) {
+      if (
+        error instanceof ParadoxError &&
+        (error.code === "RESOURCE_LIMIT_EXCEEDED" || error.code === "ZERO_TIME_CYCLE_LIMIT_EXCEEDED")
+      ) {
+        this.runStatus = "ABORTED_LIMIT_EXCEEDED";
+        this.lastError = error;
+      }
+      throw error;
     } finally {
       this.currentEventId = null;
       this.currentCausalParentEventId = null;
@@ -492,7 +556,18 @@ export class SimulationEngine {
 
     this.lastProcessedSeq += 1;
     this.eventsProcessed += 1;
-    this.flushReplayCommandsForCurrentSeq();
+    try {
+      this.flushReplayCommandsForCurrentSeq();
+    } catch (error) {
+      if (
+        error instanceof ParadoxError &&
+        (error.code === "RESOURCE_LIMIT_EXCEEDED" || error.code === "ZERO_TIME_CYCLE_LIMIT_EXCEEDED")
+      ) {
+        this.runStatus = "ABORTED_LIMIT_EXCEEDED";
+        this.lastError = error;
+      }
+      throw error;
+    }
     this.evaluateTerminationPostStep();
 
     return {

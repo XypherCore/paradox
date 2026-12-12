@@ -147,6 +147,7 @@ interface PrimarySerializedSnapshot {
   localClock?: LocalClockSnapshot;
   lastLocalWriteClockUs?: number | null;
   diskModel?: DiskIoFaultSnapshot;
+  pendingCommandRestoreIds?: string[];
 }
 
 const PRIMARY_OP_DONE_EVENT = "paradox.repl.primary.op_done" as const;
@@ -249,6 +250,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
   private pendingPumpTimerId: string | null = null;
   private catchupTimerId: string | null = null;
   private walFlushTimerId: string | null = null;
+  private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: ReplicatedPrimaryOptions) {
     const standbyAckStage = options.standbyAckStage ?? "APPLIED";
@@ -352,6 +354,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
     if (event.kind === FAULT_EVENT_KIND) {
+      this.pendingCommandRestoreIds.delete(event.eventId);
       this.applyFault(event.payload as FaultDispatchPayload, ctx);
       return;
     }
@@ -399,7 +402,10 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
     const payload = externalCommandToFaultPayload(command);
-    scheduleCommandRestoreIfNeeded(payload, ctx);
+    const restoreEventId = scheduleCommandRestoreIfNeeded(payload, ctx);
+    if (restoreEventId !== null) {
+      this.pendingCommandRestoreIds.add(restoreEventId);
+    }
     this.applyFault(payload, ctx);
   }
 
@@ -495,6 +501,9 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     if (this.catchupTimerId !== null) ids.push(this.catchupTimerId);
     if (this.walFlushTimerId !== null) ids.push(this.walFlushTimerId);
     if (this.rateDrainEventId !== null) ids.push(this.rateDrainEventId);
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ids.push(restoreId);
+    }
     return ids;
   }
 
@@ -603,6 +612,10 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
   public onRemoved(ctx: SimulationContext): void {
     this.drainActiveAndQueued("ENTITY_REMOVED", "BRANCH_MUTATION_ENTITY_REMOVED", ctx);
     this.cancelMaintenanceTimers(ctx);
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ctx.cancel(restoreId);
+    }
+    this.pendingCommandRestoreIds.clear();
     this.metricsSink?.markComponentRemoved?.(this.id, ctx.virtualTimeUs);
     ctx.emitTrace({
       type: "BRANCH_MUTATION_ENTITY_REMOVED",
@@ -665,7 +678,10 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
             lastLocalWriteClockUs: this.lastLocalWriteClockUs
           }
         : {}),
-      ...(this.diskModelUsed && this.diskModel ? { diskModel: this.diskModel.snapshot() } : {})
+      ...(this.diskModelUsed && this.diskModel ? { diskModel: this.diskModel.snapshot() } : {}),
+      ...(this.pendingCommandRestoreIds.size > 0
+        ? { pendingCommandRestoreIds: [...this.pendingCommandRestoreIds].sort() }
+        : {})
     };
   }
 
@@ -759,6 +775,8 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         this.rateLimiter = new TokenBucketRateLimiter<NetworkEnvelope>(s.rateLimiter.config);
       }
       this.rateLimiter.restore(s.rateLimiter);
+    } else {
+      this.rateLimiter = undefined;
     }
     this.rateDrainEventId = s.rateDrainEventId ?? null;
     if (s.idempotencyCache !== undefined) {
@@ -766,6 +784,8 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
         this.idempotencyCache = new BoundedIdempotencyCache(s.idempotencyCache.config);
       }
       this.idempotencyCache.restore(s.idempotencyCache);
+    } else {
+      this.idempotencyCache = undefined;
     }
     this.coalescedWaiters.clear();
     if (s.coalescedWaiters !== undefined) {
@@ -793,10 +813,25 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
       this.localClockUsed = true;
       this.ensureLocalClock().restore(s.localClock);
       this.lastLocalWriteClockUs = s.lastLocalWriteClockUs ?? null;
+    } else {
+      this.localClock = undefined;
+      this.localClockUsed = false;
+      this.lastLocalWriteClockUs = null;
     }
     if (s.diskModel !== undefined) {
       this.diskModelUsed = true;
       this.ensureDiskModel().restore(s.diskModel);
+    } else {
+      this.diskModel = undefined;
+      this.diskModelUsed = false;
+    }
+    this.pendingCommandRestoreIds.clear();
+    if (Array.isArray(s.pendingCommandRestoreIds)) {
+      for (const id of s.pendingCommandRestoreIds) {
+        if (typeof id === "string") {
+          this.pendingCommandRestoreIds.add(id);
+        }
+      }
     }
     this.monitor?.registerPrimary(this.id);
   }
@@ -913,10 +948,11 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
       return;
     }
     const waitUs = this.rateLimiter.waitTimeUsForTokens(head.costTokens, ctx.virtualTimeUs);
-    const fireAtUs = addSimTimeUs(ctx.virtualTimeUs, Math.max(1, waitUs));
-    if (fireAtUs > MAX_VIRTUAL_TIME_US) {
+    const stepUs = Math.max(1, waitUs);
+    if (ctx.virtualTimeUs >= MAX_VIRTUAL_TIME_US || stepUs > MAX_VIRTUAL_TIME_US - ctx.virtualTimeUs) {
       return;
     }
+    const fireAtUs = addSimTimeUs(ctx.virtualTimeUs, stepUs);
     this.rateDrainEventId = ctx.schedule({
       timestampUs: fireAtUs,
       priority: EventPriority.COMPONENT_WORK,
@@ -1093,9 +1129,9 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     const jitterDelta = this.jitterUs > 0 ? ctx.getPrng(this.id).nextInt(0, this.jitterUs + 1) : 0;
     let diskExtraUs = 0;
     if (this.diskModelUsed && this.diskModel) {
-      const ioEval = this.diskModel.evaluateIoOperation(envelope.operation, ctx.getPrng(`${this.id}:disk`));
-      if (ioEval.ok && ioEval.slowed && ioEval.extraDelayUs > 0) {
-        diskExtraUs = ioEval.extraDelayUs;
+      const slowEval = this.diskModel.evaluateSlowDelay(envelope.operation, ctx.getPrng(`${this.id}:disk`));
+      if (slowEval.slowed && slowEval.extraDelayUs > 0) {
+        diskExtraUs = slowEval.extraDelayUs;
         this.resilienceMonitor?.recordDiskSlowIo(diskExtraUs);
       }
     }
@@ -1157,7 +1193,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     const { envelope } = op;
     if (envelope.operation === "READ" || envelope.kind === "REPL_FORWARD_READ") {
       if (this.diskModelUsed && this.diskModel) {
-        const readDiskEval = this.diskModel.evaluateIoOperation("READ", ctx.getPrng(`${this.id}:disk`));
+        const readDiskEval = this.diskModel.evaluateFailure("READ");
         if (!readDiskEval.ok) {
           this.resilienceMonitor?.recordDiskIoError();
           this.abortOpIdempotency(op, "DISK_IO_ERROR", event.eventId, ctx);
@@ -1211,7 +1247,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     // without allocating an LSN or mutating WAL/KV. Under VOLATILE_TAIL_LOSS, memory append succeeds while
     // disk flush in flushVolatileTailToDurable() fails and triggers real ackedWritesLost if Primary crashes.
     if (this.crashDurabilityMode === "DURABLE_WAL" && this.diskModelUsed && this.diskModel) {
-      const writeDiskEval = this.diskModel.evaluateIoOperation("WRITE", ctx.getPrng(`${this.id}:disk`));
+      const writeDiskEval = this.diskModel.evaluateFailure("WRITE");
       if (!writeDiskEval.ok) {
         this.resilienceMonitor?.recordDiskIoError();
         this.abortOpIdempotency(op, "DISK_IO_ERROR", event.eventId, ctx);
@@ -1458,7 +1494,7 @@ export class ReplicatedPrimaryComponent implements SimulationComponent {
     const head = this.getHeadLsn();
     if (head <= this.durableFlushedLsn) return;
     if (this.diskModelUsed && this.diskModel) {
-      const flushEval = this.diskModel.evaluateIoOperation("WRITE", ctx.getPrng(`${this.id}:disk`));
+      const flushEval = this.diskModel.evaluateFailure("WRITE");
       if (!flushEval.ok) {
         this.resilienceMonitor?.recordDiskWalFlushFailure();
         this.resilienceMonitor?.recordDiskIoError();

@@ -263,6 +263,8 @@ export class TraceStore implements TraceRecorder {
       traceTruncated: anchor.traceTruncated,
       truncatedCount: anchor.evictedCount,
       tracePrefixDigest: anchor.tracePrefixDigest,
+      inheritedPrefixDigest: this.inheritedPrefixDigest,
+      mixWords: [this.mixW0, this.mixW1, this.mixW2, this.mixW3],
       events: this.getAll().map((ev) => deepCloneJson(ev))
     };
   }
@@ -294,7 +296,21 @@ export class TraceStore implements TraceRecorder {
     this.nextTraceSeq = snap.nextTraceSeq as number;
     this.traceTruncated = snap.traceTruncated;
     this.truncatedCount = snap.truncatedCount as number;
-    if (typeof snap.tracePrefixDigest === "string" && /^[0-9a-f]{64}$/.test(snap.tracePrefixDigest)) {
+    const snapInheritedDigest = snap.inheritedPrefixDigest;
+    const snapMixWords = snap.mixWords;
+    const hasExactAnchorState =
+      typeof snapInheritedDigest === "string" &&
+      /^[0-9a-f]{64}$/.test(snapInheritedDigest) &&
+      Array.isArray(snapMixWords) &&
+      snapMixWords.length === 4 &&
+      snapMixWords.every((w) => Number.isInteger(w) && w >= 0 && w <= 0xffffffff);
+    if (hasExactAnchorState) {
+      this.inheritedPrefixDigest = snapInheritedDigest;
+      this.mixW0 = (snapMixWords[0] ?? 0) >>> 0;
+      this.mixW1 = (snapMixWords[1] ?? 0) >>> 0;
+      this.mixW2 = (snapMixWords[2] ?? 0) >>> 0;
+      this.mixW3 = (snapMixWords[3] ?? 0) >>> 0;
+    } else if (typeof snap.tracePrefixDigest === "string" && /^[0-9a-f]{64}$/.test(snap.tracePrefixDigest)) {
       this.inheritedPrefixDigest = snap.tracePrefixDigest;
     }
 
@@ -327,7 +343,9 @@ export class TraceStore implements TraceRecorder {
       }
       this.buffer.push(ev);
       this.indexRecord(ev);
-      this.mixRecordIntoAnchor(ev);
+      if (!hasExactAnchorState && typeof snap.tracePrefixDigest !== "string") {
+        this.mixRecordIntoAnchor(ev);
+      }
     }
   }
 

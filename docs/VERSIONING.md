@@ -1,6 +1,6 @@
 # Versioning, Branching & Release Policy
 
-**Last Updated:** 2026-12-04  
+**Last Updated:** 2026-12-09  
 PARADOX follows **Semantic Versioning (`MAJOR.MINOR.PATCH`)** combined with a strict **version-driven branch workflow**.
 
 ---
@@ -21,10 +21,10 @@ PARADOX distinguishes **three** separate version numbers so experiment definitio
 
 | Identifier | Example | Compatibility Contract |
 | :--- | :--- | :--- |
-| **Product / Package Version** (`productVersion`) | `0.3.1` (Studio patch) / `0.3.0` (core libs) | Tracks overall workspace release milestone (`release/v0.3.0`, `release/v0.3.1`). Patch releases (`0.3.1`) may update `@paradox/studio` without breaking `0.3.0` core snapshots. |
-| **Experiment Schema Version** (`schemaVersion`) | `"1.0.0"` / `"1.1.0"` (`>=0.1.0 <0.4.0`) | Versioned declarative JSON contract for saved/exported experiments. `"1.0.0"` experiments (`v0.1.0`/`v0.2.0`) import cleanly into `v0.3.0`/`v0.3.1` (`DEC-020`); replication experiments require `"1.1.0"` (`v0.3.0` P3.3). |
+| **Product / Package Version** (`productVersion`) | `0.5.0` (`release/v0.5.0`) / `0.4.0` (`main` @ `5652f7e`) | Tracks overall workspace release milestone (`release/v0.3.0` -> `v0.4.0` -> `v0.5.0`; `v0.3.1` incorporated into `v0.4.0`). |
+| **Experiment Schema Version** (`schemaVersion`) | `"1.0.0"` / `"1.1.0"` / `"1.2.0"` (`>=0.1.0 <0.6.0` on `0.5.0`) | Versioned declarative JSON contract (`"1.0.0"` Genesis/Divergence, `"1.1.0"` replication, `"1.2.0"` resilience; `"1.3.0"` planned for `P5.4` consensus). |
 | **Workspace Bundle Version** (`bundleVersion`) | `"2.0.0"` | Portable multi-branch checkpoint + trace segment JSON bundle introduced in `v0.2.0` (`<= 16 MiB`, SHA-256 verified). |
-| **Engine & Snapshot Version** (`engineVersion`, `snapshotFormatVersion`) | `"0.3.0"` / `2` | Tracks simulation core semantics and serialized checkpoint format (`PARADOX_CORE_VERSION` retained at `"0.3.0"` in `v0.3.1` to preserve checkpoint parity). **Cross-version `SimulationSnapshot` compatibility is explicitly NOT guaranteed**: restoring a checkpoint created under an older engine version is rejected cleanly (`INCOMPATIBLE_SNAPSHOT_VERSION`). |
+| **Engine & Snapshot Version** (`engineVersion`, `snapshotFormatVersion`) | `"0.5.0"` / `2` | Tracks simulation core semantics and serialized checkpoint format (`PARADOX_CORE_VERSION === "0.5.0"` on `release/v0.5.0`). **Cross-version `SimulationSnapshot` compatibility is explicitly NOT guaranteed**: restoring a checkpoint created under an older engine version is rejected cleanly (`INCOMPATIBLE_SNAPSHOT_VERSION`). |
 
 ---
 
@@ -47,5 +47,5 @@ PARADOX distinguishes **three** separate version numbers so experiment definitio
 ## 4. Tagging & Public Release Rules
 
 - **Internal Milestone `v0.0.1`:** Internal documentation baseline (`v0.0.1`, `docs-v1`); zero public GitHub Release.
-- **Technical Previews & Releases (`v0.1.0`–`v0.3.0`):** Tagged `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), and `v0.3.0` (`97a42c0`) cleanly on `main`.
+- **Technical Previews & Releases (`v0.1.0`–`v0.4.0`):** Tagged `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), `v0.3.0` (`97a42c0`), and `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) cleanly on `main`.
 - **Open-Source License:** Codebase is licensed under **Apache License, Version 2.0** ([LICENSE](../LICENSE), [NOTICE](../NOTICE)). Workspace packages declare `"license": "Apache-2.0"` while keeping `"private": true` until explicit package publishing approval.

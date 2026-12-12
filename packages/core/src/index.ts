@@ -36,6 +36,7 @@ export {
   DEFAULT_RESOURCE_LIMITS,
   EventPriority,
   HARD_RESOURCE_CEILINGS,
+  MAX_SYSTEM_COMPONENTS,
   type ExternalCommandAction,
   type MetricsHook,
   type RecordedCommand,
@@ -53,7 +54,7 @@ export {
   type TraceRecorder
 } from "./types.js";
 
-export const PARADOX_CORE_VERSION = "0.4.0" as const;
+export const PARADOX_CORE_VERSION = "0.5.0" as const;
 export const PARADOX_SNAPSHOT_FORMAT_VERSION = 2 as const;
 
 export const CORE_BOUNDARY = {

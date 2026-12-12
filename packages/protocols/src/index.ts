@@ -32,8 +32,74 @@ export {
   type WriteAckPolicy,
   type WriteTimeoutBehavior
 } from "./types.js";
+export {
+  RAFT_RESOURCE_CEILINGS,
+  assessAggregateConsensusBudget,
+  assertAggregateConsensusBudget,
+  computeMatchedThrough,
+  computeRaftCommandDigest,
+  computeSafeFollowerCommitIndex,
+  validateConsensusConfig,
+  type AggregateConsensusBudgetAssessment,
+  type AppendEntriesRequest,
+  type AppendEntriesResponse,
+  type ConsensusClusterBudgetInput,
+  type ConsensusConfigValidationInput,
+  type RaftClientOutcomeKind,
+  type RaftEntryKind,
+  type RaftInvariantId,
+  type RaftInvariantObservation,
+  type RaftInvariantViolation,
+  type RaftLogEntry,
+  type RaftPersistenceMode,
+  type RaftReadConsistencyPolicy,
+  type RaftRole,
+  type RequestVoteRequest,
+  type RequestVoteResponse
+} from "./raft/raft-types.js";
+export {
+  CONSENSUS_INVARIANT_MONITOR_ID,
+  RaftInvariantMonitor,
+  type AppliedEntryRecord,
+  type ClusterInvariantReport,
+  type CommittedEntryRecord,
+  type ConsensusElectionEventRecord,
+  type DurableNodeBaseline,
+  type PersistenceOpRecord,
+  type RaftInvariantMonitorOptions,
+  type RaftInvariantMonitorSnapshot,
+  type RaftInvariantReport,
+  type SerializedClusterLedger
+} from "./raft/raft-invariants.js";
+export {
+  RaftNodeComponent,
+  extractConsensusSummaryView,
+  type RaftConsensusReconfigurePatch,
+  type RaftKvEntryPreview,
+  type RaftLogEntryPreview,
+  type RaftNodeInspectionSnapshot,
+  type RaftNodeOptions,
+  type RaftPeerProgressView,
+  type RaftPendingClientOpPreview
+} from "./raft/raft-node.js";
+export {
+  minimizeExplorerActionPath,
+  minimizeFaultSchedule,
+  minimizeSequenceDeltaDebug,
+  replayExplorerActions,
+  runBoundedRaftStateExploration,
+  type BoundedExplorationOptions,
+  type BoundedExplorationReport,
+  type BoundedExplorerBounds,
+  type ExplorerActionKind,
+  type ExplorerActionStep,
+  type ExplorerNodeObservation,
+  type ExplorerProtocolObservation,
+  type ExplorerSearchStrategy,
+  type MinimizeResult
+} from "./raft/raft-explorer.js";
 
 export const PROTOCOLS_PACKAGE_INFO = {
   packageName: "@paradox/protocols",
-  version: "0.4.0"
+  version: "0.5.0"
 } as const;

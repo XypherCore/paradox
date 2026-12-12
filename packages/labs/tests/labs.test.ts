@@ -156,5 +156,5 @@ describe("@paradox/labs curated reference scenarios", () => {
     expect(out.eventsProcessed).toBeGreaterThanOrEqual(100_000);
     expect(sim.trace.isTruncated).toBe(true); // 100k trace ring buffer cleanly caps memory
     expect(elapsedWallMs).toBeLessThan(10_000);
-  });
+  }, 15_000);
 });

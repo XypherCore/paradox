@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { RESILIENCE_MODEL_DOCS, RESILIENCE_PACKAGE_INFO } from "../src/index.js";
 
 describe("@paradox/resilience smoke & docs", () => {
-  it("exports package metadata at v0.4.0 with zero external dependencies", () => {
+  it("exports package metadata at v0.5.0 with zero external dependencies", () => {
     expect(RESILIENCE_PACKAGE_INFO).toEqual({
       packageName: "@paradox/resilience",
-      version: "0.4.0",
+      version: "0.5.0",
       zeroExternalDependencies: true
     });
     expect(RESILIENCE_MODEL_DOCS.length).toBeGreaterThanOrEqual(6);

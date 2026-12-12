@@ -13,6 +13,7 @@ import {
 import {
   FAULT_EVENT_KIND,
   externalCommandToFaultPayload,
+  scheduleCommandRestoreIfNeeded,
   type FaultDispatchPayload
 } from "@paradox/faults";
 import {
@@ -47,9 +48,12 @@ interface BackendHealthState {
 }
 
 interface ActiveRouteEntry {
+  routeKey?: string | undefined;
+  seq?: number | undefined;
   requestId: string;
   clientNodeId: string;
   backendId: string;
+  correlationTag?: string | undefined;
 }
 
 interface ActiveProbeEntry {
@@ -66,6 +70,7 @@ interface LoadBalancerSerializedSnapshot {
   backendHealth: Record<string, BackendHealthState>;
   activeRoutes: ActiveRouteEntry[];
   activeProbes: ActiveProbeEntry[];
+  pendingCommandRestoreIds?: string[];
 }
 
 const LB_PROBE_TICK_EVENT = "paradox.lb.health_probe_tick" as const;
@@ -90,10 +95,12 @@ export class LoadBalancerComponent implements SimulationComponent {
   private availability: "HEALTHY" | "CRASHED" = "HEALTHY";
   private rrCursor = 0;
   private probeSeq = 0;
+  private routeSeq = 0;
   private nextProbeTimerId: string | null = null;
   private readonly backendHealth = new Map<string, BackendHealthState>();
   private readonly activeRoutes = new Map<string, ActiveRouteEntry>();
   private readonly activeProbes = new Map<string, ActiveProbeEntry>();
+  private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: LoadBalancerOptions) {
     this.id = options.id;
@@ -115,6 +122,7 @@ export class LoadBalancerComponent implements SimulationComponent {
 
   public onEvent(event: SimulationEvent, ctx: SimulationContext): void {
     if (event.kind === FAULT_EVENT_KIND) {
+      this.pendingCommandRestoreIds.delete(event.eventId);
       this.applyFault(event.payload as FaultDispatchPayload, ctx);
       return;
     }
@@ -132,7 +140,12 @@ export class LoadBalancerComponent implements SimulationComponent {
   }
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
-    this.applyFault(externalCommandToFaultPayload(command), ctx);
+    const payload = externalCommandToFaultPayload(command);
+    const restoreEventId = scheduleCommandRestoreIfNeeded(payload, ctx);
+    if (restoreEventId !== null) {
+      this.pendingCommandRestoreIds.add(restoreEventId);
+    }
+    this.applyFault(payload, ctx);
   }
 
   public getTelemetry(): NodeTelemetrySnapshot {
@@ -163,6 +176,9 @@ export class LoadBalancerComponent implements SimulationComponent {
     for (const probe of this.activeProbes.values()) {
       ids.push(probe.timeoutEventId);
     }
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ids.push(restoreId);
+    }
     return ids;
   }
 
@@ -178,11 +194,14 @@ export class LoadBalancerComponent implements SimulationComponent {
       nextProbeTimerId: this.nextProbeTimerId,
       backendHealth: healthOut,
       activeRoutes: [...this.activeRoutes.values()]
-        .sort((a, b) => a.requestId.localeCompare(b.requestId))
+        .sort((a, b) => (a.routeKey ?? a.requestId).localeCompare(b.routeKey ?? b.requestId))
         .map((r) => deepCloneJson(r)),
       activeProbes: [...this.activeProbes.values()]
         .sort((a, b) => a.probeId.localeCompare(b.probeId))
-        .map((p) => deepCloneJson(p))
+        .map((p) => deepCloneJson(p)),
+      ...(this.pendingCommandRestoreIds.size > 0
+        ? { pendingCommandRestoreIds: [...this.pendingCommandRestoreIds].sort() }
+        : {})
     };
   }
 
@@ -238,7 +257,13 @@ export class LoadBalancerComponent implements SimulationComponent {
       ) {
         throw new ParadoxError("INVALID_STATE", `Malformed activeRoute in LoadBalancer snapshot for ${this.id}`);
       }
-      nextRoutes.set(r.requestId, r as ActiveRouteEntry);
+      const routeKey =
+        typeof r.routeKey === "string" && r.routeKey.length > 0
+          ? r.routeKey
+          : typeof r.correlationTag === "string"
+            ? `${r.requestId}::${r.correlationTag}`
+            : r.requestId;
+      nextRoutes.set(routeKey, r as ActiveRouteEntry);
     }
 
     const nextProbes = new Map<string, ActiveProbeEntry>();
@@ -271,6 +296,21 @@ export class LoadBalancerComponent implements SimulationComponent {
     this.activeProbes.clear();
     for (const [k, v] of nextProbes) {
       this.activeProbes.set(k, v);
+    }
+    this.pendingCommandRestoreIds.clear();
+    let maxRouteSeq = 0;
+    for (const r of nextRoutes.values()) {
+      if (typeof r.seq === "number" && r.seq > maxRouteSeq) {
+        maxRouteSeq = r.seq;
+      }
+    }
+    this.routeSeq = maxRouteSeq;
+    if (Array.isArray(s.pendingCommandRestoreIds)) {
+      for (const id of s.pendingCommandRestoreIds) {
+        if (typeof id === "string") {
+          this.pendingCommandRestoreIds.add(id);
+        }
+      }
     }
   }
 
@@ -359,9 +399,9 @@ export class LoadBalancerComponent implements SimulationComponent {
         this.activeProbes.delete(probeId);
       }
     }
-    for (const [requestId, route] of this.activeRoutes.entries()) {
+    for (const [routeKey, route] of this.activeRoutes.entries()) {
       if (route.backendId === backendId) {
-        this.activeRoutes.delete(requestId);
+        this.activeRoutes.delete(routeKey);
       }
     }
   }
@@ -378,6 +418,10 @@ export class LoadBalancerComponent implements SimulationComponent {
       ctx.cancel(probe.timeoutEventId);
     }
     this.activeProbes.clear();
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ctx.cancel(restoreId);
+    }
+    this.pendingCommandRestoreIds.clear();
     for (const route of this.activeRoutes.values()) {
       ctx.emitTrace({
         type: "BRANCH_MUTATION_ENTITY_REMOVED",
@@ -433,6 +477,7 @@ export class LoadBalancerComponent implements SimulationComponent {
           sourceNodeId: this.id,
           targetNodeId: envelope.replyToNodeId,
           replyToNodeId: this.id,
+          ...(envelope.correlationTag !== undefined ? { correlationTag: envelope.correlationTag } : {}),
           ok: false,
           failureReason: "NO_HEALTHY_BACKENDS_503",
           causalParentEventId: event.eventId
@@ -440,10 +485,18 @@ export class LoadBalancerComponent implements SimulationComponent {
         return;
       }
 
-      this.activeRoutes.set(envelope.requestId, {
+      const routeKey =
+        envelope.correlationTag !== undefined
+          ? `${envelope.requestId}::${envelope.correlationTag}`
+          : envelope.requestId;
+      this.routeSeq += 1;
+      this.activeRoutes.set(routeKey, {
+        routeKey,
+        seq: this.routeSeq,
         requestId: envelope.requestId,
         clientNodeId: envelope.replyToNodeId,
-        backendId
+        backendId,
+        ...(envelope.correlationTag !== undefined ? { correlationTag: envelope.correlationTag } : {})
       });
 
       ctx.emitTrace({
@@ -462,6 +515,7 @@ export class LoadBalancerComponent implements SimulationComponent {
         sourceNodeId: this.id,
         targetNodeId: backendId,
         replyToNodeId: this.id,
+        ...(envelope.correlationTag !== undefined ? { correlationTag: envelope.correlationTag } : {}),
         ...(envelope.meta !== undefined ? { meta: deepCloneJson(envelope.meta) } : {}),
         causalParentEventId: event.eventId
       });
@@ -469,11 +523,36 @@ export class LoadBalancerComponent implements SimulationComponent {
     }
 
     if (envelope.kind === "CLIENT_RESPONSE") {
-      const route = this.activeRoutes.get(envelope.requestId);
-      if (!route) {
+      const exactKey =
+        envelope.correlationTag !== undefined
+          ? `${envelope.requestId}::${envelope.correlationTag}`
+          : envelope.requestId;
+      let matchedKey: string | undefined = this.activeRoutes.has(exactKey) ? exactKey : undefined;
+      if (matchedKey === undefined && envelope.correlationTag === undefined) {
+        if (this.activeRoutes.has(envelope.requestId)) {
+          matchedKey = envelope.requestId;
+        } else {
+          for (const [k, r] of this.activeRoutes.entries()) {
+            if (r.requestId === envelope.requestId) {
+              matchedKey = k;
+              break;
+            }
+          }
+        }
+      }
+      if (matchedKey === undefined) {
         return;
       }
-      this.activeRoutes.delete(envelope.requestId);
+      const route = this.activeRoutes.get(matchedKey)!;
+      this.activeRoutes.delete(matchedKey);
+      if (envelope.ok === true) {
+        const completedSeq = route.seq ?? 0;
+        for (const [k, r] of this.activeRoutes.entries()) {
+          if (r.requestId === envelope.requestId && (r.seq ?? 0) < completedSeq) {
+            this.activeRoutes.delete(k);
+          }
+        }
+      }
       sendOverLink(ctx, this.links, {
         messageId: ctx.nextEntityId("msg"),
         kind: "CLIENT_RESPONSE",
@@ -482,6 +561,7 @@ export class LoadBalancerComponent implements SimulationComponent {
         sourceNodeId: this.id,
         targetNodeId: route.clientNodeId,
         replyToNodeId: this.id,
+        ...(envelope.correlationTag !== undefined ? { correlationTag: envelope.correlationTag } : {}),
         ok: envelope.ok,
         failureReason: envelope.failureReason,
         ...(envelope.meta !== undefined ? { meta: deepCloneJson(envelope.meta) } : {}),

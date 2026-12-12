@@ -1,4 +1,5 @@
 import { ParadoxError, deepCloneJson, MIN_VIRTUAL_TIME_US } from "@paradox/core";
+import { RaftNodeComponent } from "@paradox/protocols";
 import {
   hydrateExperiment,
   validateExperiment,
@@ -8,7 +9,12 @@ import {
 } from "@paradox/schema";
 import type { CheckpointManager } from "./checkpoint-manager.js";
 import { applyBranchMutationBatch } from "./mutations.js";
-import { extractReplicationStats, extractResilienceStats, verifyAndRestoreSnapshotV2 } from "./snapshot-v2.js";
+import {
+  extractConsensusStats,
+  extractReplicationStats,
+  extractResilienceStats,
+  verifyAndRestoreSnapshotV2
+} from "./snapshot-v2.js";
 import { buildForkBoundary, type TraceLineageStore } from "./trace-lineage.js";
 import {
   BRANCHING_LIMITS,
@@ -219,6 +225,7 @@ export class BranchManager {
     if (status === "COMPLETED_BY_CONDITION" || status === "ABORTED_LIMIT_EXCEEDED") {
       const repStats = extractReplicationStats(sim);
       const resStats = extractResilienceStats(sim);
+      const consStats = extractConsensusStats(sim);
       outcomeSummary = {
         status,
         endTimeUs: virtualTimeUs,
@@ -231,7 +238,8 @@ export class BranchManager {
               maxReplicaLagEntries: repStats.maxReplicaLagEntries
             }
           : {}),
-        ...(resStats ? { resilienceSummary: resStats } : {})
+        ...(resStats ? { resilienceSummary: resStats } : {}),
+        ...(consStats ? { consensusSummary: consStats } : {})
       };
     }
 
@@ -323,6 +331,24 @@ export class BranchManager {
       branchId = `branch-${String(this.nextBranchSeq++)}`;
     }
 
+    if (sim.consensusMonitor) {
+      const forkedPairs = new Set<string>();
+      for (const comp of sim.nodes.values()) {
+        if (comp instanceof RaftNodeComponent) {
+          const clusterId = comp.getClusterId();
+          const sourceBranchId = comp.getBranchId();
+          const pairKey = `${clusterId}\u0000${sourceBranchId}`;
+          if (!forkedPairs.has(pairKey)) {
+            forkedPairs.add(pairKey);
+            if (sourceBranchId !== branchId) {
+              sim.consensusMonitor.forkClusterLedger(clusterId, sourceBranchId, branchId);
+            }
+          }
+          comp.setBranchId(branchId);
+        }
+      }
+    }
+
     // Collect full immutable ancestor segment set up to parentCkpt.traceCutoffSeq
     const ancestorSegSet = new Set<string>(parentBranch?.ancestorTraceSegmentIds ?? []);
     for (const segId of parentCkpt.traceSegmentIds) {
@@ -378,6 +404,7 @@ export class BranchManager {
         ? (() => {
             const forkRep = extractReplicationStats(sim);
             const forkRes = extractResilienceStats(sim);
+            const forkCons = extractConsensusStats(sim);
             return {
               outcomeSummary: {
                 status: forkStatus,
@@ -391,7 +418,8 @@ export class BranchManager {
                       maxReplicaLagEntries: forkRep.maxReplicaLagEntries
                     }
                   : {}),
-                ...(forkRes ? { resilienceSummary: forkRes } : {})
+                ...(forkRes ? { resilienceSummary: forkRes } : {}),
+                ...(forkCons ? { consensusSummary: forkCons } : {})
               }
             };
           })()

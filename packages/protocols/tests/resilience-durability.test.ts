@@ -336,4 +336,173 @@ describe("v0.4.0 @paradox/protocols resilience & durability integration", () => 
     expect(restoredSim.engine.getCanonicalStateHash()).toBe(targetHash);
     expect(restoredSim.resMonitor.getSummary()).toEqual(sim.resMonitor.getSummary());
   });
+
+  it("drains ReplicatedReplica readQueue after DISK_IO_ERROR recovery, avoids double disk error counting, and times out forwardedReads cleanly", () => {
+    const l = new LinkDirectory();
+    l.register("d-rep", "d", "rep");
+    l.register("rep-pri", "pri", "rep");
+    const resMon = new ResilienceMonitor();
+    const replMon = new ReplicationConsistencyMonitor();
+    const responses: NetworkEnvelope[] = [];
+    const drv: SimulationComponent = {
+      id: "d",
+      kind: "drv",
+      init(ctx) {
+        for (const reqId of ["r1", "r2"]) {
+          sendOverLink(ctx, l, {
+            messageId: `m-${reqId}`,
+            kind: "DB_REQUEST",
+            requestId: reqId,
+            operation: "READ",
+            sourceNodeId: "d",
+            targetNodeId: "rep",
+            replyToNodeId: "d",
+            causalParentEventId: null
+          });
+        }
+      },
+      onEvent(ev) {
+        if (ev.kind === NODE_DELIVERY_EVENT_KIND) {
+          responses.push(ev.payload as NetworkEnvelope);
+        }
+      },
+      snapshot() {
+        return { count: responses.length };
+      },
+      restore() {}
+    };
+    const pri = new ReplicatedPrimaryComponent({
+      id: "pri",
+      replicaIds: ["rep"],
+      replicationMode: "ASYNC",
+      writeAckPolicy: "LEADER_ONLY",
+      readLatencyMs: 5,
+      writeLatencyMs: 10,
+      maxConnections: 2,
+      maxQueueDepth: 8,
+      replicationDelayMs: 5,
+      links: l,
+      monitor: replMon,
+      resilienceMonitor: resMon
+    });
+    const rep = new ReplicatedReplicaComponent({
+      id: "rep",
+      primaryId: "pri",
+      applyLatencyMs: 2,
+      readLatencyMs: 20,
+      maxConnections: 1,
+      maxQueueDepth: 8,
+      waitForLsnTimeoutMs: 40,
+      links: l,
+      monitor: replMon,
+      resilienceMonitor: resMon
+    });
+    const eng = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.2.0",
+      masterSeed: "rep-disk-queue",
+      termination: { maxVirtualTimeUs: msToUs(300), stopWhenIdle: true }
+    });
+    eng.registerComponent(makeLink("d-rep", "d", "rep", 1));
+    eng.registerComponent(makeLink("rep-pri", "pri", "rep", 5));
+    eng.registerComponent(drv);
+    eng.registerComponent(pri);
+    eng.registerComponent(rep);
+    eng.registerSystemComponent(replMon);
+    eng.registerSystemComponent(resMon);
+    eng.registerSystemComponent(
+      new FaultSchedulerComponent([
+        { id: "df", atTimeMs: 0, type: "DISK_FAILURE", targetId: "rep", mode: "FAIL_ALL_IO", durationMs: 30 }
+      ])
+    );
+
+    eng.runToCompletion();
+    const byReq = new Map(responses.map((r) => [r.requestId, r]));
+    expect(byReq.get("r1")?.ok).toBe(false);
+    expect(byReq.get("r1")?.failureReason).toBe("DISK_IO_ERROR");
+    expect(byReq.get("r2")?.ok).toBe(true);
+    expect(rep.isIdle()).toBe(true);
+    expect((rep.snapshot() as { diskModel?: { diskErrorsCount: number } }).diskModel?.diskErrorsCount).toBe(1);
+    expect(resMon.getSummary().diskIoErrors).toBe(1);
+
+    // Forwarded PRIMARY_LOCAL_READ times out cleanly if Primary is partitioned instead of wedging replica.isIdle()
+    const fwdResps: NetworkEnvelope[] = [];
+    const l2 = new LinkDirectory();
+    l2.register("d2-rep", "d2", "rep2");
+    l2.register("rep2-pri2", "pri2", "rep2");
+    const drv2: SimulationComponent = {
+      id: "d2",
+      kind: "drv",
+      init(ctx) {
+        sendOverLink(ctx, l2, {
+          messageId: "m-fwd",
+          kind: "DB_REQUEST",
+          requestId: "r-fwd-timeout",
+          operation: "READ",
+          sourceNodeId: "d2",
+          targetNodeId: "rep2",
+          replyToNodeId: "d2",
+          meta: { consistency: "PRIMARY_LOCAL_READ" },
+          causalParentEventId: null
+        });
+      },
+      onEvent(ev) {
+        if (ev.kind === NODE_DELIVERY_EVENT_KIND) {
+          fwdResps.push(ev.payload as NetworkEnvelope);
+        }
+      },
+      snapshot() {
+        return {};
+      },
+      restore() {}
+    };
+    const rm2 = new ReplicationConsistencyMonitor();
+    const pri2 = new ReplicatedPrimaryComponent({
+      id: "pri2",
+      replicaIds: ["rep2"],
+      replicationMode: "ASYNC",
+      writeAckPolicy: "LEADER_ONLY",
+      readLatencyMs: 5,
+      writeLatencyMs: 10,
+      maxConnections: 2,
+      maxQueueDepth: 8,
+      replicationDelayMs: 5,
+      links: l2,
+      monitor: rm2
+    });
+    const rep2 = new ReplicatedReplicaComponent({
+      id: "rep2",
+      primaryId: "pri2",
+      applyLatencyMs: 2,
+      readLatencyMs: 5,
+      maxConnections: 2,
+      maxQueueDepth: 8,
+      consistencyViolationBehavior: "FORWARD_TO_PRIMARY",
+      waitForLsnTimeoutMs: 40,
+      links: l2,
+      monitor: rm2
+    });
+    const eng2 = new SimulationEngine({
+      engineVersion: "0.4.0",
+      experimentSchemaVersion: "1.2.0",
+      masterSeed: "rep-fwd-timeout",
+      termination: { maxVirtualTimeUs: msToUs(300), stopWhenIdle: true }
+    });
+    eng2.registerComponent(makeLink("d2-rep", "d2", "rep2", 1));
+    eng2.registerComponent(makeLink("rep2-pri2", "pri2", "rep2", 5));
+    eng2.registerComponent(drv2);
+    eng2.registerComponent(pri2);
+    eng2.registerComponent(rep2);
+    eng2.registerSystemComponent(rm2);
+    eng2.registerSystemComponent(
+      new FaultSchedulerComponent([
+        { id: "cut", atTimeMs: 0, type: "LINK_DISCONNECT", targetId: "rep2-pri2", direction: "BOTH" }
+      ])
+    );
+    eng2.runToCompletion();
+    expect(fwdResps).toHaveLength(1);
+    expect(fwdResps[0]?.ok).toBe(false);
+    expect(fwdResps[0]?.failureReason).toBe("FORWARD_READ_TIMEOUT_504");
+    expect(rep2.isIdle()).toBe(true);
+  });
 });

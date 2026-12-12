@@ -70,7 +70,7 @@ This document defines the authoritative release charters across PARADOX's planne
 
 ## `v0.4.0` — Advanced Resilience & Extended Faults
 
-- **Branch:** `release/v0.4.0` (branched off synchronized `main` @ `8174797`)
+- **Branch:** `release/v0.4.0` (merged & tagged `v0.4.0` @ `5652f7e`, incorporating `v0.3.1`)
 - **Dependencies:** `v0.3.0`, Apache-2.0 (`7e1168f`), and `v0.3.1` (`8174797`) merged on `main`.
 - **Scope:** 11th zero-dep package `@paradox/resilience` (`TokenBucketRateLimiter` with exact `BigInt` remainder preservation, generation-aware `CircuitBreaker`, `RetryPolicyEngine` + `RetryBudgetTracker`, `BoundedIdempotencyCache`, `LocalClockModel`, `DiskIoFaultModel`, `ResilienceMonitor`, `assertAggregateResilienceBudget`), `MessageQueueComponent` (`AT_MOST_ONCE`/`AT_LEAST_ONCE`), client/app/database/primary/replica resilience integration, schema `"1.2.0"`, 5 counterfactual resilience branch mutations & `BranchResilienceComparison`, Studio queue/resilience UI & Rolldown bundle split, and `8` deterministic resilience labs (`12`–`19`). See [`docs/RESILIENCE_SPEC.md`](./RESILIENCE_SPEC.md).
 - **Explicit Non-Goals:** Unverified `EXACTLY_ONCE` queue claims, distributed consensus/leader election (`v0.5.0`), external message broker wire protocols (Kafka/RabbitMQ emulation), cloud DBs, auth, or paid infra.
@@ -78,10 +78,10 @@ This document defines the authoritative release charters across PARADOX's planne
 
 ---
 
-## `v0.5.0` — Distributed Coordination and Consensus *(Provisional)*
+## `v0.5.0` — Distributed Coordination and Consensus (`release/v0.5.0`)
 
-- **Branch:** `release/v0.5.0`
-- **Dependencies:** `v0.4.0` merged on `main` + explicit architectural sign-off on protocol formal specifications.
-- **Scope:** `@paradox/protocols` Wave 3: Explicit leader election and faithful consensus state machine implementation (e.g., Raft with election terms, persistent log/vote metadata, AppendEntries/RequestVote RPCs over real bidirectional links, split-vote/partition safety, quorum commit rules) with formal safety & liveness invariant verification and reference partition scenarios. Never label simplified voting as Raft or Paxos.
-- **Explicit Non-Goals:** Byzantine fault tolerance (PBFT/HotStuff), production network transport bindings, commercial cluster management.
-- **Release Gate Criteria:** Property/fault-injection tests verify Election Safety, Log Matching, Leader Completeness, and State Machine Safety across arbitrary asymmetric partitions and node crashes/restarts.
+- **Branch:** `release/v0.5.0` (branched off `main` @ `5652f7e`)
+- **Dependencies:** `v0.4.0` merged on `main` + `P5.0` baseline remediation + `P5.1` normative [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md) & invariant harness (`DEC-030`).
+- **Scope:** `@paradox/protocols` Wave 3 (`UQ-017`–`UQ-023`): Canonical Ongaro/Ousterhout Figure 2 fixed-membership (`{3,5,7}`) Raft (`Follower`/`Candidate`/`Leader`, `DURABLE_ATOMIC_FSYNC` serialized transitions with higher-term & obsolete-persist fencing, `RequestVote` & `AppendEntries` RPCs exclusively over bidirectional links, `matchedThrough` follower commit rule, Figure 8 prior-term commitment barrier, `READ_AS_LOG_ENTRY` + explicitly non-linearizable `STALE_LOCAL_READ`, independent 5-safety + persistence invariant verification, Schema `"1.3.0"`, Studio consensus workbench, bounded real-transition state exploration, and 10 reference labs `20`–`29`).
+- **Explicit Non-Goals:** Optional Pre-Vote, `ReadIndex`, clock-based lease reads, dynamic membership / joint consensus, log compaction snapshots, volatile Raft storage, Byzantine fault tolerance (PBFT/HotStuff), production network transports, or `$` cloud infrastructure.
+- **Release Gate Criteria (`P5.0`–`P5.6` Complete — Release-Ready Pending Review):** Independent invariant checkers (`ElectionSafety`, `LeaderAppendOnly`, `LogMatching`, `LeaderCompleteness`, `StateMachineSafety`, `PersistenceBoundary`), bounded real-transition state exploration (`raft-explorer.ts`), `100`-seed adversarial fault matrix, `29/29` Node/Worker determinism parity across all labs (`01`–`29`), `20/20` Playwright Chromium E2E specs, empirical verification report ([`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md)), and maintainer merge/tag approval.

@@ -726,6 +726,147 @@ function ComparisonReportView({
         </section>
       )}
 
+      {report.consensus && (
+        <section className="item-card" data-testid="compare-consensus-section">
+          <h3 className="item-card-title">Consensus &amp; Safety Comparison</h3>
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Consensus counterfactual comparison"
+            className="table-wrapper"
+          >
+            <table className="kv-table compare-table">
+              <thead>
+                <tr>
+                  <th scope="col">Consensus Metric</th>
+                  <th scope="col">{branchNameA} (A)</th>
+                  <th scope="col">{branchNameB} (B)</th>
+                  <th scope="col">Delta (B - A)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Max Term Observed</th>
+                  <td>{report.consensus.branchA?.maxTermObserved ?? "-"}</td>
+                  <td>{report.consensus.branchB?.maxTermObserved ?? "-"}</td>
+                  <td className="delta-neutral">{formatDelta(report.consensus.deltas.maxTermObservedDelta, 0)}</td>
+                </tr>
+                <tr>
+                  <th scope="row">Elections Started</th>
+                  <td>{report.consensus.branchA?.electionsStarted ?? "-"}</td>
+                  <td>{report.consensus.branchB?.electionsStarted ?? "-"}</td>
+                  <td className={deltaToneClass(report.consensus.deltas.electionsStartedDelta, true)}>
+                    {formatDelta(report.consensus.deltas.electionsStartedDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Election Wins</th>
+                  <td>{report.consensus.branchA?.electionWins ?? "-"}</td>
+                  <td>{report.consensus.branchB?.electionWins ?? "-"}</td>
+                  <td className="delta-neutral">{formatDelta(report.consensus.deltas.electionWinsDelta, 0)}</td>
+                </tr>
+                <tr>
+                  <th scope="row">Healthy Leaders Reported</th>
+                  <td>{report.consensus.branchA?.leaderCountCurrent ?? "-"}</td>
+                  <td>{report.consensus.branchB?.leaderCountCurrent ?? "-"}</td>
+                  <td className="delta-neutral">
+                    {formatDelta(report.consensus.deltas.leaderCountCurrentDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Max Commit Index</th>
+                  <td>{report.consensus.branchA?.maxCommitIndex ?? "-"}</td>
+                  <td>{report.consensus.branchB?.maxCommitIndex ?? "-"}</td>
+                  <td className={deltaToneClass(report.consensus.deltas.maxCommitIndexDelta, false)}>
+                    {formatDelta(report.consensus.deltas.maxCommitIndexDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Max Last Applied</th>
+                  <td>{report.consensus.branchA?.maxLastApplied ?? "-"}</td>
+                  <td>{report.consensus.branchB?.maxLastApplied ?? "-"}</td>
+                  <td className={deltaToneClass(report.consensus.deltas.maxLastAppliedDelta, false)}>
+                    {formatDelta(report.consensus.deltas.maxLastAppliedDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Committed Entries Total</th>
+                  <td>{report.consensus.branchA?.committedEntriesTotal ?? "-"}</td>
+                  <td>{report.consensus.branchB?.committedEntriesTotal ?? "-"}</td>
+                  <td className={deltaToneClass(report.consensus.deltas.committedEntriesTotalDelta, false)}>
+                    {formatDelta(report.consensus.deltas.committedEntriesTotalDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Applied Client Ops Total</th>
+                  <td>{report.consensus.branchA?.appliedClientOpsTotal ?? "-"}</td>
+                  <td>{report.consensus.branchB?.appliedClientOpsTotal ?? "-"}</td>
+                  <td className={deltaToneClass(report.consensus.deltas.appliedClientOpsTotalDelta, false)}>
+                    {formatDelta(report.consensus.deltas.appliedClientOpsTotalDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Client Writes Admitted</th>
+                  <td>{report.consensus.branchA?.clientWritesAdmitted ?? "-"}</td>
+                  <td>{report.consensus.branchB?.clientWritesAdmitted ?? "-"}</td>
+                  <td className="delta-neutral">
+                    {formatDelta(report.consensus.deltas.clientWritesAdmittedDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Logged Reads Admitted</th>
+                  <td>{report.consensus.branchA?.clientLoggedReadsAdmitted ?? "-"}</td>
+                  <td>{report.consensus.branchB?.clientLoggedReadsAdmitted ?? "-"}</td>
+                  <td className="delta-neutral">
+                    {formatDelta(report.consensus.deltas.clientLoggedReadsAdmittedDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Stale Local Reads Served</th>
+                  <td>{report.consensus.branchA?.staleLocalReadsServed ?? "-"}</td>
+                  <td>{report.consensus.branchB?.staleLocalReadsServed ?? "-"}</td>
+                  <td className="delta-neutral">
+                    {formatDelta(report.consensus.deltas.staleLocalReadsServedDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Non-Leader Rejections</th>
+                  <td>{report.consensus.branchA?.nonLeaderRejections ?? "-"}</td>
+                  <td>{report.consensus.branchB?.nonLeaderRejections ?? "-"}</td>
+                  <td className={deltaToneClass(report.consensus.deltas.nonLeaderRejectionsDelta, true)}>
+                    {formatDelta(report.consensus.deltas.nonLeaderRejectionsDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Disk-Aborted Client Ops</th>
+                  <td>{report.consensus.branchA?.diskAbortedClientOps ?? "-"}</td>
+                  <td>{report.consensus.branchB?.diskAbortedClientOps ?? "-"}</td>
+                  <td className={deltaToneClass(report.consensus.deltas.diskAbortedClientOpsDelta, true)}>
+                    {formatDelta(report.consensus.deltas.diskAbortedClientOpsDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Disk I/O Errors</th>
+                  <td>{report.consensus.branchA?.diskIoErrors ?? "-"}</td>
+                  <td>{report.consensus.branchB?.diskIoErrors ?? "-"}</td>
+                  <td className={deltaToneClass(report.consensus.deltas.diskIoErrorsDelta, true)}>
+                    {formatDelta(report.consensus.deltas.diskIoErrorsDelta, 0)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Safety Invariant Violations</th>
+                  <td>{report.consensus.branchA?.invariantViolationsTotal ?? "-"}</td>
+                  <td>{report.consensus.branchB?.invariantViolationsTotal ?? "-"}</td>
+                  <td className={deltaToneClass(report.consensus.deltas.invariantViolationsTotalDelta, true)}>
+                    {formatDelta(report.consensus.deltas.invariantViolationsTotalDelta, 0)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {d.componentDeltas.length > 0 && (
         <table className="kv-table compare-table" data-testid="compare-component-deltas-table">
           <thead>

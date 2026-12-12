@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { RecordedCommand } from "@paradox/core";
 import { LAB_DB_SATURATION_CASCADE, LAB_HEALTHY_THREE_TIER } from "@paradox/labs";
 import {
+  CONSENSUS_ENGINE_COMPATIBILITY,
   EXPERIMENT_SCHEMA_VERSION_1_1,
   EXPERIMENT_SCHEMA_VERSION_1_2,
+  EXPERIMENT_SCHEMA_VERSION_1_3,
   REPLICATION_ENGINE_COMPATIBILITY,
   RESILIENCE_ENGINE_COMPATIBILITY,
   hydrateExperiment,
@@ -898,6 +900,191 @@ describe("Studio simulation worker & RPC client", () => {
       const reloaded = snapshots[countBeforeLoad] ?? snapshots[snapshots.length - 1]!;
       expect(reloaded.activeBranchId).toBe(forked.branch.branchId);
       expect(reloaded.resilienceSummary).toBeDefined();
+    } finally {
+      client.dispose();
+    }
+  }, 15_000);
+
+  it("executes Schema 1.3.0 Raft consensus in worker, streams bounded <=24 log previews, clusters/elections/invariants, and forks UPDATE_CONSENSUS_CONFIG with Node hash parity", async () => {
+    const clusterIds = ["raft-1", "raft-2", "raft-3"];
+    const consExp: ExperimentDefinitionV1 = {
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_3,
+      engineCompatibility: CONSENSUS_ENGINE_COMPATIBILITY,
+      metadata: {
+        id: "worker-cons-1-3",
+        name: "Worker Consensus Parity Test"
+      },
+      seed: "worker-cons-seed",
+      termination: {
+        maxVirtualTimeMs: 1_200,
+        stopWhenIdle: false
+      },
+      nodes: [
+        {
+          id: "client-1",
+          kind: "client",
+          label: "Client",
+          position: { x: 40, y: 160 },
+          config: {
+            targetId: "app-1",
+            arrivalPattern: "finite_batch",
+            rateRps: 60,
+            maxRequests: 36,
+            requestTimeoutMs: 700,
+            readRatio: 0.35,
+            keySpaceSize: 8
+          }
+        },
+        {
+          id: "app-1",
+          kind: "app_server",
+          label: "Gateway",
+          position: { x: 220, y: 160 },
+          config: {
+            serviceTimeMs: 2,
+            maxConcurrency: 32,
+            maxQueueDepth: 64,
+            downstreamTargetId: "raft-1",
+            downstreamConsensusTargets: clusterIds,
+            downstreamTimeoutMs: 500,
+            raftReadConsistency: "READ_AS_LOG_ENTRY"
+          }
+        },
+        ...clusterIds.map((id, idx) => ({
+          id,
+          kind: "raft_node" as const,
+          label: `Raft ${String(idx + 1)}`,
+          position: { x: 440, y: 60 + idx * 110 },
+          config: {
+            clusterId: "cluster-w",
+            clusterNodeIds: clusterIds,
+            storageMode: "DURABLE_ATOMIC_FSYNC",
+            readConsistency: "READ_AS_LOG_ENTRY",
+            heartbeatIntervalMs: 15,
+            electionTimeoutMinMs: 70,
+            electionTimeoutMaxMs: 120,
+            diskFlushLatencyMs: 1
+          }
+        }))
+      ],
+      links: [
+        {
+          id: "l-ca",
+          sourceId: "client-1",
+          targetId: "app-1",
+          forward: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }
+        },
+        ...clusterIds.map((id) => ({
+          id: `l-app-${id}`,
+          sourceId: "app-1",
+          targetId: id,
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED" as const, preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED" as const, preserveFifoOrder: true }
+        })),
+        {
+          id: "l-r1-r2",
+          sourceId: "raft-1",
+          targetId: "raft-2",
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED" as const, preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED" as const, preserveFifoOrder: true }
+        },
+        {
+          id: "l-r1-r3",
+          sourceId: "raft-1",
+          targetId: "raft-3",
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED" as const, preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED" as const, preserveFifoOrder: true }
+        },
+        {
+          id: "l-r2-r3",
+          sourceId: "raft-2",
+          targetId: "raft-3",
+          forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED" as const, preserveFifoOrder: true },
+          reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED" as const, preserveFifoOrder: true }
+        }
+      ],
+      faults: [],
+      recordedCommands: []
+    };
+
+    const nodeSim = hydrateExperiment(consExp);
+    const nodeSummary = nodeSim.engine.runToCompletion();
+    expect(nodeSummary.status).toBe("COMPLETED_BY_CONDITION");
+
+    const snapshots: SimulationTelemetrySnapshot[] = [];
+    const client = new SimulationWorkerClient({
+      workerFactory: () => new SimulationWorker(),
+      onTelemetry: (snap) => snapshots.push(snap)
+    });
+
+    try {
+      await client.initExperiment(consExp);
+      await client.setAutoCheckpointPolicy({ mode: "INTERVAL_TIME", everyVirtualMs: 400 });
+      await client.run("MAX");
+      const trunkDone = await waitForTelemetry(
+        snapshots,
+        (s) => s.activeBranchId === "trunk" && s.runStatus === "COMPLETED_BY_CONDITION"
+      );
+
+      expect(trunkDone.canonicalStateHash).toBe(nodeSummary.canonicalStateHash);
+      expect(trunkDone.consensusSummary).toBeDefined();
+      expect(trunkDone.consensusSummary!.clusterCount).toBe(1);
+      expect(trunkDone.consensusSummary!.nodeCount).toBe(3);
+      expect(trunkDone.consensusSummary!.leaderCountCurrent).toBe(1);
+      expect(trunkDone.consensusSummary!.invariantViolationsTotal).toBe(0);
+      expect(trunkDone.consensusTimeSeries!.length).toBeGreaterThan(2);
+
+      // Bounded <=24 log & KV preview check + real cluster observation check
+      expect(trunkDone.consensusClusters).toHaveLength(1);
+      const clusterView = trunkDone.consensusClusters![0]!;
+      expect(clusterView.quorumSize).toBe(2);
+      expect(clusterView.observedLeaders).toHaveLength(1);
+      expect(clusterView.observedLeaders[0]!.reachablePeersCount).toBe(2);
+      expect(clusterView.invariantReport.electionHistory.length).toBeGreaterThanOrEqual(1);
+
+      const leaderDetail = trunkDone.consensusNodeDetails![clusterView.observedLeaders[0]!.nodeId]!;
+      expect(leaderDetail.durableLogLength).toBeGreaterThan(24);
+      expect(leaderDetail.logPreview.length).toBeLessThanOrEqual(24);
+      expect(leaderDetail.logTruncatedCount).toBe(leaderDetail.durableLogLength - 24);
+      expect(leaderDetail.peerProgress).toHaveLength(2);
+
+      const forkCkpt = trunkDone.checkpoints.find((c) => c.branchId === "trunk" && c.virtualTimeUs > 0)!;
+      expect(forkCkpt).toBeDefined();
+
+      const forked = await client.forkAndMutateBranch({
+        parentCheckpointId: forkCkpt.checkpointId,
+        name: "stale-read-branch",
+        mutations: [
+          {
+            kind: "UPDATE_CONSENSUS_CONFIG",
+            targetId: "raft-1",
+            applyToCluster: true,
+            readConsistency: "STALE_LOCAL_READ",
+            heartbeatIntervalMs: 12,
+            electionTimeoutMinMs: 60,
+            electionTimeoutMaxMs: 100,
+            diskFlushLatencyMs: 2
+          }
+        ]
+      });
+
+      await client.run("MAX");
+      const branchDone = await waitForTelemetry(
+        snapshots,
+        (s) => s.activeBranchId === forked.branch.branchId && s.runStatus === "COMPLETED_BY_CONDITION"
+      );
+      expect(branchDone.consensusSummary!.invariantViolationsTotal).toBe(0);
+
+      const cmp = await client.compareBranches({
+        branchIdA: "trunk",
+        branchIdB: forked.branch.branchId,
+        windowMode: "SHARED_HORIZON"
+      });
+      expect(cmp.consensus).toBeDefined();
+      expect(cmp.consensus!.branchA).not.toBeNull();
+      expect(cmp.consensus!.branchB).not.toBeNull();
+      expect(cmp.consensus!.deltas.invariantViolationsTotalDelta).toBe(0);
     } finally {
       client.dispose();
     }

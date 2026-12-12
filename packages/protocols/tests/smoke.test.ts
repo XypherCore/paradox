@@ -12,12 +12,18 @@ describe("@paradox/protocols package surface & documentation contracts", () => {
   it("exports package metadata and complete safety/liveness/counterexample documentation", () => {
     expect(PROTOCOLS_PACKAGE_INFO).toEqual({
       packageName: "@paradox/protocols",
-      version: "0.4.0"
+      version: "0.5.0"
     });
     expect(REPLICATION_MONITOR_ID).toBe("__paradox_repl_monitor__");
 
     const kinds = PROTOCOL_MODEL_DOCS.map((d) => d.kind).sort();
-    expect(kinds).toEqual(["consistency_models", "replicated_primary", "replicated_replica"]);
+    expect(kinds).toEqual([
+      "consistency_models",
+      "raft_consensus",
+      "raft_node",
+      "replicated_primary",
+      "replicated_replica"
+    ]);
 
     for (const doc of PROTOCOL_MODEL_DOCS) {
       expect(doc.title.length).toBeGreaterThan(5);

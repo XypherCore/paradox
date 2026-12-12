@@ -13,7 +13,7 @@ import {
   type RetryPolicyConfig,
   type TokenBucketConfig
 } from "@paradox/resilience";
-import { selectEffectiveExperiment, useStudioStore } from "../../state/studio-store.js";
+import { selectEffectiveExperiment, studioStore, useStudioStore } from "../../state/studio-store.js";
 import { createDefaultLink, createDefaultNode, formatSimTimeMs } from "../../state/topology-templates.js";
 import type { CheckpointSummary } from "../../types/worker-protocol.js";
 import {
@@ -42,6 +42,7 @@ type MutationComposerCategory =
   | "rate_limiter"
   | "queue_config"
   | "idempotency_policy"
+  | "consensus_config"
   | "future_fault_add"
   | "future_fault_remove"
   | "topology_add_remove";
@@ -109,11 +110,7 @@ function ForkMutateDialogForm({
   const forkAndMutateBranch = useStudioStore((s) => s.forkAndMutateBranch);
 
   const capacityNodes = effectiveExperiment.nodes.filter(
-    (n) =>
-      n.kind === "app_server" ||
-      n.kind === "database" ||
-      n.kind === "replicated_primary" ||
-      n.kind === "replicated_replica"
+    (n) => n.kind === "app_server" || n.kind === "database"
   );
   const clientNodes = effectiveExperiment.nodes.filter((n) => n.kind === "client");
   const lbNodes = effectiveExperiment.nodes.filter((n) => n.kind === "load_balancer");
@@ -132,6 +129,7 @@ function ForkMutateDialogForm({
       n.kind === "message_queue"
   );
   const queueNodes = effectiveExperiment.nodes.filter((n) => n.kind === "message_queue");
+  const raftNodes = effectiveExperiment.nodes.filter((n) => n.kind === "raft_node");
   const idempotencyNodes = effectiveExperiment.nodes.filter(
     (n) => n.kind === "database" || n.kind === "replicated_primary" || n.kind === "message_queue"
   );
@@ -143,7 +141,8 @@ function ForkMutateDialogForm({
       n.kind === "database" ||
       n.kind === "replicated_primary" ||
       n.kind === "replicated_replica" ||
-      n.kind === "message_queue"
+      n.kind === "message_queue" ||
+      n.kind === "raft_node"
   );
   const faultableNodeCandidates = effectiveExperiment.nodes.filter((n) => n.kind !== "client");
 
@@ -167,9 +166,7 @@ function ForkMutateDialogForm({
   const [capConcurrency, setCapConcurrency] = useState<string>(
     firstCap?.kind === "app_server"
       ? String(firstCap.config.maxConcurrency)
-      : firstCap?.kind === "database" ||
-          firstCap?.kind === "replicated_primary" ||
-          firstCap?.kind === "replicated_replica"
+      : firstCap?.kind === "database"
         ? String(firstCap.config.maxConnections)
         : "8"
   );
@@ -180,16 +177,12 @@ function ForkMutateDialogForm({
   const [procPrimaryMs, setProcPrimaryMs] = useState<string>(
     firstCap?.kind === "app_server"
       ? String(firstCap.config.serviceTimeMs)
-      : firstCap?.kind === "database" ||
-          firstCap?.kind === "replicated_primary" ||
-          firstCap?.kind === "replicated_replica"
+      : firstCap?.kind === "database"
         ? String(firstCap.config.readLatencyMs)
         : "8"
   );
   const [procSecondaryMs, setProcSecondaryMs] = useState<string>(
-    firstCap?.kind === "database" || firstCap?.kind === "replicated_primary"
-      ? String(firstCap.config.writeLatencyMs)
-      : "16"
+    firstCap?.kind === "database" ? String(firstCap.config.writeLatencyMs) : "16"
   );
 
   const [workRateRps, setWorkRateRps] = useState<string>("60");
@@ -293,6 +286,27 @@ function ForkMutateDialogForm({
     return createDefaultIdempotencyCache();
   });
 
+  const firstRaft = raftNodes[0];
+  const [raftMutTargetId, setRaftMutTargetId] = useState<string>(firstRaft?.id ?? "");
+  const [consApplyToCluster, setConsApplyToCluster] = useState<boolean>(true);
+  const [consReadConsistency, setConsReadConsistency] = useState<"READ_AS_LOG_ENTRY" | "STALE_LOCAL_READ">(
+    firstRaft?.kind === "raft_node" && firstRaft.config.readConsistency === "STALE_LOCAL_READ"
+      ? "STALE_LOCAL_READ"
+      : "READ_AS_LOG_ENTRY"
+  );
+  const [consHeartbeatMs, setConsHeartbeatMs] = useState<string>(
+    firstRaft?.kind === "raft_node" ? String(firstRaft.config.heartbeatIntervalMs) : "25"
+  );
+  const [consElectionMinMs, setConsElectionMinMs] = useState<string>(
+    firstRaft?.kind === "raft_node" ? String(firstRaft.config.electionTimeoutMinMs) : "120"
+  );
+  const [consElectionMaxMs, setConsElectionMaxMs] = useState<string>(
+    firstRaft?.kind === "raft_node" ? String(firstRaft.config.electionTimeoutMaxMs) : "220"
+  );
+  const [consDiskFlushMs, setConsDiskFlushMs] = useState<string>(
+    firstRaft?.kind === "raft_node" ? String(firstRaft.config.diskFlushLatencyMs) : "1"
+  );
+
   const [topoAction, setTopoAction] = useState<
     "ADD_APP_SERVER" | "ADD_REPLICA" | "ADD_MESSAGE_QUEUE" | "ADD_LINK" | "REMOVE_NODE" | "REMOVE_LINK"
   >("ADD_APP_SERVER");
@@ -361,6 +375,132 @@ function ForkMutateDialogForm({
       ? firstConsistencyTarget.config.readRoutingPolicy
       : "REPLICAS_ROUND_ROBIN"
   );
+
+  const handleSelectCapacityNode = (nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    const node = capacityNodes.find((n) => n.id === nodeId);
+    if (!node) return;
+    setCapQueueDepth(String(node.config.maxQueueDepth));
+    if (node.kind === "app_server") {
+      setCapConcurrency(String(node.config.maxConcurrency));
+      setProcPrimaryMs(String(node.config.serviceTimeMs));
+    } else if (node.kind === "database") {
+      setCapConcurrency(String(node.config.maxConnections));
+      setProcPrimaryMs(String(node.config.readLatencyMs));
+      setProcSecondaryMs(String(node.config.writeLatencyMs));
+    }
+  };
+
+  const handleSelectLink = (linkId: string) => {
+    setSelectedLinkId(linkId);
+    const link = effectiveExperiment.links.find((l) => l.id === linkId);
+    if (!link) return;
+    setLinkLatencyMs(String(link.forward.baseLatencyMs));
+    setLinkLossRate(String(link.forward.packetLossRate));
+    setLinkConn(link.forward.connectivity);
+  };
+
+  const handleSelectPrimaryTarget = (primaryId: string) => {
+    setReplTargetPrimaryId(primaryId);
+    const p = primaryNodes.find((n) => n.id === primaryId);
+    if (!p || p.kind !== "replicated_primary") return;
+    setReplMode(p.config.replicationMode);
+    setReplWriteAckPolicy(p.config.writeAckPolicy);
+    setReplSyncQuorum(
+      p.config.requiredSyncReplicas !== undefined ? String(p.config.requiredSyncReplicas) : "1"
+    );
+    setReplAckStage(p.config.standbyAckStage);
+    setReplAckTimeoutMs(
+      p.config.writeAckTimeoutMs !== undefined ? String(p.config.writeAckTimeoutMs) : "250"
+    );
+    setReplDelayMs(
+      p.config.replicationDelayMs !== undefined ? String(p.config.replicationDelayMs) : "5"
+    );
+  };
+
+  const handleSelectRetryTarget = (nodeId: string) => {
+    setRetryTargetId(nodeId);
+    const n = retryBreakerNodes.find((c) => c.id === nodeId);
+    if (!n) return;
+    setRetryAttachIdemKey(
+      (n.kind === "client" || n.kind === "app_server") && Boolean(n.config.attachIdempotencyKey)
+    );
+    if (n.kind === "client" && n.config.retryPolicy) {
+      setRetryConfigDraft(structuredClone(n.config.retryPolicy));
+    } else if (n.kind === "app_server" && n.config.downstreamRetryPolicy) {
+      setRetryConfigDraft(structuredClone(n.config.downstreamRetryPolicy));
+    } else {
+      setRetryConfigDraft(createDefaultRetryPolicy());
+    }
+  };
+
+  const handleSelectBreakerTarget = (nodeId: string) => {
+    setBreakerTargetId(nodeId);
+    const n = retryBreakerNodes.find((c) => c.id === nodeId);
+    if (!n) return;
+    if (n.kind === "client" && n.config.circuitBreaker) {
+      setBreakerConfigDraft(structuredClone(n.config.circuitBreaker));
+    } else if (n.kind === "app_server" && n.config.downstreamCircuitBreaker) {
+      setBreakerConfigDraft(structuredClone(n.config.downstreamCircuitBreaker));
+    } else {
+      setBreakerConfigDraft(createDefaultCircuitBreaker());
+    }
+  };
+
+  const handleSelectRateLimiterTarget = (nodeId: string) => {
+    setRlTargetId(nodeId);
+    const n = rateLimiterNodes.find((c) => c.id === nodeId);
+    if (
+      n &&
+      (n.kind === "app_server" ||
+        n.kind === "database" ||
+        n.kind === "replicated_primary" ||
+        n.kind === "message_queue") &&
+      n.config.rateLimiter
+    ) {
+      setRlConfigDraft(structuredClone(n.config.rateLimiter));
+    } else {
+      setRlConfigDraft(createDefaultTokenBucket());
+    }
+  };
+
+  const handleSelectQueueTarget = (nodeId: string) => {
+    setMqTargetId(nodeId);
+    const n = queueNodes.find((c) => c.id === nodeId);
+    if (!n || n.kind !== "message_queue") return;
+    setMqMaxDepth(String(n.config.maxQueueDepth));
+    setMqMaxInFlight(String(n.config.maxInFlightDeliveries));
+    setMqMaxDeliveries(String(n.config.maxDeliveries));
+    setMqAckTimeoutMs(String(n.config.ackTimeoutMs));
+    setMqOverflowPolicy(n.config.overflowPolicy);
+  };
+
+  const handleSelectIdemTarget = (nodeId: string) => {
+    setIdemTargetId(nodeId);
+    const n = idempotencyNodes.find((c) => c.id === nodeId);
+    if (
+      n &&
+      (n.kind === "database" || n.kind === "replicated_primary" || n.kind === "message_queue") &&
+      n.config.idempotency
+    ) {
+      setIdemConfigDraft(structuredClone(n.config.idempotency));
+    } else {
+      setIdemConfigDraft(createDefaultIdempotencyCache());
+    }
+  };
+
+  const handleSelectConsensusTarget = (nodeId: string) => {
+    setRaftMutTargetId(nodeId);
+    const n = raftNodes.find((c) => c.id === nodeId);
+    if (!n || n.kind !== "raft_node") return;
+    setConsReadConsistency(
+      n.config.readConsistency === "STALE_LOCAL_READ" ? "STALE_LOCAL_READ" : "READ_AS_LOG_ENTRY"
+    );
+    setConsHeartbeatMs(String(n.config.heartbeatIntervalMs));
+    setConsElectionMinMs(String(n.config.electionTimeoutMinMs));
+    setConsElectionMaxMs(String(n.config.electionTimeoutMaxMs));
+    setConsDiskFlushMs(String(n.config.diskFlushLatencyMs));
+  };
 
   const handleClose = onClose;
 
@@ -644,6 +784,44 @@ function ForkMutateDialogForm({
         break;
       }
 
+      case "consensus_config": {
+        const target = raftNodes.find((n) => n.id === raftMutTargetId) ?? raftNodes[0];
+        if (!target) {
+          setLocalError("No Raft consensus node found in experiment.");
+          return;
+        }
+        const hb = Number(consHeartbeatMs);
+        const eMin = Number(consElectionMinMs);
+        const eMax = Number(consElectionMaxMs);
+        const disk = Number(consDiskFlushMs);
+        if (
+          !Number.isFinite(hb) ||
+          hb <= 0 ||
+          !Number.isFinite(eMin) ||
+          eMin <= hb ||
+          !Number.isFinite(eMax) ||
+          eMax <= eMin ||
+          !Number.isFinite(disk) ||
+          disk < 0
+        ) {
+          setLocalError(
+            "Consensus timings must satisfy 0 < heartbeat < electionMin < electionMax and diskFlush >= 0."
+          );
+          return;
+        }
+        mut = {
+          kind: "UPDATE_CONSENSUS_CONFIG",
+          targetId: target.id,
+          applyToCluster: consApplyToCluster,
+          readConsistency: consReadConsistency,
+          heartbeatIntervalMs: hb,
+          electionTimeoutMinMs: eMin,
+          electionTimeoutMaxMs: eMax,
+          diskFlushLatencyMs: disk
+        };
+        break;
+      }
+
       case "future_fault_add": {
         const atMs = Number(faultAtMs);
         const resolvedTargetId = resolvedFutureFaultTargetId;
@@ -783,9 +961,27 @@ function ForkMutateDialogForm({
           mut = { kind: "ADD_LINK", link: created };
         } else if (topoAction === "REMOVE_NODE") {
           if (!topoTargetId) return;
+          const targetNode = effectiveExperiment.nodes.find((n) => n.id === topoTargetId);
+          if (targetNode?.kind === "raft_node") {
+            setLocalError(
+              "DYNAMIC_MEMBERSHIP_OUT_OF_SCOPE: Fixed-membership Raft nodes cannot be dynamically removed; use fault injection instead."
+            );
+            return;
+          }
           mut = { kind: "REMOVE_NODE", targetId: topoTargetId };
         } else {
           if (!selectedLinkId) return;
+          const targetLink = effectiveExperiment.links.find((l) => l.id === selectedLinkId);
+          if (targetLink) {
+            const srcNode = effectiveExperiment.nodes.find((n) => n.id === targetLink.sourceId);
+            const tgtNode = effectiveExperiment.nodes.find((n) => n.id === targetLink.targetId);
+            if (srcNode?.kind === "raft_node" && tgtNode?.kind === "raft_node") {
+              setLocalError(
+                "DYNAMIC_MEMBERSHIP_OUT_OF_SCOPE: Consensus peer links cannot be removed; use LINK_DISCONNECT faults instead."
+              );
+              return;
+            }
+          }
           mut = { kind: "REMOVE_LINK", targetId: selectedLinkId };
         }
         break;
@@ -811,7 +1007,7 @@ function ForkMutateDialogForm({
       mutations: queuedMutations,
       runImmediately
     });
-    if (!created) {
+    if (!created && !studioStore.getState().workerError) {
       setLocalError("Fork rejected — check validation errors above.");
     }
   };
@@ -882,6 +1078,9 @@ function ForkMutateDialogForm({
               {idempotencyNodes.length > 0 && (
                 <option value="idempotency_policy">Update Write Idempotency Cache</option>
               )}
+              {raftNodes.length > 0 && (
+                <option value="consensus_config">Update Raft Consensus Config</option>
+              )}
               <option value="future_fault_add">Add Future Fault (t &gt;= fork)</option>
               <option value="future_fault_remove">Remove Un-fired Future Fault</option>
               <option value="topology_add_remove">Add Node / Remove Entity</option>
@@ -898,7 +1097,7 @@ function ForkMutateDialogForm({
                   id="mut-cap-node"
                   className="select-field mono"
                   value={selectedNodeId}
-                  onChange={(e) => setSelectedNodeId(e.target.value)}
+                  onChange={(e) => handleSelectCapacityNode(e.target.value)}
                 >
                   {capacityNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1025,7 +1224,7 @@ function ForkMutateDialogForm({
                   id="mut-link-select"
                   className="select-field mono"
                   value={selectedLinkId}
-                  onChange={(e) => setSelectedLinkId(e.target.value)}
+                  onChange={(e) => handleSelectLink(e.target.value)}
                 >
                   {effectiveExperiment.links.map((l) => (
                     <option key={l.id} value={l.id}>
@@ -1152,7 +1351,7 @@ function ForkMutateDialogForm({
                   id="mut-repl-primary"
                   className="select-field mono"
                   value={replTargetPrimaryId}
-                  onChange={(e) => setReplTargetPrimaryId(e.target.value)}
+                  onChange={(e) => handleSelectPrimaryTarget(e.target.value)}
                 >
                   {primaryNodes.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -1338,7 +1537,7 @@ function ForkMutateDialogForm({
                   id="mut-retry-target"
                   className="select-field mono"
                   value={retryTargetId}
-                  onChange={(e) => setRetryTargetId(e.target.value)}
+                  onChange={(e) => handleSelectRetryTarget(e.target.value)}
                 >
                   {retryBreakerNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1372,7 +1571,7 @@ function ForkMutateDialogForm({
                   id="mut-cb-target"
                   className="select-field mono"
                   value={breakerTargetId}
-                  onChange={(e) => setBreakerTargetId(e.target.value)}
+                  onChange={(e) => handleSelectBreakerTarget(e.target.value)}
                 >
                   {retryBreakerNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1412,7 +1611,7 @@ function ForkMutateDialogForm({
                   id="mut-rl-target"
                   className="select-field mono"
                   value={rlTargetId}
-                  onChange={(e) => setRlTargetId(e.target.value)}
+                  onChange={(e) => handleSelectRateLimiterTarget(e.target.value)}
                 >
                   {rateLimiterNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1444,7 +1643,7 @@ function ForkMutateDialogForm({
                   id="mut-mq-target"
                   className="select-field mono"
                   value={mqTargetId}
-                  onChange={(e) => setMqTargetId(e.target.value)}
+                  onChange={(e) => handleSelectQueueTarget(e.target.value)}
                 >
                   {queueNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1536,7 +1735,7 @@ function ForkMutateDialogForm({
                   id="mut-idem-target"
                   className="select-field mono"
                   value={idemTargetId}
-                  onChange={(e) => setIdemTargetId(e.target.value)}
+                  onChange={(e) => handleSelectIdemTarget(e.target.value)}
                 >
                   {idempotencyNodes.map((n) => (
                     <option key={n.id} value={n.id}>
@@ -1555,6 +1754,110 @@ function ForkMutateDialogForm({
                   if (next) setIdemConfigDraft(next);
                 }}
               />
+            </div>
+          )}
+
+          {category === "consensus_config" && (
+            <div className="divergence-grid">
+              <div className="form-row">
+                <label htmlFor="mut-cons-target" className="form-label">
+                  Raft Node Target
+                </label>
+                <select
+                  id="mut-cons-target"
+                  className="select-field mono"
+                  value={raftMutTargetId}
+                  onChange={(e) => handleSelectConsensusTarget(e.target.value)}
+                >
+                  {raftNodes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.id} ({n.kind === "raft_node" ? n.config.clusterId : ""})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-cons-read" className="form-label">
+                  Read Consistency Policy
+                </label>
+                <select
+                  id="mut-cons-read"
+                  className="select-field mono"
+                  value={consReadConsistency}
+                  onChange={(e) =>
+                    setConsReadConsistency(e.target.value as "READ_AS_LOG_ENTRY" | "STALE_LOCAL_READ")
+                  }
+                >
+                  <option value="READ_AS_LOG_ENTRY">READ_AS_LOG_ENTRY</option>
+                  <option value="STALE_LOCAL_READ">STALE_LOCAL_READ</option>
+                </select>
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-cons-hb" className="form-label">
+                  Heartbeat Interval (ms)
+                </label>
+                <input
+                  id="mut-cons-hb"
+                  type="number"
+                  min={1}
+                  step="any"
+                  className="input-field mono"
+                  value={consHeartbeatMs}
+                  onChange={(e) => setConsHeartbeatMs(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-cons-emin" className="form-label">
+                  Election Min (ms)
+                </label>
+                <input
+                  id="mut-cons-emin"
+                  type="number"
+                  min={1}
+                  step="any"
+                  className="input-field mono"
+                  value={consElectionMinMs}
+                  onChange={(e) => setConsElectionMinMs(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-cons-emax" className="form-label">
+                  Election Max (ms)
+                </label>
+                <input
+                  id="mut-cons-emax"
+                  type="number"
+                  min={1}
+                  step="any"
+                  className="input-field mono"
+                  value={consElectionMaxMs}
+                  onChange={(e) => setConsElectionMaxMs(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label htmlFor="mut-cons-disk" className="form-label">
+                  Disk Flush Latency (ms)
+                </label>
+                <input
+                  id="mut-cons-disk"
+                  type="number"
+                  min={0}
+                  step="any"
+                  className="input-field mono"
+                  value={consDiskFlushMs}
+                  onChange={(e) => setConsDiskFlushMs(e.target.value)}
+                />
+              </div>
+              <div className="form-row">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={consApplyToCluster}
+                    onChange={(e) => setConsApplyToCluster(e.target.checked)}
+                  />
+                  Apply to all cluster members cleanly
+                </label>
+              </div>
             </div>
           )}
 
@@ -1801,7 +2104,7 @@ function ForkMutateDialogForm({
                     value={topoAction === "REMOVE_LINK" ? selectedLinkId : topoTargetId}
                     onChange={(e) =>
                       topoAction === "REMOVE_LINK"
-                        ? setSelectedLinkId(e.target.value)
+                        ? handleSelectLink(e.target.value)
                         : setTopoTargetId(e.target.value)
                     }
                   >

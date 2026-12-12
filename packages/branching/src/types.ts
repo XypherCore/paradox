@@ -1,7 +1,7 @@
 import type { AppReadRoutingPolicy, ReplicationConsistencyMode } from "@paradox/components";
 import type { RunStatus, SimTimeUs, SimulationSnapshot, SnapshotIntegrity } from "@paradox/core";
 import type { FaultDirection } from "@paradox/faults";
-import type { MetricsSnapshot, ResilienceSummaryView } from "@paradox/metrics";
+import type { MetricsSnapshot, ResilienceSummaryView, ConsensusSummaryView } from "@paradox/metrics";
 import type { QueueOverflowPolicy } from "@paradox/components";
 import type {
   CircuitBreakerConfig,
@@ -11,6 +11,7 @@ import type {
 } from "@paradox/resilience";
 import type {
   ConsistencyViolationBehavior,
+  RaftReadConsistencyPolicy,
   ReplicationConsistencySummary,
   ReplicationMode,
   StandbyAckStage,
@@ -186,6 +187,16 @@ export type BranchMutation =
       readonly kind: "UPDATE_IDEMPOTENCY_POLICY";
       readonly targetId: string;
       readonly idempotency: IdempotencyCacheConfig;
+    }
+  | {
+      readonly kind: "UPDATE_CONSENSUS_CONFIG";
+      readonly targetId: string;
+      readonly applyToCluster?: boolean | undefined;
+      readonly readConsistency?: RaftReadConsistencyPolicy | undefined;
+      readonly heartbeatIntervalMs?: number | undefined;
+      readonly electionTimeoutMinMs?: number | undefined;
+      readonly electionTimeoutMaxMs?: number | undefined;
+      readonly diskFlushLatencyMs?: number | undefined;
     };
 
 export interface BranchMutationRecord {
@@ -271,6 +282,7 @@ export interface BranchOutcomeSummary {
   readonly replicationSummary?: ReplicationConsistencySummary;
   readonly maxReplicaLagEntries?: number;
   readonly resilienceSummary?: ResilienceSummaryView;
+  readonly consensusSummary?: ConsensusSummaryView;
 }
 
 export interface ExperimentBranch {

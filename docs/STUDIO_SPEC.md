@@ -1,6 +1,6 @@
 # PARADOX Studio — Workspace & Interface Specification
 
-**Last Updated:** 2026-12-08  
+**Last Updated:** 2026-12-12  
 **Target Packages:** `@paradox/studio`, `@paradox/resilience`, `@paradox/protocols`, `@paradox/branching` (`PARADOX — Engineered by XypherCore`)
 
 ---
@@ -27,11 +27,11 @@
 - Playback speed selector (`0.25x`, `0.5x`, `1x`, `2x`, `5x`, `MAX`)
 - Live monospaced Virtual Clock + active branch indicator pill (`active-branch-pill`, clicking opens the Branch/Checkpoint Tree) + Run Status (`IDLE`, `RUNNING`, `PAUSED`, `COMPLETED_BY_CONDITION`, `ABORTED_LIMIT_EXCEEDED`, `ABORTED_SAFETY_TIMEOUT`, `ABORTED_USER_CANCEL`)
 - Seed input/display (locked during active run until `Reset`)
-- Actions: `Save`, `Import / Export` (supports `Experiment JSON v1.0.0 / v1.1.0 / v1.2.0`, `Workspace Bundle v2.0.0`, and `Active Branch as JSON`), `Model Docs` (including `v0.3.0` Protocol & `v0.4.0` Resilience Model Boundaries), Confidentiality notice indicator
+- Actions: `Save`, `Import / Export` (supports `Experiment JSON v1.0.0 / v1.1.0 / v1.2.0 / v1.3.0`, `Workspace Bundle v2.0.0`, and `Active Branch as JSON`), `Model Docs` (`v0.5.0 — Consensus`), Confidentiality notice indicator
 
 ### Zone 2: Left Sidebar
-- **Catalog & Labs Tab:** Searchable Infrastructure Component Library (`Client`, `LoadBalancer`, `ApplicationServer`, `Database`, `Primary DB` / `replicated_primary`, `Read Replica` / `replicated_replica`, `Message Queue` / `message_queue` — adding replication nodes upgrades `IDLE` trunk to `"1.1.0"`, while adding `Message Queue` or resilience features upgrades `IDLE` trunk to `"1.2.0"`), Curated Reference Experiments (`@paradox/labs`), and Local Saved Experiments/Workspaces (IndexedDB preserving incompatible prior snapshots cleanly).
-- **Branches Tab:** Interactive SVG Timeline & Fork Tree, active branch management (`Switch`, `Compare vs Trunk`, `Export` branch, `Delete` with cascade), and Checkpoint list (`Restore`, `Fork & Mutate` across 19 allowlisted mutations including replication policies, read consistency, retry/breaker/rate-limiter/idempotency/queue configs, `ADD_MESSAGE_QUEUE`, and future clock/disk faults, `Pin`/`Unpin`, and `Delete` with dependent-branch cascade confirmation).
+- **Catalog & Labs Tab:** Searchable Infrastructure Component Library (`Client`, `LoadBalancer`, `ApplicationServer`, `Database`, `Primary DB` / `replicated_primary`, `Read Replica` / `replicated_replica`, `Message Queue` / `message_queue`, `Raft Consensus Node` / `raft_node` plus `+ 3-Node` / `+ 5-Node Raft Cluster` helpers — adding replication upgrades `IDLE` trunk to `"1.1.0"`, adding resilience/queue upgrades to `"1.2.0"`, and adding Raft consensus upgrades cleanly to `"1.3.0"`), Curated Reference Experiments (`29` labs in `@paradox/labs`), and Local Saved Experiments/Workspaces (IndexedDB preserving incompatible prior snapshots cleanly).
+- **Branches Tab:** Interactive SVG Timeline & Fork Tree, active branch management (`Switch`, `Compare vs Trunk`, `Export` branch, `Delete` with cascade), and Checkpoint list (`Restore`, `Fork & Mutate` across `20` allowlisted mutations including replication policies, read consistency, retry/breaker/rate-limiter/idempotency/queue configs, `ADD_MESSAGE_QUEUE`, `UPDATE_CONSENSUS_CONFIG` while blocking dynamic Raft membership changes, and future clock/disk faults, `Pin`/`Unpin`, and `Delete` with dependent-branch cascade confirmation).
 
 ### Zone 3: Central React Flow Canvas
 - Interactive nodes (`InfrastructureNode`: `PRIMARY DB` / `READ REPLICA` / `MESSAGE QUEUE` role badges, live `(epoch, lsn)`, `InFlight`/`Depth`/`DLQ`, plus telemetry-driven `CB`, `RL`, `SKEW`, `DISK`, `BACKPRESSURE` pills) and edges (`NetworkLinkEdge`: including replication link mode/lag indicators and color-coded `REPL_*` / `MQ_*` in-flight packets) rendered from active branch `activeEffectiveConfig` with `MOD` indicators on mutated branch entities.

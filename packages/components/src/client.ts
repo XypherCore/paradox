@@ -34,6 +34,7 @@ import {
 } from "@paradox/resilience";
 import {
   NODE_DELIVERY_EVENT_KIND,
+  selectConsensusRedirectPeer,
   sendOverLink,
   type ClientReplicationSink,
   type LinkDirectory,
@@ -69,6 +70,8 @@ export interface ClientWorkloadOptions {
   readonly retryPolicy?: RetryPolicyConfig | undefined;
   readonly circuitBreaker?: CircuitBreakerConfig | undefined;
   readonly attachIdempotencyKey?: boolean | undefined;
+  readonly consensusPeerIds?: readonly string[] | undefined;
+  readonly raftReadConsistency?: "READ_AS_LOG_ENTRY" | "STALE_LOCAL_READ" | undefined;
   readonly resilienceMonitor?: ResilienceMonitor | undefined;
 }
 
@@ -109,6 +112,8 @@ interface PendingRequestEntry {
   prevBackoffDelayUs?: number | undefined;
   envelopeMetaTemplate?: ReplicationEnvelopeMeta | undefined;
   idempotencyKey?: string | undefined;
+  lastTargetNodeId?: string | undefined;
+  redirectAttempts?: number | undefined;
 }
 
 interface ClientSerializedSnapshot {
@@ -125,7 +130,10 @@ interface ClientSerializedSnapshot {
   retryBudget?: RetryBudgetSnapshot;
   circuitBreaker?: CircuitBreakerSnapshot;
   cooldownWakeupEventId?: string | null;
+  activeConsensusTargetId?: string;
+  consensusTargetCursor?: number;
   localClock?: LocalClockSnapshot;
+  pendingCommandRestoreIds?: string[];
 }
 
 function isNewerLogPosition(epoch: number, lsn: number, baseEpoch: number, baseLsn: number): boolean {
@@ -168,6 +176,10 @@ export class ClientWorkloadComponent implements SimulationComponent {
   public readonly kind = "client";
 
   private readonly targetId: string;
+  private readonly consensusPeerIds: readonly string[];
+  private readonly raftReadConsistency: "READ_AS_LOG_ENTRY" | "STALE_LOCAL_READ" | undefined;
+  private activeConsensusTargetId: string;
+  private consensusTargetCursor = 0;
   private arrivalPattern: "constant" | "poisson" | "burst" | "finite_batch";
   private rateRps: number;
   private burstConfig:
@@ -197,6 +209,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
   private attachIdempotencyKey: boolean;
   private cooldownWakeupEventId: string | null = null;
   private localClock: LocalClockModel | undefined;
+  private localClockUsed = false;
 
   private generated = 0;
   private completed = 0;
@@ -205,10 +218,14 @@ export class ClientWorkloadComponent implements SimulationComponent {
   private nextArrivalEventId: string | null = null;
   private readonly pending = new Map<string, PendingRequestEntry>();
   private readonly sessions = new Map<string, SessionWatermarkEntry>();
+  private readonly pendingCommandRestoreIds = new Set<string>();
 
   public constructor(options: ClientWorkloadOptions) {
     this.id = options.id;
     this.targetId = options.targetId;
+    this.consensusPeerIds = options.consensusPeerIds ? [...options.consensusPeerIds] : [];
+    this.raftReadConsistency = options.raftReadConsistency;
+    this.activeConsensusTargetId = options.targetId;
     this.arrivalPattern = options.arrivalPattern;
     this.rateRps = options.rateRps;
     if (options.burstConfig) {
@@ -333,6 +350,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
       return;
     }
     if (event.kind === FAULT_EVENT_KIND) {
+      this.pendingCommandRestoreIds.delete(event.eventId);
       this.applyFault(event.payload as FaultDispatchPayload, ctx);
       return;
     }
@@ -343,7 +361,10 @@ export class ClientWorkloadComponent implements SimulationComponent {
 
   public onExternalCommand(command: RecordedCommand, ctx: SimulationContext): void {
     const payload = externalCommandToFaultPayload(command);
-    scheduleCommandRestoreIfNeeded(payload, ctx);
+    const restoreEventId = scheduleCommandRestoreIfNeeded(payload, ctx);
+    if (restoreEventId !== null) {
+      this.pendingCommandRestoreIds.add(restoreEventId);
+    }
     this.applyFault(payload, ctx);
   }
 
@@ -351,9 +372,12 @@ export class ClientWorkloadComponent implements SimulationComponent {
     if (payload.targetId !== this.id) {
       return;
     }
+    if (payload.type === "CLOCK_SKEW" || payload.type === "CLOCK_SKEW_RESET") {
+      this.localClockUsed = true;
+    }
     applyNodeResilienceFault(payload, ctx, {
       componentId: this.id,
-      localClock: this.ensureLocalClock(),
+      localClock: this.localClockUsed ? this.ensureLocalClock() : undefined,
       monitor: this.resilienceMonitor,
       onClockUpdated: () => {
         const clock = this.ensureLocalClock();
@@ -383,7 +407,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
             } else {
               this.scheduleCbCooldownTimer(wakeup.canonicalFireUs, this.circuitBreaker.getGeneration(), ctx);
             }
-            this.resilienceMonitor?.recordClockSkewEvent(1);
+            this.resilienceMonitor?.recordClockSkewTimersRescheduled(1);
           }
         }
       }
@@ -411,7 +435,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
               circuitBreakerRejections: this.circuitBreaker.getRejectionsCount()
             }
           : {}),
-        ...(this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {})
+        ...(this.localClockUsed && this.localClock ? { clockOffsetMs: this.localClock.getOffsetMs() } : {})
       }
     };
   }
@@ -432,6 +456,9 @@ export class ClientWorkloadComponent implements SimulationComponent {
       if (entry.retryBackoffTimerId !== undefined && entry.retryBackoffTimerId !== null) {
         ids.push(entry.retryBackoffTimerId);
       }
+    }
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ids.push(restoreId);
     }
     return ids;
   }
@@ -466,8 +493,15 @@ export class ClientWorkloadComponent implements SimulationComponent {
         snap.cooldownWakeupEventId = this.cooldownWakeupEventId;
       }
     }
-    if (this.localClock && this.localClock.getOffsetMs() !== 0) {
+    if (this.localClockUsed && this.localClock) {
       snap.localClock = this.localClock.snapshot();
+    }
+    if (this.pendingCommandRestoreIds.size > 0) {
+      snap.pendingCommandRestoreIds = [...this.pendingCommandRestoreIds].sort();
+    }
+    if (this.consensusPeerIds.length > 0) {
+      snap.activeConsensusTargetId = this.activeConsensusTargetId;
+      snap.consensusTargetCursor = this.consensusTargetCursor;
     }
     return snap;
   }
@@ -578,21 +612,24 @@ export class ClientWorkloadComponent implements SimulationComponent {
     for (const [k, v] of nextSessions) {
       this.sessions.set(k, v);
     }
-    if (s.attachIdempotencyKey !== undefined) {
-      this.attachIdempotencyKey = s.attachIdempotencyKey;
-    }
+    this.attachIdempotencyKey = s.attachIdempotencyKey ?? false;
     if (s.retryPolicy !== undefined) {
       this.rawRetryPolicy = deepCloneJson(s.retryPolicy);
       this.validatedRetryPolicy = validateRetryPolicyConfig(s.retryPolicy);
       if (!this.retryBudget) {
         this.retryBudget = new RetryBudgetTracker(s.retryPolicy.retryBudget);
       }
+    } else {
+      this.rawRetryPolicy = undefined;
+      this.validatedRetryPolicy = undefined;
     }
     if (s.retryBudget !== undefined) {
       if (!this.retryBudget) {
         this.retryBudget = new RetryBudgetTracker(s.retryPolicy?.retryBudget);
       }
       this.retryBudget.restore(s.retryBudget);
+    } else if (s.retryPolicy === undefined) {
+      this.retryBudget = undefined;
     }
     if (s.circuitBreaker !== undefined) {
       if (!this.circuitBreaker) {
@@ -602,19 +639,45 @@ export class ClientWorkloadComponent implements SimulationComponent {
         });
       }
       this.circuitBreaker.restore(s.circuitBreaker);
+    } else {
+      this.circuitBreaker = undefined;
     }
     this.cooldownWakeupEventId = s.cooldownWakeupEventId ?? null;
     if (s.localClock !== undefined) {
+      this.localClockUsed = true;
       this.ensureLocalClock().restore(s.localClock);
+    } else {
+      this.localClock = undefined;
+      this.localClockUsed = false;
     }
+    this.pendingCommandRestoreIds.clear();
+    if (Array.isArray(s.pendingCommandRestoreIds)) {
+      for (const id of s.pendingCommandRestoreIds) {
+        if (typeof id === "string") {
+          this.pendingCommandRestoreIds.add(id);
+        }
+      }
+    }
+    if (typeof s.activeConsensusTargetId === "string" && s.activeConsensusTargetId.length > 0) {
+      this.activeConsensusTargetId = s.activeConsensusTargetId;
+    } else {
+      this.activeConsensusTargetId = this.targetId;
+    }
+    this.consensusTargetCursor =
+      typeof s.consensusTargetCursor === "number" && Number.isSafeInteger(s.consensusTargetCursor) && s.consensusTargetCursor >= 0
+        ? s.consensusTargetCursor
+        : 0;
   }
 
-  public reconfigureResilience(patch: {
-    readonly retryPolicy?: RetryPolicyConfig | undefined;
-    readonly circuitBreaker?: CircuitBreakerConfig | undefined;
-    readonly attachIdempotencyKey?: boolean | undefined;
-    readonly forceResetCircuitBreaker?: boolean | undefined;
-  }): void {
+  public reconfigureResilience(
+    patch: {
+      readonly retryPolicy?: RetryPolicyConfig | undefined;
+      readonly circuitBreaker?: CircuitBreakerConfig | undefined;
+      readonly attachIdempotencyKey?: boolean | undefined;
+      readonly forceResetCircuitBreaker?: boolean | undefined;
+    },
+    nowUs?: SimTimeUs
+  ): void {
     if (patch.attachIdempotencyKey !== undefined) {
       this.attachIdempotencyKey = patch.attachIdempotencyKey;
     }
@@ -624,7 +687,7 @@ export class ClientWorkloadComponent implements SimulationComponent {
       if (!this.retryBudget) {
         this.retryBudget = new RetryBudgetTracker(patch.retryPolicy.retryBudget);
       } else {
-        this.retryBudget.updateConfig(patch.retryPolicy.retryBudget);
+        this.retryBudget.updateConfig(patch.retryPolicy.retryBudget, nowUs);
       }
     }
     if (patch.circuitBreaker !== undefined) {
@@ -747,6 +810,10 @@ export class ClientWorkloadComponent implements SimulationComponent {
       });
     }
     this.pending.clear();
+    for (const restoreId of this.pendingCommandRestoreIds) {
+      ctx.cancel(restoreId);
+    }
+    this.pendingCommandRestoreIds.clear();
     ctx.emitTrace({
       type: "BRANCH_MUTATION_ENTITY_REMOVED",
       componentId: this.id,
@@ -853,16 +920,29 @@ export class ClientWorkloadComponent implements SimulationComponent {
             ...(envelopeMeta !== undefined ? { envelopeMetaTemplate: deepCloneJson(envelopeMeta) } : {}),
             ...(idempotencyKey !== undefined ? { idempotencyKey } : {})
           }
-        : {})
+        : {
+            ...(this.consensusPeerIds.length > 0 || this.raftReadConsistency !== undefined
+              ? {
+                  operation,
+                  ...(envelopeMeta !== undefined ? { envelopeMetaTemplate: deepCloneJson(envelopeMeta) } : {})
+                }
+              : {})
+          })
     };
     this.pending.set(requestId, pendingEntry);
     this.metricsSink?.recordRequestGenerated(requestId, ctx.virtualTimeUs);
     this.resilienceMonitor?.recordLogicalRequestStarted();
 
+    const resolvedTarget =
+      this.consensusPeerIds.length > 0 ? this.activeConsensusTargetId : this.targetId;
+    if (this.consensusPeerIds.length > 0) {
+      pendingEntry.lastTargetNodeId = resolvedTarget;
+    }
+
     ctx.emitTrace({
       type: "REQUEST_GENERATED",
       componentId: this.id,
-      targetId: this.targetId,
+      targetId: resolvedTarget,
       requestId,
       causalParentEventId: event.causalParentEventId,
       details: {
@@ -879,15 +959,20 @@ export class ClientWorkloadComponent implements SimulationComponent {
       this.dispatchAttempt(pendingEntry, operation, envelopeMeta, event.eventId, ctx);
     } else {
       const messageId = ctx.nextEntityId("msg");
+      const protocolPayload =
+        operation === "READ" && this.raftReadConsistency !== undefined
+          ? { readConsistency: this.raftReadConsistency }
+          : undefined;
       sendOverLink(ctx, this.links, {
         messageId,
         kind: "CLIENT_REQUEST",
         requestId,
         operation,
         sourceNodeId: this.id,
-        targetNodeId: this.targetId,
+        targetNodeId: resolvedTarget,
         replyToNodeId: this.id,
         ...(envelopeMeta !== undefined ? { meta: envelopeMeta } : {}),
+        ...(protocolPayload !== undefined ? { protocolPayload } : {}),
         causalParentEventId: event.eventId
       });
     }
@@ -1032,10 +1117,30 @@ export class ClientWorkloadComponent implements SimulationComponent {
       });
     }
 
+    let targetNodeId = this.targetId;
+    if (this.consensusPeerIds.length > 0) {
+      if (isRetry && this.consensusPeerIds.length > 1) {
+        const picked = selectConsensusRedirectPeer({
+          ownerId: this.id,
+          peers: this.consensusPeerIds,
+          previousTargetId: entry.lastTargetNodeId ?? this.activeConsensusTargetId,
+          leaderHint: undefined,
+          cursor: this.consensusTargetCursor,
+          links: this.links
+        });
+        this.consensusTargetCursor = picked.nextCursor;
+        if (picked.targetId !== undefined) {
+          this.activeConsensusTargetId = picked.targetId;
+        }
+      }
+      targetNodeId = this.activeConsensusTargetId;
+      entry.lastTargetNodeId = targetNodeId;
+    }
+
     ctx.emitTrace({
       type: "ATTEMPT_DISPATCHED",
       componentId: this.id,
-      targetId: this.targetId,
+      targetId: targetNodeId,
       requestId: entry.requestId,
       causalParentEventId,
       details: {
@@ -1047,16 +1152,21 @@ export class ClientWorkloadComponent implements SimulationComponent {
     });
 
     const messageId = ctx.nextEntityId("msg");
+    const protocolPayload =
+      operation === "READ" && this.raftReadConsistency !== undefined
+        ? { readConsistency: this.raftReadConsistency }
+        : undefined;
     sendOverLink(ctx, this.links, {
       messageId,
       kind: "CLIENT_REQUEST",
       requestId: entry.requestId,
       operation,
       sourceNodeId: this.id,
-      targetNodeId: this.targetId,
+      targetNodeId,
       replyToNodeId: this.id,
       correlationTag: attemptTag,
       ...(envelopeMeta !== undefined ? { meta: deepCloneJson(envelopeMeta) } : {}),
+      ...(protocolPayload !== undefined ? { protocolPayload } : {}),
       causalParentEventId
     });
   }
@@ -1365,6 +1475,74 @@ export class ClientWorkloadComponent implements SimulationComponent {
         });
         return;
       }
+    }
+
+    if (
+      !(envelope.ok ?? false) &&
+      envelope.failureReason === "REJECTED_NOT_LEADER" &&
+      this.consensusPeerIds.length > 1 &&
+      (entry.redirectAttempts ?? 0) < Math.max(1, this.consensusPeerIds.length)
+    ) {
+      const deadlineUs = entry.logicalDeadlineUs ?? addSimTimeUs(entry.sentAtUs, this.timeoutUs);
+      if (ctx.virtualTimeUs < deadlineUs) {
+        const picked = selectConsensusRedirectPeer({
+          ownerId: this.id,
+          peers: this.consensusPeerIds,
+          previousTargetId: entry.lastTargetNodeId ?? envelope.sourceNodeId,
+          leaderHint: envelope.protocolPayload?.leaderIdHint,
+          cursor: this.consensusTargetCursor,
+          links: this.links
+        });
+        this.consensusTargetCursor = picked.nextCursor;
+        if (picked.targetId !== undefined) {
+          const prevTarget = entry.lastTargetNodeId ?? envelope.sourceNodeId;
+          this.activeConsensusTargetId = picked.targetId;
+          entry.lastTargetNodeId = picked.targetId;
+          entry.redirectAttempts = (entry.redirectAttempts ?? 0) + 1;
+
+          ctx.emitTrace({
+            type: "RAFT_CLIENT_REDIRECTED",
+            componentId: this.id,
+            requestId: entry.requestId,
+            messageId: envelope.messageId,
+            causalParentEventId: event.causalParentEventId,
+            details: {
+              fromTarget: prevTarget,
+              toTarget: picked.targetId,
+              leaderIdHint:
+                typeof envelope.protocolPayload?.leaderIdHint === "string"
+                  ? envelope.protocolPayload.leaderIdHint
+                  : null,
+              redirectAttempt: entry.redirectAttempts
+            }
+          });
+
+          const op = entry.operation ?? entry.sessionMeta?.operation ?? "WRITE";
+          const protocolPayload =
+            op === "READ" && this.raftReadConsistency !== undefined
+              ? { readConsistency: this.raftReadConsistency }
+              : undefined;
+          const sendMeta = entry.envelopeMetaTemplate ?? (entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : undefined);
+          sendOverLink(ctx, this.links, {
+            messageId: ctx.nextEntityId("msg"),
+            kind: "CLIENT_REQUEST",
+            requestId: entry.requestId,
+            operation: op,
+            sourceNodeId: this.id,
+            targetNodeId: picked.targetId,
+            replyToNodeId: this.id,
+            ...(entry.activeAttemptTag ? { correlationTag: entry.activeAttemptTag } : {}),
+            ...(sendMeta !== undefined ? { meta: deepCloneJson(sendMeta) } : {}),
+            ...(protocolPayload !== undefined ? { protocolPayload } : {}),
+            causalParentEventId: event.eventId
+          });
+          return;
+        }
+      }
+    }
+
+    if (resilienceActive && envelope.correlationTag !== undefined) {
+      const attemptProbeGen = entry.attemptProbeGenerations?.[envelope.correlationTag];
       if (attemptProbeGen !== undefined) {
         this.recordCircuitOutcome(
           envelope.ok === true,
@@ -1530,6 +1708,29 @@ export class ClientWorkloadComponent implements SimulationComponent {
     this.failed += 1;
     this.metricsSink?.recordRequestFailed(requestId, ctx.virtualTimeUs, "FAILED_TIMEOUT");
     this.resilienceMonitor?.recordLogicalRequestOutcome(false, (entry.attemptNumber ?? 1) > 1);
+    if (entry.sessionMeta) {
+      this.replicationSink?.recordClientResponse?.(
+        {
+          clientId: this.id,
+          requestId,
+          operation: entry.sessionMeta.operation,
+          sessionId: entry.sessionMeta.sessionId,
+          key: entry.sessionMeta.key,
+          clientRequestSeq: entry.sessionMeta.clientRequestSeq,
+          consistency: entry.sessionMeta.consistency,
+          sentAtUs: entry.sentAtUs,
+          respondedAtUs: ctx.virtualTimeUs,
+          ok: false,
+          failureReason: "FAILED_TIMEOUT",
+          requiredMinWriteEpoch: entry.sessionMeta.requiredMinWriteEpoch,
+          requiredMinWriteLsn: entry.sessionMeta.requiredMinWriteLsn,
+          requiredMinReadEpoch: entry.sessionMeta.requiredMinReadEpoch,
+          requiredMinReadLsn: entry.sessionMeta.requiredMinReadLsn,
+          uncertainTimeout: entry.sessionMeta.operation === "WRITE"
+        },
+        ctx
+      );
+    }
     ctx.emitTrace({
       type: "REQUEST_TIMED_OUT",
       componentId: this.id,

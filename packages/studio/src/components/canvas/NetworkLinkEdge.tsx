@@ -42,6 +42,14 @@ function packetColor(kind: string, direction: "FORWARD" | "REVERSE"): string {
       return "#34d399";
     case "MQ_NACK":
       return "#fb7185";
+    case "RAFT_REQUEST_VOTE":
+      return "#f59e0b";
+    case "RAFT_REQUEST_VOTE_RESP":
+      return "#fbbf24";
+    case "RAFT_APPEND_ENTRIES":
+      return "#38bdf8";
+    case "RAFT_APPEND_ENTRIES_RESP":
+      return "#22d3ee";
     default:
       return direction === "FORWARD" ? "#38bdf8" : "#22c55e";
   }

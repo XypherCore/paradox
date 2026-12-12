@@ -35,6 +35,8 @@ export function TopologyCanvas() {
   const selectedLinkId = useStudioStore((s) => s.selectedLinkId);
   const canonicalStateHash = useStudioStore((s) => s.canonicalStateHash);
   const replicationSummary = useStudioStore((s) => s.replicationSummary);
+  const consensusNodeDetails = useStudioStore((s) => s.consensusNodeDetails);
+  const consensusClusters = useStudioStore((s) => s.consensusClusters);
   const workerError = useStudioStore((s) => s.workerError);
   const lockNotice = useStudioStore((s) => s.lockNotice);
   const networkLockdownActive = useStudioStore((s) => s.networkLockdownActive);
@@ -127,6 +129,16 @@ export function TopologyCanvas() {
     return map;
   }, [expNodes]);
 
+  const hasConsensusViolationClusterIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const cluster of consensusClusters) {
+      if (cluster.invariantReport.violationCount > 0) {
+        ids.add(cluster.clusterId);
+      }
+    }
+    return ids;
+  }, [consensusClusters]);
+
   const baseNodes: InfraFlowNode[] = useMemo(
     () =>
       expNodes.map((nodeDef) => {
@@ -134,8 +146,11 @@ export function TopologyCanvas() {
         const replicaLagEntries =
           nodeDef.kind === "replicated_replica" ? replicaLagMap.get(nodeDef.id) : undefined;
         const showConsistencyAlert =
-          (nodeDef.kind === "replicated_primary" || nodeDef.kind === "replicated_replica") &&
-          hasConsistencyViolation;
+          ((nodeDef.kind === "replicated_primary" || nodeDef.kind === "replicated_replica") &&
+            hasConsistencyViolation) ||
+          (nodeDef.kind === "raft_node" && hasConsensusViolationClusterIds.has(nodeDef.config.clusterId));
+        const consensusDetail =
+          nodeDef.kind === "raft_node" ? consensusNodeDetails[nodeDef.id] : undefined;
         return {
           id: nodeDef.id,
           type: "infraNode",
@@ -149,7 +164,8 @@ export function TopologyCanvas() {
             hasErrorIssue: errorEntityIds.has(nodeDef.id),
             isMutated: mutatedIds.has(nodeDef.id),
             ...(replicaLagEntries !== undefined ? { replicaLagEntries } : {}),
-            ...(showConsistencyAlert ? { hasConsistencyViolation: true } : {})
+            ...(showConsistencyAlert ? { hasConsistencyViolation: true } : {}),
+            ...(consensusDetail !== undefined ? { consensusDetail } : {})
           }
         };
       }),
@@ -162,7 +178,9 @@ export function TopologyCanvas() {
       errorEntityIds,
       mutatedIds,
       replicaLagMap,
-      hasConsistencyViolation
+      hasConsistencyViolation,
+      hasConsensusViolationClusterIds,
+      consensusNodeDetails
     ]
   );
 

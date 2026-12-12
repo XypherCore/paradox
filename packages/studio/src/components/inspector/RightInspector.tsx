@@ -1,8 +1,19 @@
+import type { RaftInvariantId } from "@paradox/protocols";
 import { selectEffectiveExperiment, useStudioStore, type RightInspectorTab } from "../../state/studio-store.js";
 import { formatPercent, formatSimTimeMs } from "../../state/topology-templates.js";
 import { FaultInjectionPanel } from "./FaultInjectionPanel.js";
 import { LinkConfigForm } from "./LinkConfigForm.js";
 import { NodeConfigForm } from "./NodeConfigForm.js";
+
+const CONSENSUS_INVARIANT_LABELS: readonly { readonly id: RaftInvariantId; readonly label: string }[] = [
+  { id: "ELECTION_SAFETY", label: "Election Safety" },
+  { id: "LEADER_APPEND_ONLY", label: "Leader Append-Only" },
+  { id: "LOG_MATCHING", label: "Log Matching" },
+  { id: "LEADER_COMPLETENESS", label: "Leader Completeness" },
+  { id: "STATE_MACHINE_SAFETY", label: "State Machine Safety" },
+  { id: "FOLLOWER_COMMIT_SAFETY", label: "Follower Commit Safety" },
+  { id: "PERSISTENCE_BOUNDARY", label: "Persistence Boundary" }
+] as const;
 
 const INSPECTOR_TABS: readonly { readonly id: RightInspectorTab; readonly label: string }[] = [
   { id: "config", label: "Config" },
@@ -42,6 +53,9 @@ export function RightInspector() {
   const replicationNodeDetails = useStudioStore((s) => s.replicationNodeDetails);
   const resilienceSummary = useStudioStore((s) => s.resilienceSummary);
   const resilienceNodeDetails = useStudioStore((s) => s.resilienceNodeDetails);
+  const consensusSummary = useStudioStore((s) => s.consensusSummary);
+  const consensusNodeDetails = useStudioStore((s) => s.consensusNodeDetails);
+  const consensusClusters = useStudioStore((s) => s.consensusClusters);
   const canonicalStateHash = useStudioStore((s) => s.canonicalStateHash);
 
   const setInspectorTab = useStudioStore((s) => s.setInspectorTab);
@@ -83,6 +97,7 @@ export function RightInspector() {
   const componentMetric = selectedNode && metrics ? metrics.components[selectedNode.id] : undefined;
   const replNodeDetail = selectedNode ? replicationNodeDetails[selectedNode.id] : undefined;
   const mqDetail = selectedNode ? resilienceNodeDetails[selectedNode.id] : undefined;
+  const consDetail = selectedNode ? consensusNodeDetails[selectedNode.id] : undefined;
   const primaryReplicas =
     nodeTelemetry?.kind === "replicated_primary" && Array.isArray(nodeTelemetry.extra?.replicas)
       ? (nodeTelemetry.extra.replicas as ReadonlyArray<{
@@ -410,6 +425,47 @@ export function RightInspector() {
                           </td>
                         </tr>
                       )}
+                    {nodeTelemetry.kind === "raft_node" && consDetail && (
+                      <>
+                        <tr>
+                          <th scope="row">Cluster / Branch</th>
+                          <td>
+                            {consDetail.clusterId} · {consDetail.branchId}
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Role / Term</th>
+                          <td>
+                            {consDetail.role} · T{consDetail.currentTerm} (dur T{consDetail.durableTerm})
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">VotedFor / Leader Hint</th>
+                          <td>
+                            {consDetail.votedFor ?? "-"} / {consDetail.leaderIdHint ?? "-"}
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Commit / Applied / Log</th>
+                          <td>
+                            {consDetail.commitIndex} / {consDetail.lastApplied} / {consDetail.durableLogLength}
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Link Reachability (Quorum)</th>
+                          <td>
+                            {consDetail.reachablePeerIds.length + 1} / {consDetail.clusterNodeIds.length} nodes (Q=
+                            {consDetail.quorumSize})
+                          </td>
+                        </tr>
+                        <tr>
+                          <th scope="row">Crash Gen / Tenure</th>
+                          <td>
+                            gen {consDetail.crashGeneration} · tenure {consDetail.leaderTenureGen}
+                          </td>
+                        </tr>
+                      </>
+                    )}
                     {nodeTelemetry.extra &&
                       typeof nodeTelemetry.extra.clockOffsetMs === "number" &&
                       Math.abs(nodeTelemetry.extra.clockOffsetMs) >= 0.01 && (
@@ -432,6 +488,378 @@ export function RightInspector() {
                       )}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {consensusSummary && (
+              <div className="item-card" data-testid="consensus-monitor-card">
+                <h3 className="item-card-title">Consensus &amp; Raft Safety Monitor</h3>
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Consensus summary metrics"
+                  className="table-wrapper"
+                >
+                  <table className="kv-table mono">
+                    <tbody>
+                      <tr>
+                        <th scope="row">Clusters / Nodes</th>
+                        <td>
+                          {consensusSummary.clusterCount} / {consensusSummary.nodeCount}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Max Term / Elections / Wins</th>
+                        <td>
+                          T{consensusSummary.maxTermObserved} / {consensusSummary.electionsStarted} /{" "}
+                          {consensusSummary.electionWins}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Healthy Leaders Reported</th>
+                        <td>{consensusSummary.leaderCountCurrent}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Max Commit / Applied</th>
+                        <td>
+                          {consensusSummary.maxCommitIndex} / {consensusSummary.maxLastApplied}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Writes / Logged Reads / Stale Reads</th>
+                        <td>
+                          {consensusSummary.clientWritesAdmitted} /{" "}
+                          {consensusSummary.clientLoggedReadsAdmitted} /{" "}
+                          {consensusSummary.staleLocalReadsServed}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Not-Leader Rej / Disk Aborts / IO Err</th>
+                        <td>
+                          {consensusSummary.nonLeaderRejections} / {consensusSummary.diskAbortedClientOps} /{" "}
+                          {consensusSummary.diskIoErrors}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Stale RPCs / Stale Persists</th>
+                        <td>
+                          {consensusSummary.staleRpcsIgnored} /{" "}
+                          {consensusSummary.stalePersistencesIgnored}
+                        </td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Safety Invariant Violations</th>
+                        <td
+                          className={
+                            consensusSummary.invariantViolationsTotal > 0 ? "text-error-soft" : undefined
+                          }
+                        >
+                          {consensusSummary.invariantViolationsTotal}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {consensusClusters.map((cluster) => (
+                  <div
+                    key={`${cluster.clusterId}:${cluster.branchId}`}
+                    className="mt-6"
+                    data-testid={`consensus-cluster-${cluster.clusterId}`}
+                  >
+                    <div className="item-card-header">
+                      <span className="form-label mono">
+                        {cluster.clusterId} ({cluster.memberIds.length} peers · Q={cluster.quorumSize})
+                      </span>
+                      <span
+                        className={
+                          cluster.invariantReport.violationCount > 0
+                            ? "badge badge-error"
+                            : cluster.invariantReport.incompleteEvidence
+                              ? "badge badge-warn"
+                              : "badge badge-running"
+                        }
+                      >
+                        {cluster.invariantReport.violationCount > 0
+                          ? `${String(cluster.invariantReport.violationCount)} VIOLATION(S)`
+                          : cluster.invariantReport.incompleteEvidence
+                            ? "INCOMPLETE EVIDENCE"
+                            : "5 SAFETY PASSING"}
+                      </span>
+                    </div>
+
+                    <div className="mt-6">
+                      <h4 className="form-label">Leaders Observed by Term</h4>
+                      {cluster.observedLeaders.length === 0 ? (
+                        <p className="item-card-meta">
+                          No healthy node currently in LEADER role for this cluster.
+                        </p>
+                      ) : (
+                        <ul className="list-stack mt-6">
+                          {cluster.observedLeaders.map((ld) => (
+                            <li
+                              key={`${String(ld.term)}-${ld.nodeId}`}
+                              className="item-card-meta mono"
+                              data-testid="consensus-observed-leader-row"
+                            >
+                              T{ld.term}: <strong>{ld.nodeId}</strong> ({ld.reachablePeersCount + 1}/
+                              {ld.clusterSize} reachable · Q={ld.quorumSize})
+                              {ld.staleRelativeToMaxTerm && (
+                                <span className="badge badge-warn badge-pill-sm ml-4">
+                                  STALE PARTITIONED LEADER
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="mt-6">
+                      <h4 className="form-label">Raft Invariant Checks</h4>
+                      <div className="rf-infra-node-pills mono">
+                        {CONSENSUS_INVARIANT_LABELS.map((inv) => {
+                          const count = cluster.invariantReport.violations.filter(
+                            (v) => v.invariant === inv.id
+                          ).length;
+                          return (
+                            <span
+                              key={inv.id}
+                              className={
+                                count > 0
+                                  ? "badge badge-error badge-pill-sm"
+                                  : "badge badge-running badge-pill-sm"
+                              }
+                            >
+                              {inv.label}: {count > 0 ? `FAIL (${String(count)})` : "OK"}
+                            </span>
+                          );
+                        })}
+                      </div>
+                      {cluster.invariantReport.incompleteEvidence && (
+                        <p className="item-card-meta text-warn-soft mt-6">
+                          Evidence Gaps:{" "}
+                          {cluster.invariantReport.evidenceGaps.join(", ") || "history bound reached"}
+                        </p>
+                      )}
+                    </div>
+
+                    {cluster.invariantReport.violations.length > 0 && (
+                      <div className="mt-6" data-testid="consensus-violations-list">
+                        <h4 className="form-label text-error-soft">
+                          Counterexamples ({cluster.invariantReport.violations.length})
+                        </h4>
+                        <ul className="list-stack mt-6">
+                          {cluster.invariantReport.violations.slice(0, 12).map((v, vIdx) => (
+                            <li key={`${v.code}-${String(v.eventSeq)}-${String(vIdx)}`} className="item-card-meta mono">
+                              [{v.invariant}] {v.code}
+                              {v.term !== undefined ? ` T${String(v.term)}` : ""}
+                              {v.index !== undefined ? `#${String(v.index)}` : ""}: {v.message}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {cluster.invariantReport.electionHistory.length > 0 && (
+                      <div className="mt-6">
+                        <h4 className="form-label">
+                          Election History ({cluster.invariantReport.electionHistory.length})
+                        </h4>
+                        <div
+                          tabIndex={0}
+                          role="region"
+                          aria-label="Consensus election timeline"
+                          className="table-wrapper"
+                        >
+                          <table className="kv-table mono inspector-repl-table">
+                            <thead>
+                              <tr>
+                                <th scope="col">Term</th>
+                                <th scope="col">Leader</th>
+                                <th scope="col">Votes</th>
+                                <th scope="col">At</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {cluster.invariantReport.electionHistory.slice(-12).map((ev) => (
+                                <tr key={`${String(ev.term)}-${ev.leaderId}-${String(ev.eventSeq)}`}>
+                                  <th scope="row">T{ev.term}</th>
+                                  <td>{ev.leaderId}</td>
+                                  <td>
+                                    {ev.voterIds.length}/{ev.quorumSize ?? cluster.quorumSize}
+                                  </td>
+                                  <td>{formatSimTimeMs(ev.electedAtUs)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {consDetail && (
+              <div className="item-card" data-testid="consensus-node-inspection-card">
+                <h3 className="item-card-title">
+                  Raft State: {consDetail.nodeId} ({consDetail.role} · T{consDetail.currentTerm})
+                </h3>
+
+                {consDetail.peerProgress.length > 0 && (
+                  <div className="mt-6">
+                    <h4 className="form-label">Leader Peer Progress (nextIndex / matchIndex)</h4>
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Leader peer replication indices"
+                      className="table-wrapper"
+                    >
+                      <table className="kv-table mono inspector-repl-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Peer</th>
+                            <th scope="col">next</th>
+                            <th scope="col">match</th>
+                            <th scope="col">lag</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {consDetail.peerProgress.map((pp) => (
+                            <tr key={pp.peerId}>
+                              <th scope="row">{pp.peerId}</th>
+                              <td>{pp.nextIndex}</td>
+                              <td>{pp.matchIndex}</td>
+                              <td className={pp.lagEntries > 0 ? "text-warn-soft" : undefined}>
+                                {pp.lagEntries}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {consDetail.pendingClientOpsPreview.length > 0 && (
+                  <div className="mt-6">
+                    <h4 className="form-label">
+                      Pending Client Ops ({consDetail.pendingClientOpsPreview.length})
+                    </h4>
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Pending Raft client operations"
+                      className="table-wrapper"
+                    >
+                      <table className="kv-table mono inspector-repl-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Idx</th>
+                            <th scope="col">Kind</th>
+                            <th scope="col">Key</th>
+                            <th scope="col">Req</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {consDetail.pendingClientOpsPreview.map((op) => (
+                            <tr key={`${String(op.logIndex)}-${op.requestId}`}>
+                              <th scope="row">
+                                #{op.logIndex} (T{op.term})
+                              </th>
+                              <td>{op.entryKind}</td>
+                              <td>{op.key}</td>
+                              <td>{op.requestId}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-6">
+                  <h4 className="form-label">
+                    Durable Replicated Log (showing {consDetail.logPreview.length} of{" "}
+                    {consDetail.durableLogLength}
+                    {consDetail.logTruncatedCount > 0 ? ` · +${String(consDetail.logTruncatedCount)} older` : ""})
+                  </h4>
+                  {consDetail.logPreview.length === 0 ? (
+                    <p className="item-card-meta">Raft durable log currently empty.</p>
+                  ) : (
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Bounded Raft replicated log preview"
+                      className="table-wrapper"
+                    >
+                      <table className="kv-table mono inspector-repl-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Idx</th>
+                            <th scope="col">Term</th>
+                            <th scope="col">Op</th>
+                            <th scope="col">State</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {consDetail.logPreview.map((entry) => (
+                            <tr key={entry.index}>
+                              <th scope="row">#{entry.index}</th>
+                              <td>T{entry.term}</td>
+                              <td>
+                                {entry.entryKind}
+                                {entry.key !== undefined ? `(${entry.key})` : ""}
+                              </td>
+                              <td>{entry.applied ? "APPLIED" : entry.committed ? "COMMIT" : "UNCOMMIT"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-6">
+                  <h4 className="form-label">
+                    Applied State Machine KV ({consDetail.totalKvKeys} keys)
+                  </h4>
+                  {consDetail.kvPreview.length === 0 ? (
+                    <p className="item-card-meta">No KV entries applied yet.</p>
+                  ) : (
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Applied Raft KV state preview"
+                      className="table-wrapper"
+                    >
+                      <table className="kv-table mono inspector-repl-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Key</th>
+                            <th scope="col">Value</th>
+                            <th scope="col">T:Idx</th>
+                            <th scope="col">Ver</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {consDetail.kvPreview.map((kv) => (
+                            <tr key={kv.key}>
+                              <th scope="row">{kv.key}</th>
+                              <td>{kv.value}</td>
+                              <td>
+                                T{kv.appliedTerm}:#{kv.appliedIndex}
+                              </td>
+                              <td>v{kv.version}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

@@ -190,6 +190,27 @@ export function createDefaultNode(
         }
       };
     }
+    case "raft_node": {
+      const id = nextUniqueId("raft", existingIds);
+      const existingPeers = existingNodes.filter((n) => n.kind === "raft_node").map((n) => n.id);
+      const peers = existingPeers.length >= 2 ? [...existingPeers, id] : [id, "raft-2", "raft-3"];
+      return {
+        id,
+        kind: "raft_node",
+        label: `Raft Node ${id.replace("raft-", "#")}`,
+        position: defaultPos,
+        config: {
+          clusterId: "raft-cluster-1",
+          clusterNodeIds: peers,
+          storageMode: "DURABLE_ATOMIC_FSYNC",
+          readConsistency: "READ_AS_LOG_ENTRY",
+          heartbeatIntervalMs: 25,
+          electionTimeoutMinMs: 120,
+          electionTimeoutMaxMs: 220,
+          diskFlushLatencyMs: 1
+        }
+      };
+    }
   }
 }
 

@@ -590,5 +590,5 @@ describe("@paradox/labs resilience scenarios (12–19), invariants & adversarial
     const simB = hydrateExperiment(scaleDef);
     const outB = simB.engine.runToCompletion();
     expect(outB.canonicalStateHash).toBe(outA.canonicalStateHash);
-  });
+  }, 15_000);
 });

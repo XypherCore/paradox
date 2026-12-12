@@ -215,19 +215,26 @@ describe("@paradox/schema validation & security guards", () => {
     expect(replAssessment.exactRuntimeMatch).toBe(false);
     expect(replAssessment.advisoryNotice).toContain("v0.3.0");
 
+    const resilLegacyExp = { ...legacy, engineCompatibility: ">=0.4.0 <0.5.0" };
+    const resilAssessment = assessExperimentEngineCompatibility(resilLegacyExp);
+    expect(resilAssessment.compatible).toBe(true);
+    expect(resilAssessment.legacyGenesisRange).toBe(true);
+    expect(resilAssessment.exactRuntimeMatch).toBe(false);
+    expect(resilAssessment.advisoryNotice).toContain("v0.4.0");
+
     const migrated = migrateLegacyExperimentToCurrentEngine(divergenceExp);
     expect(migrated.engineCompatibility).toBe(SUPPORTED_ENGINE_COMPATIBILITY);
     expect(assessExperimentEngineCompatibility(migrated).exactRuntimeMatch).toBe(true);
 
-    // 1.1.0 replication experiment keeps replication floor (>=0.3.0 <0.5.0) across migration
+    // 1.1.0 replication experiment keeps replication floor (>=0.3.0 <0.6.0) across migration
     const repl110: ExperimentDefinitionV1 = {
       ...replLegacyExp,
       schemaVersion: "1.1.0"
     };
     const migrated110 = migrateLegacyExperimentToCurrentEngine(repl110);
-    expect(migrated110.engineCompatibility).toBe(">=0.3.0 <0.5.0");
+    expect(migrated110.engineCompatibility).toBe(">=0.3.0 <0.6.0");
 
-    const futureExp = { ...legacy, engineCompatibility: ">=0.5.0 <0.6.0" };
+    const futureExp = { ...legacy, engineCompatibility: ">=0.6.0 <0.7.0" };
     const futureRes = validateExperiment(futureExp);
     expect(futureRes.valid).toBe(false);
     expect(futureRes.issues.map((i) => i.code)).toContain("UNSUPPORTED_ENGINE_COMPATIBILITY");

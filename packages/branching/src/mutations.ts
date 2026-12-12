@@ -13,10 +13,23 @@ import {
   type FaultDirection,
   type ScheduledFault
 } from "@paradox/faults";
-import { ReplicatedPrimaryComponent, ReplicatedReplicaComponent } from "@paradox/protocols";
+import {
+  RaftNodeComponent,
+  ReplicatedPrimaryComponent,
+  ReplicatedReplicaComponent
+} from "@paradox/protocols";
 import type { RetryPolicyConfig } from "@paradox/resilience";
 import {
+  CONSENSUS_ENGINE_COMPATIBILITY,
+  EXPERIMENT_SCHEMA_VERSION_1_1,
+  EXPERIMENT_SCHEMA_VERSION_1_2,
+  EXPERIMENT_SCHEMA_VERSION_1_3,
+  REPLICATION_ENGINE_COMPATIBILITY,
+  RESILIENCE_ENGINE_COMPATIBILITY,
   createNodeComponent,
+  hasConsensusFeatures,
+  hasReplicationFeatures,
+  hasResilienceFeatures,
   validateExperiment,
   type ExperimentDefinitionV1,
   type ExperimentLink,
@@ -151,6 +164,8 @@ function summarizeMutation(mutation: BranchMutation): string {
       return `${mutation.targetId}: updated message queue configuration`;
     case "UPDATE_IDEMPOTENCY_POLICY":
       return `${mutation.targetId}: updated idempotency cache policy`;
+    case "UPDATE_CONSENSUS_CONFIG":
+      return `${mutation.targetId}: updated consensus parameters${mutation.applyToCluster ? " (cluster)" : ""}`;
   }
 }
 
@@ -395,6 +410,12 @@ function mutateEffectiveConfigOnly(
       }
 
       case "ADD_NODE": {
+        if (mutation.node.kind === "raft_node") {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `DYNAMIC_MEMBERSHIP_OUT_OF_SCOPE: Cannot dynamically add Raft node "${mutation.node.id}" in v0.5.0 fixed-membership consensus`
+          );
+        }
         if (nodes.some((n) => n.id === mutation.node.id)) {
           throw new ParadoxError("INVALID_BRANCH_MUTATION", `Duplicate node id "${mutation.node.id}"`);
         }
@@ -436,7 +457,25 @@ function mutateEffectiveConfigOnly(
           throw new ParadoxError("INVALID_BRANCH_MUTATION", `Node "${mutation.targetId}" not found`);
         }
         const removedNode = nodes[idx]!;
+        if (removedNode.kind === "raft_node") {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `DYNAMIC_MEMBERSHIP_OUT_OF_SCOPE: Cannot dynamically remove Raft node "${mutation.targetId}" in v0.5.0 fixed-membership consensus`
+          );
+        }
         nodes.splice(idx, 1);
+        for (let nIdx = 0; nIdx < nodes.length; nIdx++) {
+          const candidate = nodes[nIdx]!;
+          if (candidate.kind === "load_balancer" && candidate.config.targets.includes(mutation.targetId)) {
+            nodes[nIdx] = {
+              ...candidate,
+              config: {
+                ...candidate.config,
+                targets: candidate.config.targets.filter((t) => t !== mutation.targetId)
+              }
+            };
+          }
+        }
         if (removedNode.kind === "replicated_replica") {
           for (let nIdx = 0; nIdx < nodes.length; nIdx++) {
             const candidate = nodes[nIdx]!;
@@ -497,6 +536,15 @@ function mutateEffectiveConfigOnly(
         const idx = links.findIndex((l) => l.id === mutation.targetId);
         if (idx === -1) {
           throw new ParadoxError("INVALID_BRANCH_MUTATION", `Link "${mutation.targetId}" not found`);
+        }
+        const link = links[idx]!;
+        const sourceNode = nodes.find((n) => n.id === link.sourceId);
+        const targetNode = nodes.find((n) => n.id === link.targetId);
+        if (sourceNode?.kind === "raft_node" && targetNode?.kind === "raft_node") {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `DYNAMIC_MEMBERSHIP_OUT_OF_SCOPE: Cannot remove consensus peer link "${mutation.targetId}" (${link.sourceId} <-> ${link.targetId}); use link disconnect/partition faults instead`
+          );
         }
         links.splice(idx, 1);
         faults = faults.filter(
@@ -791,15 +839,93 @@ function mutateEffectiveConfigOnly(
         }
         break;
       }
+
+      case "UPDATE_CONSENSUS_CONFIG": {
+        const idx = nodes.findIndex((n) => n.id === mutation.targetId);
+        if (idx === -1) {
+          throw new ParadoxError("INVALID_BRANCH_MUTATION", `Target node "${mutation.targetId}" not found`);
+        }
+        const node = nodes[idx]!;
+        if (node.kind !== "raft_node") {
+          throw new ParadoxError(
+            "INVALID_BRANCH_MUTATION",
+            `Node "${mutation.targetId}" is "${node.kind}", expected "raft_node"`
+          );
+        }
+        const targetIndices: number[] = [];
+        if (mutation.applyToCluster) {
+          for (let nIdx = 0; nIdx < nodes.length; nIdx++) {
+            const candidate = nodes[nIdx]!;
+            if (candidate.kind === "raft_node" && candidate.config.clusterId === node.config.clusterId) {
+              targetIndices.push(nIdx);
+            }
+          }
+        } else {
+          targetIndices.push(idx);
+        }
+        for (const tIdx of targetIndices) {
+          const raftNode = nodes[tIdx]!;
+          if (raftNode.kind !== "raft_node") {
+            continue;
+          }
+          const nextCfg = { ...raftNode.config };
+          if (mutation.readConsistency !== undefined) nextCfg.readConsistency = mutation.readConsistency;
+          if (mutation.heartbeatIntervalMs !== undefined) {
+            nextCfg.heartbeatIntervalMs = mutation.heartbeatIntervalMs;
+          }
+          if (mutation.electionTimeoutMinMs !== undefined) {
+            nextCfg.electionTimeoutMinMs = mutation.electionTimeoutMinMs;
+          }
+          if (mutation.electionTimeoutMaxMs !== undefined) {
+            nextCfg.electionTimeoutMaxMs = mutation.electionTimeoutMaxMs;
+          }
+          if (mutation.diskFlushLatencyMs !== undefined) {
+            nextCfg.diskFlushLatencyMs = mutation.diskFlushLatencyMs;
+          }
+          nodes[tIdx] = { ...raftNode, config: nextCfg };
+        }
+        break;
+      }
     }
   }
 
-  return {
+  const nextDraft: ExperimentDefinitionV1 = {
     ...projected,
     nodes,
     links,
     faults
   };
+  if (hasConsensusFeatures(nextDraft) && nextDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_3) {
+    return {
+      ...nextDraft,
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_3,
+      engineCompatibility: CONSENSUS_ENGINE_COMPATIBILITY
+    };
+  }
+  if (
+    hasResilienceFeatures(nextDraft) &&
+    nextDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2 &&
+    nextDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_3
+  ) {
+    return {
+      ...nextDraft,
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_2,
+      engineCompatibility: RESILIENCE_ENGINE_COMPATIBILITY
+    };
+  }
+  if (
+    hasReplicationFeatures(nextDraft) &&
+    nextDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1 &&
+    nextDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2 &&
+    nextDraft.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_3
+  ) {
+    return {
+      ...nextDraft,
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_1,
+      engineCompatibility: REPLICATION_ENGINE_COMPATIBILITY
+    };
+  }
+  return nextDraft;
 }
 
 /**
@@ -1177,12 +1303,15 @@ export function applyBranchMutationBatch(input: {
         case "UPDATE_RETRY_POLICY": {
           const comp = input.sim.nodes.get(mutation.targetId);
           if (comp instanceof ClientWorkloadComponent) {
-            comp.reconfigureResilience({
-              ...(mutation.retryPolicy !== undefined ? { retryPolicy: mutation.retryPolicy } : {}),
-              ...(mutation.attachIdempotencyKey !== undefined
-                ? { attachIdempotencyKey: mutation.attachIdempotencyKey }
-                : {})
-            });
+            comp.reconfigureResilience(
+              {
+                ...(mutation.retryPolicy !== undefined ? { retryPolicy: mutation.retryPolicy } : {}),
+                ...(mutation.attachIdempotencyKey !== undefined
+                  ? { attachIdempotencyKey: mutation.attachIdempotencyKey }
+                  : {})
+              },
+              virtualTimeUs
+            );
           } else if (comp instanceof ApplicationServerComponent) {
             comp.reconfigureResilience(
               {
@@ -1274,6 +1403,39 @@ export function applyBranchMutationBatch(input: {
             comp.reconfigureResilience({ idempotency: mutation.idempotency }, ctx);
           } else {
             throw new ParadoxError("UNKNOWN_COMPONENT", `Target component "${mutation.targetId}" missing`);
+          }
+          break;
+        }
+
+        case "UPDATE_CONSENSUS_CONFIG": {
+          const targetComp = input.sim.nodes.get(mutation.targetId);
+          if (!(targetComp instanceof RaftNodeComponent)) {
+            throw new ParadoxError(
+              "UNKNOWN_COMPONENT",
+              `Target consensus component "${mutation.targetId}" missing or invalid`
+            );
+          }
+          const affectedIds = mutation.applyToCluster ? targetComp.getClusterNodeIds() : [mutation.targetId];
+          for (const nodeId of affectedIds) {
+            const comp = input.sim.nodes.get(nodeId);
+            const projNode = normalizedConfig.nodes.find((n) => n.id === nodeId);
+            if (!(comp instanceof RaftNodeComponent) || projNode?.kind !== "raft_node") {
+              throw new ParadoxError("UNKNOWN_COMPONENT", `Consensus component "${nodeId}" missing`);
+            }
+            comp.reconfigureConsensusConfig(
+              {
+                ...(projNode.config.readConsistency !== undefined
+                  ? { readConsistency: projNode.config.readConsistency }
+                  : {}),
+                heartbeatIntervalMs: projNode.config.heartbeatIntervalMs,
+                electionTimeoutMinMs: projNode.config.electionTimeoutMinMs,
+                electionTimeoutMaxMs: projNode.config.electionTimeoutMaxMs,
+                ...(projNode.config.diskFlushLatencyMs !== undefined
+                  ? { diskFlushLatencyMs: projNode.config.diskFlushLatencyMs }
+                  : {})
+              },
+              ctx
+            );
           }
           break;
         }

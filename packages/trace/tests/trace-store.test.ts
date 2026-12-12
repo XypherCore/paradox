@@ -84,6 +84,21 @@ describe("@paradox/trace causal ledger & ring buffer", () => {
     const copy = new TraceStore({ maxTraceEvents: 3, overflowPolicy: "RING_BUFFER" });
     copy.restore(trace.snapshot());
     expect(computeTraceDigest(copy)).toBe(computeTraceDigest(trace));
+    expect(copy.getAnchor()).toEqual(trace.getAnchor());
+
+    const postRestoreEvent = {
+      eventId: "ev-6",
+      seq: 6,
+      virtualTimeUs: asSimTimeUs(600),
+      type: "STEP",
+      componentId: "node-1",
+      requestId: "req-6",
+      causalParentEventId: null
+    };
+    trace.record(postRestoreEvent);
+    copy.record(postRestoreEvent);
+    expect(copy.getAnchor()).toEqual(trace.getAnchor());
+    expect(computeTraceDigest(copy)).toBe(computeTraceDigest(trace));
   });
 
   it("halts with RESOURCE_LIMIT_EXCEEDED under HALT_ON_LIMIT policy", () => {

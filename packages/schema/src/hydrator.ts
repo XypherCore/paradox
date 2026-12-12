@@ -22,9 +22,12 @@ import {
 import { FaultSchedulerComponent } from "@paradox/faults";
 import { MetricsCollector } from "@paradox/metrics";
 import {
+  RaftInvariantMonitor,
+  RaftNodeComponent,
   ReplicatedPrimaryComponent,
   ReplicatedReplicaComponent,
   ReplicationConsistencyMonitor,
+  extractConsensusSummaryView,
   type PrimaryRecoveryPolicy,
   type WriteTimeoutBehavior
 } from "@paradox/protocols";
@@ -33,10 +36,16 @@ import { TraceStore, type TraceOverflowPolicy } from "@paradox/trace";
 import {
   EXPERIMENT_SCHEMA_VERSION_1_1,
   EXPERIMENT_SCHEMA_VERSION_1_2,
+  EXPERIMENT_SCHEMA_VERSION_1_3,
   type ExperimentDefinitionV1,
   type ExperimentNode
 } from "./experiment-schema.js";
-import { hasReplicationFeatures, hasResilienceFeatures, validateExperiment } from "./validator.js";
+import {
+  hasConsensusFeatures,
+  hasReplicationFeatures,
+  hasResilienceFeatures,
+  validateExperiment
+} from "./validator.js";
 
 export interface HydrateOptions {
   readonly engineVersion?: string;
@@ -51,13 +60,15 @@ export type HydratedNodeComponent =
   | DatabaseComponent
   | ReplicatedPrimaryComponent
   | ReplicatedReplicaComponent
-  | MessageQueueComponent;
+  | MessageQueueComponent
+  | RaftNodeComponent;
 
 export interface CreateNodeComponentContext {
   readonly linkDirectory: LinkDirectory;
   readonly metrics: MetricsCollector;
   readonly replicationMonitor?: ReplicationConsistencyMonitor | undefined;
   readonly resilienceMonitor?: ResilienceMonitor | undefined;
+  readonly consensusMonitor?: RaftInvariantMonitor | undefined;
   readonly queueNodeIds?: ReadonlySet<string> | undefined;
 }
 
@@ -68,6 +79,7 @@ export interface HydratedSimulation {
   readonly metrics: MetricsCollector;
   readonly replicationMonitor?: ReplicationConsistencyMonitor | undefined;
   readonly resilienceMonitor?: ResilienceMonitor | undefined;
+  readonly consensusMonitor?: RaftInvariantMonitor | undefined;
   readonly links: Map<string, BidirectionalNetworkLinkComponent>;
   readonly nodes: Map<string, HydratedNodeComponent>;
   readonly linkDirectory: LinkDirectory;
@@ -140,6 +152,8 @@ export function createNodeComponent(
         retryPolicy: nodeDef.config.retryPolicy,
         circuitBreaker: nodeDef.config.circuitBreaker,
         attachIdempotencyKey: nodeDef.config.attachIdempotencyKey,
+        consensusPeerIds: nodeDef.config.consensusPeerIds,
+        raftReadConsistency: nodeDef.config.raftReadConsistency,
         links: context.linkDirectory,
         metricsSink: context.metrics,
         ...(context.replicationMonitor ? { replicationSink: context.replicationMonitor } : {}),
@@ -170,6 +184,8 @@ export function createNodeComponent(
         downstreamTimeoutMs: nodeDef.config.downstreamTimeoutMs,
         downstreamWriteTargetId: nodeDef.config.downstreamWriteTargetId,
         downstreamReadTargets: nodeDef.config.downstreamReadTargets,
+        downstreamConsensusTargets: nodeDef.config.downstreamConsensusTargets,
+        raftReadConsistency: nodeDef.config.raftReadConsistency,
         readRoutingPolicy: nodeDef.config.readRoutingPolicy,
         rateLimiter: nodeDef.config.rateLimiter,
         downstreamCircuitBreaker: nodeDef.config.downstreamCircuitBreaker,
@@ -266,6 +282,26 @@ export function createNodeComponent(
         metricsSink: context.metrics,
         ...(context.resilienceMonitor ? { resilienceMonitor: context.resilienceMonitor } : {})
       });
+    case "raft_node":
+      return new RaftNodeComponent({
+        id: nodeDef.id,
+        clusterId: nodeDef.config.clusterId,
+        branchId: "trunk",
+        clusterNodeIds: nodeDef.config.clusterNodeIds,
+        storageMode: nodeDef.config.storageMode,
+        readConsistency: nodeDef.config.readConsistency,
+        enablePreVote: nodeDef.config.enablePreVote,
+        heartbeatIntervalMs: nodeDef.config.heartbeatIntervalMs,
+        electionTimeoutMinMs: nodeDef.config.electionTimeoutMinMs,
+        electionTimeoutMaxMs: nodeDef.config.electionTimeoutMaxMs,
+        diskFlushLatencyMs: nodeDef.config.diskFlushLatencyMs,
+        maxLogEntries: nodeDef.config.maxLogEntries,
+        maxPendingAppendEntriesPerPeer: nodeDef.config.maxPendingAppendEntriesPerPeer,
+        maxPendingPersistenceOpsPerNode: nodeDef.config.maxPendingPersistenceOpsPerNode,
+        links: context.linkDirectory,
+        metricsSink: context.metrics,
+        ...(context.consensusMonitor ? { invariantMonitor: context.consensusMonitor } : {})
+      });
   }
 }
 
@@ -316,21 +352,35 @@ export function hydrateExperiment(
     metricsHook: metrics
   });
 
+  const hasReplicationNodes = def.nodes.some(
+    (n) => n.kind === "replicated_primary" || n.kind === "replicated_replica"
+  );
   const replicationMonitor =
-    def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_1 || hasReplicationFeatures(def)
+    def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_1 ||
+    (hasReplicationFeatures(def) && (def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_3 || hasReplicationNodes))
       ? new ReplicationConsistencyMonitor()
       : undefined;
   if (replicationMonitor) {
-    engine.registerComponent(replicationMonitor);
+    engine.registerSystemComponent(replicationMonitor);
   }
 
   const resilienceMonitor =
-    def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_2 || hasResilienceFeatures(def)
+    def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_2 ||
+    def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_3 ||
+    hasResilienceFeatures(def)
       ? new ResilienceMonitor()
       : undefined;
   if (resilienceMonitor) {
-    engine.registerComponent(resilienceMonitor);
+    engine.registerSystemComponent(resilienceMonitor);
     metrics.setResilienceProvider(() => resilienceMonitor.getSummary());
+  }
+
+  const consensusMonitor =
+    def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_3 || hasConsensusFeatures(def)
+      ? new RaftInvariantMonitor()
+      : undefined;
+  if (consensusMonitor) {
+    engine.registerSystemComponent(consensusMonitor);
   }
 
   const queueNodeIds = new Set(def.nodes.filter((n) => n.kind === "message_queue").map((n) => n.id));
@@ -357,14 +407,22 @@ export function hydrateExperiment(
       metrics,
       replicationMonitor,
       resilienceMonitor,
+      consensusMonitor,
       queueNodeIds
     });
     nodes.set(comp.id, comp);
     engine.registerComponent(comp);
   }
 
+  if (consensusMonitor) {
+    metrics.setConsensusProvider(() => {
+      const raftNodes = [...nodes.values()].filter((n): n is RaftNodeComponent => n instanceof RaftNodeComponent);
+      return extractConsensusSummaryView(raftNodes, consensusMonitor);
+    });
+  }
+
   const scheduler = new FaultSchedulerComponent(def.faults);
-  engine.registerComponent(scheduler);
+  engine.registerSystemComponent(scheduler);
 
   return {
     experiment: def,
@@ -373,6 +431,7 @@ export function hydrateExperiment(
     metrics,
     ...(replicationMonitor ? { replicationMonitor } : {}),
     ...(resilienceMonitor ? { resilienceMonitor } : {}),
+    ...(consensusMonitor ? { consensusMonitor } : {}),
     links,
     nodes,
     linkDirectory,

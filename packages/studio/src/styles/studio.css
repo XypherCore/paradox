@@ -917,6 +917,10 @@ dialog.paradox-dialog::backdrop {
   margin-bottom: 8px;
 }
 
+.ml-4 {
+  margin-left: 4px;
+}
+
 .w-full {
   width: 100%;
 }

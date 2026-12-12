@@ -10,9 +10,11 @@ import {
 } from "@paradox/branching";
 import { LAB_DB_SATURATION_CASCADE, LAB_HEALTHY_THREE_TIER } from "@paradox/labs";
 import {
+  CONSENSUS_ENGINE_COMPATIBILITY,
   EXPERIMENT_SCHEMA_VERSION,
   EXPERIMENT_SCHEMA_VERSION_1_1,
   EXPERIMENT_SCHEMA_VERSION_1_2,
+  EXPERIMENT_SCHEMA_VERSION_1_3,
   REPLICATION_ENGINE_COMPATIBILITY,
   RESILIENCE_ENGINE_COMPATIBILITY,
   type ExperimentDefinitionV1
@@ -670,6 +672,33 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
       ]
     };
 
+    // Simulate persisted v0.4.0 workspace carrying engineVersion="0.4.0" & >=0.4.0 <0.5.0 range
+    const legacyV4Exp: ExperimentDefinitionV1 = {
+      ...LAB_HEALTHY_THREE_TIER.definition,
+      metadata: { id: "legacy-v4-snapshot-exp", name: "Legacy v0.4.0 Snapshot Workspace" },
+      engineCompatibility: ">=0.4.0 <0.5.0"
+    };
+    const l4 = new TraceLineageStore();
+    const c4 = new CheckpointManager(l4);
+    const m4 = new BranchManager(c4, l4);
+    const { sim: sim4 } = m4.initTrunkWorkspace(legacyV4Exp);
+    sim4.engine.initialize();
+    for (let i = 0; i < 3; i++) sim4.engine.step();
+    m4.recordCheckpointOnBranch({ sim: sim4, effectiveConfig: legacyV4Exp, branchId: "trunk", kind: "MANUAL" });
+    const bundle4 = m4.exportWorkspaceBundle(legacyV4Exp, "2026-12-08T12:00:00.000Z");
+    const incompatibleV4Bundle = {
+      ...bundle4,
+      checkpoints: [
+        {
+          ...bundle4.checkpoints[0]!,
+          snapshot: {
+            ...bundle4.checkpoints[0]!.snapshot,
+            engineVersion: "0.4.0"
+          }
+        }
+      ]
+    };
+
     const futureExp = {
       ...LAB_HEALTHY_THREE_TIER.definition,
       metadata: {
@@ -706,18 +735,20 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     const repo = new IndexedDbExperimentRepository(fake.factory);
     await repo.saveWorkspace(incompatibleV2Bundle, "2026-12-01T12:00:00.000Z");
     await repo.saveWorkspace(incompatibleV3Bundle, "2026-12-03T12:00:00.000Z");
+    await repo.saveWorkspace(incompatibleV4Bundle, "2026-12-08T12:00:00.000Z");
 
     const store = createStudioStore({ repository: repo });
     await store.getState().refreshSavedExperiments();
 
-    // v0.2.0 & v0.3.0 declarative definitions import cleanly into list; future unreadable row stays hidden & untouched
+    // v0.2.0, v0.3.0 & v0.4.0 declarative definitions import cleanly into list; future unreadable row stays hidden & untouched
     expect(store.getState().savedExperiments.some((e) => e.id === legacyV2Exp.metadata.id)).toBe(true);
     expect(store.getState().savedExperiments.some((e) => e.id === legacyV3Exp.metadata.id)).toBe(true);
-    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(3);
-    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(3);
-    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(2);
+    expect(store.getState().savedExperiments.some((e) => e.id === legacyV4Exp.metadata.id)).toBe(true);
+    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(4);
+    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(4);
+    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(3);
 
-    // Loading incompatible v0.2.0 and v0.3.0 snapshots fails cleanly and preserves every IDB record
+    // Loading incompatible v0.2.0, v0.3.0 and v0.4.0 snapshots fails cleanly and preserves every IDB record
     await expect(repo.loadWorkspace(legacyV2Exp.metadata.id)).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof StudioStorageError &&
@@ -730,13 +761,19 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
         err.code === "INVALID_EXPERIMENT" &&
         err.message.includes("incompatible snapshot version")
     );
-    await store.getState().loadSavedExperiment(legacyV3Exp.metadata.id);
+    await expect(repo.loadWorkspace(legacyV4Exp.metadata.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof StudioStorageError &&
+        err.code === "INVALID_EXPERIMENT" &&
+        err.message.includes("incompatible snapshot version")
+    );
+    await store.getState().loadSavedExperiment(legacyV4Exp.metadata.id);
     expect(store.getState().storageStatusMessage).toContain("incompatible snapshot version");
     expect(store.getState().storageStatusMessage).toContain("preserved untouched");
 
-    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(3);
-    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(3);
-    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(2);
+    expect(fake.getStoreRows(PARADOX_IDB_STORE)).toHaveLength(4);
+    expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(4);
+    expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(3);
 
     store.getState().dispose();
   });
@@ -1277,5 +1314,115 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     expect(plainStore.getState().draftExperiment.engineCompatibility).toBe(
       RESILIENCE_ENGINE_COMPATIBILITY
     );
+  });
+
+  it("adds 3/5-node Raft clusters with pairwise links, auto-upgrades to 1.3.0 without downgrading, scrubs targets cleanly, and preserves incompatible snapshots untouched", async () => {
+    const fake = createMultiStoreFakeIdbFactory();
+    const repo = new IndexedDbExperimentRepository(fake.factory);
+    const store = createStudioStore({ repository: repo });
+
+    // addRaftCluster(3) builds 3 raft_nodes + 3 pairwise links + bounds termination + sets schemaVersion 1.3.0
+    const res = store.getState().addRaftCluster(3);
+    expect(res.ok).toBe(true);
+    const afterCluster = store.getState().draftExperiment;
+    expect(afterCluster.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_3);
+    expect(afterCluster.engineCompatibility).toBe(CONSENSUS_ENGINE_COMPATIBILITY);
+    expect(afterCluster.termination.maxVirtualTimeMs).toBeGreaterThan(0);
+
+    const raftNodes = afterCluster.nodes.filter((n) => n.kind === "raft_node");
+    expect(raftNodes).toHaveLength(3);
+    expect(raftNodes.every((n) => n.config.clusterNodeIds.length === 3)).toBe(true);
+    expect(
+      afterCluster.links.filter(
+        (l) => l.sourceId.startsWith("raft-") && l.targetId.startsWith("raft-")
+      )
+    ).toHaveLength(3);
+
+    // Enabling resilience options on a client inside a 1.3.0 workspace does NOT downgrade schemaVersion to 1.2.0
+    const clientNode = afterCluster.nodes.find((n) => n.kind === "client")!;
+    const appNode = afterCluster.nodes.find((n) => n.kind === "app_server")!;
+    expect(
+      store.getState().updateNode(clientNode.id, (n) =>
+        n.kind === "client"
+          ? {
+              ...n,
+              config: {
+                ...n.config,
+                consensusPeerIds: [raftNodes[0]!.id, raftNodes[1]!.id],
+                raftReadConsistency: "READ_AS_LOG_ENTRY",
+                retryPolicy: {
+                  maxAttempts: 2,
+                  backoffStrategy: "EXPONENTIAL",
+                  baseBackoffMs: 10,
+                  maxBackoffMs: 50,
+                  jitterMode: "NONE"
+                }
+              }
+            }
+          : n
+      ).ok
+    ).toBe(true);
+    expect(store.getState().draftExperiment.schemaVersion).toBe(EXPERIMENT_SCHEMA_VERSION_1_3);
+    expect(store.getState().draftExperiment.engineCompatibility).toBe(CONSENSUS_ENGINE_COMPATIBILITY);
+
+    expect(
+      store.getState().updateNode(appNode.id, (n) =>
+        n.kind === "app_server"
+          ? {
+              ...n,
+              config: {
+                ...n.config,
+                downstreamConsensusTargets: [raftNodes[0]!.id, raftNodes[1]!.id]
+              }
+            }
+          : n
+      ).ok
+    ).toBe(true);
+
+    // Deleting raft-1 scrubs it cleanly from client consensusPeerIds & app_server downstreamConsensusTargets
+    expect(store.getState().deleteNode(raftNodes[0]!.id).ok).toBe(true);
+    const updatedClient = store.getState().draftExperiment.nodes.find((n) => n.id === clientNode.id);
+    const updatedApp = store.getState().draftExperiment.nodes.find((n) => n.id === appNode.id);
+    expect(updatedClient?.kind === "client" ? updatedClient.config.consensusPeerIds : []).toEqual([
+      raftNodes[1]!.id
+    ]);
+    expect(updatedApp?.kind === "app_server" ? updatedApp.config.downstreamConsensusTargets : []).toEqual([
+      raftNodes[1]!.id
+    ]);
+
+    // Legacy cross-version snapshot in IndexedDB rejects explicitly without deleting saved workspace data
+    const lineage = new TraceLineageStore();
+    const ckpts = new CheckpointManager(lineage);
+    const mgr = new BranchManager(ckpts, lineage);
+    const { sim } = mgr.initTrunkWorkspace(LAB_HEALTHY_THREE_TIER.definition);
+    sim.engine.initialize();
+    sim.engine.step();
+    mgr.recordCheckpointOnBranch({
+      sim,
+      effectiveConfig: LAB_HEALTHY_THREE_TIER.definition,
+      branchId: "trunk",
+      kind: "MANUAL"
+    });
+    const bundle = mgr.exportWorkspaceBundle(LAB_HEALTHY_THREE_TIER.definition, "2026-12-09T00:00:00Z");
+    const staleBundle = {
+      ...bundle,
+      checkpoints: bundle.checkpoints.map((c) => ({
+        ...c,
+        snapshot: { ...c.snapshot, engineVersion: "0.4.0" }
+      }))
+    };
+    await repo.saveWorkspace(staleBundle, staleBundle.exportedAtIso);
+
+    let thrown: unknown;
+    try {
+      await repo.loadWorkspace(LAB_HEALTHY_THREE_TIER.definition.metadata.id);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(StudioStorageError);
+    expect((thrown as Error).message).toContain("incompatible snapshot version");
+    expect((thrown as Error).message).toContain("preserved untouched");
+    const listAfter = await repo.listExperiments();
+    expect(listAfter.some((r) => r.id === LAB_HEALTHY_THREE_TIER.definition.metadata.id)).toBe(true);
   });
 });

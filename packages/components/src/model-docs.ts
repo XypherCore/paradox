@@ -12,17 +12,17 @@ export const COMPONENT_MODEL_DOCS: readonly ComponentModelDoc[] = [
     kind: "client",
     title: "Client / Workload Generator",
     summary:
-      "Emits single-attempt READ/WRITE requests according to constant, Poisson, burst, or finite-batch arrival schedules.",
+      "Emits deterministic READ/WRITE requests according to constant, Poisson, burst, or finite-batch arrival schedules, with optional retries, circuit breakers, and session consistency tracking.",
     whatIsModeled: [
       "Deterministic or SFC32-seeded inter-arrival intervals",
       "Unique sequential request identifiers and configurable READ/WRITE mix (readRatio)",
-      "Exact timeout timers cancelled upon response arrival",
-      "Single terminal accounting per request (COMPLETED, FAILED_TIMEOUT, or rejected)"
+      "Exact overall and per-attempt timeout timers cancelled upon response arrival",
+      "Configurable retries, backoff jitter, retry budgets, circuit-breaker recovery probes, and idempotency keys"
     ],
     intentionalAbstractions: [
       "TCP handshake, TLS negotiation, HTTP/2 multiplexing, and DNS resolution",
       "Client-side connection pools",
-      "Automatic request retries and backoff (deferred to v0.4.0)"
+      "Transport-layer congestion control beyond link latency/loss"
     ],
     failureSemantics: [
       "Timeout fires independently if response does not arrive within requestTimeoutMs",
@@ -80,9 +80,9 @@ export const COMPONENT_MODEL_DOCS: readonly ComponentModelDoc[] = [
       "Explicit HEALTHY and CRASHED availability states"
     ],
     intentionalAbstractions: [
-      "B-tree/LSM page structures, WAL/fsync durability, MVCC snapshots, row/table locks, and query optimization",
+      "B-tree/LSM page structures, MVCC snapshots, row/table locks, and query optimization",
       "Commercial DBMS specifics (PostgreSQL, MySQL, MongoDB, etc.)",
-      "Primary-replica replication and consistency protocols (deferred to v0.3.0)"
+      "Stateful replication protocols live in dedicated replicated_primary and replicated_replica components"
     ],
     failureSemantics: [
       "When active connections and wait queue are full, immediately returns DB_SATURATED_503",

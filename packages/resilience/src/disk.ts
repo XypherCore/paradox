@@ -134,7 +134,7 @@ export class DiskIoFaultModel {
     return this.recoverFailure();
   }
 
-  public evaluateIoOperation(op: "READ" | "WRITE", prng?: Sfc32Prng): DiskIoEvaluation {
+  public evaluateFailure(op: "READ" | "WRITE"): DiskIoEvaluation {
     if (
       this.failureMode === "FAIL_ALL_IO" ||
       (this.failureMode === "FAIL_WRITES" && op === "WRITE")
@@ -142,19 +142,33 @@ export class DiskIoFaultModel {
       this.diskErrorsCount += 1;
       return { ok: false, failureReason: "DISK_IO_ERROR" };
     }
+    return { ok: true, extraDelayUs: 0, slowed: false };
+  }
 
+  public evaluateSlowDelay(
+    op: "READ" | "WRITE",
+    prng?: Sfc32Prng
+  ): { readonly extraDelayUs: number; readonly slowed: boolean } {
     if (!this.slowIo || (this.slowIo.ioScope === "WRITES_ONLY" && op !== "WRITE")) {
-      return { ok: true, extraDelayUs: 0, slowed: false };
+      return { extraDelayUs: 0, slowed: false };
     }
-
     const jitter = this.slowIo.jitterUs > 0 && prng ? prng.nextInt(0, this.slowIo.jitterUs + 1) : 0;
     const extraDelayUs = this.slowIo.addedLatencyUs + jitter;
     this.slowOpsCount += 1;
     this.totalAddedLatencyUs += extraDelayUs;
+    return { extraDelayUs, slowed: extraDelayUs > 0 };
+  }
+
+  public evaluateIoOperation(op: "READ" | "WRITE", prng?: Sfc32Prng): DiskIoEvaluation {
+    const failureEval = this.evaluateFailure(op);
+    if (!failureEval.ok) {
+      return failureEval;
+    }
+    const slowEval = this.evaluateSlowDelay(op, prng);
     return {
       ok: true,
-      extraDelayUs,
-      slowed: extraDelayUs > 0
+      extraDelayUs: slowEval.extraDelayUs,
+      slowed: slowEval.slowed
     };
   }
 

@@ -2,6 +2,7 @@ export {
   AppReadRoutingPolicySchema,
   ApplicationServerConfigSchema,
   ApplicationServerNodeSchema,
+  CONSENSUS_ENGINE_COMPATIBILITY,
   CircuitBreakerConfigSchema,
   ClientConfigSchema,
   ClientNodeSchema,
@@ -10,6 +11,7 @@ export {
   EXPERIMENT_SCHEMA_VERSION,
   EXPERIMENT_SCHEMA_VERSION_1_1,
   EXPERIMENT_SCHEMA_VERSION_1_2,
+  EXPERIMENT_SCHEMA_VERSION_1_3,
   EXPERIMENT_SCHEMA_VERSIONS,
   ExperimentDefinitionV1Schema,
   ExperimentMetadataSchema,
@@ -25,6 +27,9 @@ export {
   PositionSchema,
   REPLICATION_ENGINE_COMPATIBILITY,
   RESILIENCE_ENGINE_COMPATIBILITY,
+  RaftNodeConfigSchema,
+  RaftNodeSchema,
+  RaftReadConsistencyPolicySchema,
   RecordedCommandSchema,
   ReplicatedPrimaryConfigSchema,
   ReplicatedPrimaryNodeSchema,
@@ -50,6 +55,7 @@ export {
   type LinkDirectionConfig,
   type LoadBalancerNode,
   type MessageQueueNode,
+  type RaftNode,
   type ReplicatedPrimaryNode,
   type ReplicatedReplicaNode
 } from "./experiment-schema.js";
@@ -70,6 +76,7 @@ export {
 } from "./security.js";
 export {
   assessExperimentEngineCompatibility,
+  hasConsensusFeatures,
   hasReplicationFeatures,
   hasResilienceFeatures,
   migrateLegacyExperimentToCurrentEngine,
@@ -84,5 +91,5 @@ export {
 
 export const SCHEMA_PACKAGE_INFO = {
   packageName: "@paradox/schema",
-  version: "0.4.0"
+  version: "0.5.0"
 } as const;
