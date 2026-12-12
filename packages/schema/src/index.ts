@@ -76,14 +76,17 @@ export {
 } from "./security.js";
 export {
   assessExperimentEngineCompatibility,
+  compareSemver,
   hasConsensusFeatures,
   hasReplicationFeatures,
   hasResilienceFeatures,
   migrateLegacyExperimentToCurrentEngine,
   parseAndValidateExperimentJson,
+  parseSemver,
   serializeExperiment,
   validateExperiment,
   type EngineCompatibilityAssessment,
+  type ParsedSemver,
   type ValidationIssue,
   type ValidationResult,
   type ValidationSeverity

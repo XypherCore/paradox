@@ -51,33 +51,105 @@ export interface EngineCompatibilityAssessment {
   readonly advisoryNotice?: string;
 }
 
-type SemverTuple = readonly [number, number, number];
-
-function parseSemverTuple(raw: string): SemverTuple | null {
-  const m = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(raw.trim());
-  if (!m) return null;
-  return [Number(m[1]), Number(m[2]), Number(m[3])];
+export interface ParsedSemver {
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+  readonly prerelease: readonly (number | string)[];
+  readonly buildMetadata: readonly string[];
+  readonly raw: string;
 }
 
-function compareSemver(a: SemverTuple, b: SemverTuple): number {
-  if (a[0] !== b[0]) return a[0] - b[0];
-  if (a[1] !== b[1]) return a[1] - b[1];
-  return a[2] - b[2];
+const STRICT_SEMVER_REGEX =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+/**
+ * Parses a strict SemVer 2.0.0 version string without implicitly equating syntax validity with compatibility.
+ */
+export function parseSemver(raw: string): ParsedSemver | null {
+  const trimmed = raw.trim();
+  const m = STRICT_SEMVER_REGEX.exec(trimmed);
+  if (!m) {
+    return null;
+  }
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  const patch = Number(m[3]);
+  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) {
+    return null;
+  }
+  const preRaw = m[4];
+  const buildRaw = m[5];
+  const prerelease: (number | string)[] = preRaw
+    ? preRaw.split(".").map((id) => (/^(?:0|[1-9]\d*)$/.test(id) ? Number(id) : id))
+    : [];
+  const buildMetadata: string[] = buildRaw ? buildRaw.split(".") : [];
+  return {
+    major,
+    minor,
+    patch,
+    prerelease,
+    buildMetadata,
+    raw: trimmed
+  };
 }
 
-function satisfiesRange(version: SemverTuple, rangeExpr: string): boolean | null {
+/**
+ * Compares two SemVer 2.0.0 versions per specification precedence (ignoring build metadata).
+ */
+export function compareSemver(a: ParsedSemver, b: ParsedSemver): number {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  if (a.patch !== b.patch) return a.patch - b.patch;
+
+  const aPre = a.prerelease;
+  const bPre = b.prerelease;
+  if (aPre.length === 0 && bPre.length === 0) return 0;
+  if (aPre.length === 0) return 1;
+  if (bPre.length === 0) return -1;
+
+  const len = Math.min(aPre.length, bPre.length);
+  for (let i = 0; i < len; i++) {
+    const idA = aPre[i]!;
+    const idB = bPre[i]!;
+    if (idA === idB) continue;
+    if (typeof idA === "number" && typeof idB === "number") return idA - idB;
+    if (typeof idA === "number") return -1;
+    if (typeof idB === "number") return 1;
+    return idA < idB ? -1 : 1;
+  }
+  return aPre.length - bPre.length;
+}
+
+function stableSemver(major: number, minor: number, patch: number): ParsedSemver {
+  return {
+    major,
+    minor,
+    patch,
+    prerelease: [],
+    buildMetadata: [],
+    raw: `${String(major)}.${String(minor)}.${String(patch)}`
+  };
+}
+
+function satisfiesRange(version: ParsedSemver, rangeExpr: string): boolean | null {
   const tokens = rangeExpr
     .trim()
     .split(/\s+/)
     .filter((t) => t.length > 0);
   if (tokens.length === 0) return null;
 
+  const comparators: { readonly op: string; readonly target: ParsedSemver }[] = [];
   for (const token of tokens) {
-    const m = /^(>=|<=|>|<|=)?(\d+\.\d+\.\d+)$/.exec(token);
+    const m = /^(>=|<=|>|<|=)?(.+)$/.exec(token);
     if (!m) return null;
     const op = m[1] ?? "=";
-    const target = parseSemverTuple(m[2]!);
+    const target = parseSemver(m[2]!);
     if (!target) return null;
+    comparators.push({ op, target });
+  }
+
+  for (const { op, target } of comparators) {
     const cmp = compareSemver(version, target);
     if (op === "=" && cmp !== 0) return false;
     if (op === ">=" && cmp < 0) return false;
@@ -85,6 +157,21 @@ function satisfiesRange(version: SemverTuple, rangeExpr: string): boolean | null
     if (op === "<=" && cmp > 0) return false;
     if (op === "<" && cmp >= 0) return false;
   }
+
+  // SemVer range rule: prereleases only satisfy a comparator set that explicitly targets a prerelease on the same [major, minor, patch].
+  if (version.prerelease.length > 0) {
+    const hasMatchingPrereleaseComparator = comparators.some(
+      ({ target }) =>
+        target.prerelease.length > 0 &&
+        target.major === version.major &&
+        target.minor === version.minor &&
+        target.patch === version.patch
+    );
+    if (!hasMatchingPrereleaseComparator) {
+      return false;
+    }
+  }
+
   return true;
 }
 
@@ -96,8 +183,8 @@ export function assessExperimentEngineCompatibility(
   currentEngineVersion: string = PARADOX_CORE_VERSION
 ): EngineCompatibilityAssessment {
   const declared = def.engineCompatibility.trim();
-  const engineTuple = parseSemverTuple(currentEngineVersion);
-  if (!engineTuple) {
+  const engineSemver = parseSemver(currentEngineVersion);
+  if (!engineSemver) {
     return {
       compatible: false,
       legacyGenesisRange: false,
@@ -107,7 +194,7 @@ export function assessExperimentEngineCompatibility(
     };
   }
 
-  const nativeMatch = satisfiesRange(engineTuple, declared);
+  const nativeMatch = satisfiesRange(engineSemver, declared);
   if (nativeMatch === true) {
     return {
       compatible: true,
@@ -120,21 +207,21 @@ export function assessExperimentEngineCompatibility(
 
   const legacyRungs: readonly {
     readonly label: string;
-    readonly probeVersion: SemverTuple;
-    readonly minEngine: SemverTuple;
+    readonly probeVersion: ParsedSemver;
+    readonly minEngine: ParsedSemver;
     readonly maxBoundToken: string;
   }[] = [
-    { label: "v0.5.0", probeVersion: [0, 5, 0], minEngine: [0, 6, 0], maxBoundToken: "<0.6.0" },
-    { label: "v0.4.0", probeVersion: [0, 4, 0], minEngine: [0, 5, 0], maxBoundToken: "<0.5.0" },
-    { label: "v0.3.0", probeVersion: [0, 3, 0], minEngine: [0, 4, 0], maxBoundToken: "<0.4.0" },
-    { label: "v0.2.0", probeVersion: [0, 2, 0], minEngine: [0, 3, 0], maxBoundToken: "<0.3.0" },
-    { label: "v0.1.0", probeVersion: [0, 1, 0], minEngine: [0, 2, 0], maxBoundToken: "<0.2.0" }
+    { label: "v0.5.0", probeVersion: stableSemver(0, 5, 0), minEngine: stableSemver(0, 6, 0), maxBoundToken: "<0.6.0" },
+    { label: "v0.4.0", probeVersion: stableSemver(0, 4, 0), minEngine: stableSemver(0, 5, 0), maxBoundToken: "<0.5.0" },
+    { label: "v0.3.0", probeVersion: stableSemver(0, 3, 0), minEngine: stableSemver(0, 4, 0), maxBoundToken: "<0.4.0" },
+    { label: "v0.2.0", probeVersion: stableSemver(0, 2, 0), minEngine: stableSemver(0, 3, 0), maxBoundToken: "<0.3.0" },
+    { label: "v0.1.0", probeVersion: stableSemver(0, 1, 0), minEngine: stableSemver(0, 2, 0), maxBoundToken: "<0.2.0" }
   ];
 
   if (nativeMatch === false) {
     for (const rung of legacyRungs) {
       if (
-        compareSemver(engineTuple, rung.minEngine) >= 0 &&
+        compareSemver(engineSemver, rung.minEngine) >= 0 &&
         satisfiesRange(rung.probeVersion, declared) === true &&
         declared.includes(rung.maxBoundToken)
       ) {
@@ -568,7 +655,7 @@ export function validateExperiment(input: unknown): ValidationResult {
         fieldPath: "schemaVersion"
       });
     }
-    if (satisfiesRange([0, 2, 0], def.engineCompatibility) === true) {
+    if (satisfiesRange(stableSemver(0, 2, 0), def.engineCompatibility) === true) {
       issues.push({
         code: "INCOMPATIBLE_REPLICATION_ENGINE_METADATA",
         severity: "error",
@@ -592,9 +679,9 @@ export function validateExperiment(input: unknown): ValidationResult {
       });
     }
     if (
-      satisfiesRange([0, 3, 0], def.engineCompatibility) === true ||
-      satisfiesRange([0, 2, 0], def.engineCompatibility) === true ||
-      satisfiesRange([0, 1, 0], def.engineCompatibility) === true
+      satisfiesRange(stableSemver(0, 3, 0), def.engineCompatibility) === true ||
+      satisfiesRange(stableSemver(0, 2, 0), def.engineCompatibility) === true ||
+      satisfiesRange(stableSemver(0, 1, 0), def.engineCompatibility) === true
     ) {
       issues.push({
         code: "INCOMPATIBLE_RESILIENCE_ENGINE_METADATA",
@@ -616,10 +703,10 @@ export function validateExperiment(input: unknown): ValidationResult {
       });
     }
     if (
-      satisfiesRange([0, 4, 0], def.engineCompatibility) === true ||
-      satisfiesRange([0, 3, 0], def.engineCompatibility) === true ||
-      satisfiesRange([0, 2, 0], def.engineCompatibility) === true ||
-      satisfiesRange([0, 1, 0], def.engineCompatibility) === true
+      satisfiesRange(stableSemver(0, 4, 0), def.engineCompatibility) === true ||
+      satisfiesRange(stableSemver(0, 3, 0), def.engineCompatibility) === true ||
+      satisfiesRange(stableSemver(0, 2, 0), def.engineCompatibility) === true ||
+      satisfiesRange(stableSemver(0, 1, 0), def.engineCompatibility) === true
     ) {
       issues.push({
         code: "INCOMPATIBLE_CONSENSUS_ENGINE_METADATA",

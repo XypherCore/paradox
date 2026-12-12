@@ -461,6 +461,36 @@ export class SimulationEngine {
     );
   }
 
+  /**
+   * Transitions a non-terminal engine into FAILED_INTERNAL after an unexpected host/wrapper failure
+   * between steps, preventing limit-error misclassification or leaving RUNNING state active.
+   */
+  public markFailedInternal(error: unknown): ParadoxError {
+    if (this.currentEventId !== null) {
+      throw new ParadoxError(
+        "INVALID_STATE",
+        "Cannot call markFailedInternal() while an event transition is in progress"
+      );
+    }
+    if (this.isTerminalStatus(this.runStatus)) {
+      return (
+        this.lastError ??
+        (error instanceof ParadoxError
+          ? error
+          : new ParadoxError("INVALID_STATE", error instanceof Error ? error.message : String(error)))
+      );
+    }
+    const normalized =
+      error instanceof ParadoxError &&
+      error.code !== "RESOURCE_LIMIT_EXCEEDED" &&
+      error.code !== "ZERO_TIME_CYCLE_LIMIT_EXCEEDED"
+        ? error
+        : new ParadoxError("INVALID_STATE", error instanceof Error ? error.message : String(error));
+    this.runStatus = "FAILED_INTERNAL";
+    this.lastError = normalized;
+    return normalized;
+  }
+
   public step(): StepResult {
     if (!this.initialized) {
       this.initialize();

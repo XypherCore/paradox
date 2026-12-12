@@ -171,4 +171,26 @@ describe("@paradox/core P6.0 baseline remediation regressions", () => {
     (cmds as unknown as unknown[]).push({ forged: true });
     expect(engine.getRecordedCommands()).toHaveLength(1);
   });
+
+  it("transitions cleanly to FAILED_INTERNAL on markFailedInternal without masking limits", () => {
+    const engine = new SimulationEngine({
+      engineVersion: PARADOX_CORE_VERSION,
+      experimentSchemaVersion: "1.0.0",
+      masterSeed: "seed-fail-internal"
+    });
+    const comp = new FaultyComponent("node-a");
+    comp.throwOnEvent = false;
+    engine.registerComponent(comp);
+    engine.initialize();
+
+    const normalized = engine.markFailedInternal(new ParadoxError("RESOURCE_LIMIT_EXCEEDED", "host callback spoof"));
+    expect(engine.getRunStatus()).toBe("FAILED_INTERNAL");
+    expect(normalized.code).toBe("INVALID_STATE");
+    expect(engine.getLastError()?.code).toBe("INVALID_STATE");
+
+    // Subsequent call does not overwrite existing terminal status or lastError
+    engine.markFailedInternal(new Error("later noise"));
+    expect(engine.getRunStatus()).toBe("FAILED_INTERNAL");
+    expect(engine.getLastError()?.message).toContain("host callback spoof");
+  });
 });
