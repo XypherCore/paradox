@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-12  
-**Active Version:** `v0.5.0` — Consensus (`P5.0`–`P5.6` Complete — Release-Ready Pending Maintainer Merge/Tag Approval on `release/v0.5.0`)  
-**Active Branch:** `release/v0.5.0` (branched off synchronized `main` @ `5652f7e88e44e94c224345f927a7ad7b47d995e5`)  
-**Repository Baseline:** `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3` scoped persistence) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
+**Active Version:** `v0.6.0` — Extensibility (`P6.0` In Progress on `release/v0.6.0`)  
+**Active Branch:** `release/v0.6.0` (branched off synchronized `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`)  
+**Repository Baseline:** `v0.5.0` — Consensus (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
 ---
 
@@ -17,18 +17,18 @@
 | **`v0.3.0`** | `release/v0.3.0` | Replication & Consistency | **Merged & Tagged (`v0.3.0` @ `97a42c0`)** | PR #3 merged cleanly; verified `34/34` Vitest (`105/105` tests) & `14/14` Chromium E2E; see [`VERIFICATION_REPORT_v0.3.0.md`](./VERIFICATION_REPORT_v0.3.0.md). |
 | **`v0.3.1`** | `release/v0.3.1` | Studio IndexedDB `v3` Persistence Hotfix | **Incorporated into `v0.4.0` (Merged `8174797`)** | Scoped IndexedDB `v3` migration, bijective keys, `schemaVersion` metadata fix; see [`VERIFICATION_REPORT_v0.3.1.md`](./VERIFICATION_REPORT_v0.3.1.md). |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Merged & Tagged (`v0.4.0` @ `5652f7e`)** | `P4.1`–`P4.5` merged to `main` (`5652f7e`, incorporating `v0.3.1`): `@paradox/resilience`, `MessageQueueComponent`, disk/clock faults, Schema `"1.2.0"`, Studio workbench, and `19` labs (`01`–`19`); see [`VERIFICATION_REPORT_v0.4.0.md`](./VERIFICATION_REPORT_v0.4.0.md). |
-| **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **Complete (`P5.0`–`P5.6`) — Awaiting Merge/Tag Review** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: Figure 2 Raft (`@paradox/protocols`), Schema `"1.3.0"`, consensus branching, Studio Consensus Workbench, labs `20`–`29`, `raft-explorer` + `100`-seed matrix, and [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md). |
+| **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **Merged & Tagged (`v0.5.0` @ `f4e4885`)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: Figure 2 Raft (`@paradox/protocols`), Schema `"1.3.0"`, consensus branching, Studio Consensus Workbench, labs `20`–`29`, `raft-explorer` + `100`-seed matrix, and [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md). |
 
 ---
 
-## Active Milestone Log: `v0.5.0` (`release/v0.5.0` — Consensus)
+## Completed Milestone Log: `v0.5.0` (`main` @ `f4e4885` — Consensus)
 
-### Phase P5.6 — Curated Reference Labs (`20`–`29`), Bounded Exploration, Empirical Benchmarks & Release Readiness (`Complete — Awaiting Maintainer Merge/Tag Approval`)
+### Phase P5.6 — Curated Reference Labs (`20`–`29`), Bounded Exploration, Empirical Benchmarks & Release Readiness (`Complete & Merged @ f4e4885`)
 - [x] **Real-Transition Bounded State Explorer & Minimization (`@paradox/protocols`):** Implemented `raft-explorer.ts` (`runBoundedRaftStateExploration`, `minimizeSequenceDeltaDebug`, `minimizeFaultSchedule`, `minimizeExplorerActionPath`, `replayExplorerActions`) driving genuine `SimulationEngine` + `RaftNodeComponent` + `BidirectionalNetworkLinkComponent` transitions under explicit finite bounds (`N=3`, `maxTerm <= 3`, `maxClientOps <= 2`, `maxDepth`, `maxExploredStates <= 25_000`, `exhaustiveVerificationClaimed: false` + honest `budgetExhausted`/`unexploredFrontierCount` disclosure) alongside `packages/protocols/tests/raft-adversarial.test.ts` (including deterministic 1-minimal ddmin shrinking on synthetic failures + 12-fault adversarial schedules and a `100`-seed `N ∈ {3,5,7}` multi-fault adversarial matrix passing `0` safety violations across all `100/100` seeds with separate conditional liveness reporting).
 - [x] **Consensus Snapshot Memory Remediation (`@paradox/protocols`, `@paradox/branching`):** Eliminated `O(N^2)` historic log retention inside `RaftInvariantMonitor` by releasing `rec.log` upon `PERSISTENCE_COMPLETED` and using flat clones across internal hot paths, achieving `107,756` Consensus events in `4,738.31 ms` (`22,741` events/s, `0` violations) while updating `consensus-branching.test.ts` to verify runtime `maxConsensusSnapshotBytes` (`2,097,152` B) via a high-volume 7-node cluster cleanly.
 - [x] **Ten Curated Consensus Reference Labs (`@paradox/labs` `20`–`29`, Schema `"1.3.0"`):** Authored `20-cons-healthy-consensus` through `29-cons-counterfactual-comparison` (`29` total labs in `REFERENCE_LABS`), verified cleanly in `packages/labs/tests/consensus-labs.test.ts` (`0` validation issues, per-lab Raft behavior & Figure 8 indirect commit checks, `4`-way determinism parity, counterfactual `BranchConsensusComparison` deltas, and `100k+`-event benchmark).
 - [x] **Cross-Runtime Parity, Chromium E2E & Documentation Synchronization (`@paradox/studio`, `docs/`):** Verified `29/29` Node vs `@vitest/web-worker` canonical & trace SHA-256 parity (`worker-parity.test.ts`), expanded `packages/studio/e2e/studio.spec.ts` (`20/20` Chromium Playwright specs verifying curated Labs `20`/`25`/`29`, `paradox-labs-cons` chunk loading, and IDB `v3` save/reload hash parity with `0` external calls and `0` console errors), published empirical measurements in [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md), added Raft attribution in [`NOTICE`](../NOTICE), and reconciled `README.md`, `CHANGELOG.md`, `ROADMAP.md`, `ARCHITECTURE.md`, `CONSENSUS_SPEC.md`, `STUDIO_SPEC.md`, `TESTING.md`, `KNOWN_LIMITATIONS.md`, and `PROGRESS.md`.
-- **Next Gate:** **STOP before merging to `main`, creating any Git tag, or publishing any GitHub Release** — await explicit maintainer code review and release authorization (`AGENTS.md` §2).
+- **Completed Gate:** Merged to `main` and tagged `v0.5.0` (`f4e4885561e05edcdc2aed72030e5ee24d688520`, pre-release published `2026-12-12`).
 
 ### Phase P5.5 — PARADOX Studio Consensus Workbench (`Complete — Reviewed & Approved`)
 - [x] **Protocols Inspection & Documentation (`@paradox/protocols`):** Added bounded `RaftNodeComponent.getConsensusInspection(maxEntries = 24)` (`logPreview`, `kvPreview`, leader `peerProgress`, `pendingClientOpsPreview`, `haltedByDiskFailure`), bounded `electionHistory` tracking (`<= 32` events) on `RaftInvariantMonitor` `ClusterInvariantReport`, and `"raft_node"` + `"raft_consensus"` entries in `PROTOCOL_MODEL_DOCS` (`packages/protocols/tests/smoke.test.ts` updated).

@@ -1,7 +1,7 @@
 # PARADOX — System Architecture Specification
 
-**Last Updated:** 2026-12-09  
-**Baseline Status:** `v0.4.0` Merged & Tagged (`main` @ `5652f7e`, incorporating `v0.3.1`) · Active `release/v0.5.0` (`P5.0` Complete; `P5.1` Spec & Invariant Harness)
+**Last Updated:** 2026-12-12  
+**Baseline Status:** `v0.5.0` Merged & Tagged (`main` @ `f4e4885`) · Active `release/v0.6.0` (`P6.0` Baseline Remediation & Extensibility Prep)
 
 ---
 
@@ -87,7 +87,7 @@ flowchart TD
 | **`@paradox/labs`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/resilience`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching` | *(none)* | `29` deterministic reference experiments (`01`–`04` core, `05`–`11` replication, `12`–`19` resilience, `20`–`29` consensus) |
 | **`@paradox/studio`** | `@paradox/core`..`@paradox/labs` | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB `v3`, React Flow canvas, replication/resilience/consensus workbench UI & charts, branching workbench, Rolldown split bundles |
 
-### Delivered `v0.5.0` Capabilities (`P5.0`–`P5.6` Complete on `release/v0.5.0`)
+### Delivered `v0.5.0` Capabilities (`Merged & Tagged @ f4e4885`)
 - Fixed-membership Ongaro/Ousterhout Figure 2 Raft (`RaftNodeComponent`), independent 5-safety + persistence invariant verification (`RaftInvariantMonitor`), finite real-transition state exploration & ddmin (`raft-explorer.ts`), Schema `"1.3.0"`, Consensus Studio workbench, and curated labs `20`–`29` inside the preserved `11`-package acyclic DAG (`UQ-017`).
 
 *Note on DAG cleanliness:* Keeping `@paradox/core` at Layer 0 with zero workspace or npm dependencies ensures the core simulation kernel can run in any ECMAScript runtime and prepares cleanly for potential future open-core extraction without touching UI dependencies.

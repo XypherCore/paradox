@@ -6,7 +6,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ---
 
-## [Unreleased — `release/v0.5.0` (Consensus)]
+## [0.5.0] — 2026-12-12 (Consensus — Merged & Tagged @ `f4e4885`)
+
+*Merged to `main` and published as GitHub Pre-Release `v0.5.0` (`f4e4885561e05edcdc2aed72030e5ee24d688520`).*
 
 ### Added / Changed (`v0.5.0` — Consensus on `release/v0.5.0`, Phase P5.6 Reference Labs `20`–`29`, Bounded Exploration, Adversarial Verification & Release Readiness)
 - **Real-Transition Bounded State Explorer & Minimization (`@paradox/protocols`):** Implemented `raft-explorer.ts` (`runBoundedRaftStateExploration`, `minimizeSequenceDeltaDebug`, `minimizeFaultSchedule`, `minimizeExplorerActionPath`, `replayExplorerActions`) driving genuine `SimulationEngine` + `RaftNodeComponent` + `BidirectionalNetworkLinkComponent` transitions under finite bounds (`N=3`, `maxTerm <= 3`, `maxClientOps <= 2`, `maxDepth`, `maxExploredStates <= 25_000`, `exhaustiveVerificationClaimed: false` + honest `budgetExhausted` / `unexploredFrontierCount` disclosure) alongside `packages/protocols/tests/raft-adversarial.test.ts` (including synthetic counterexample discovery/minimization and a `100`-seed `N ∈ {3, 5, 7}` adversarial fault matrix passing `0` safety violations with separate conditional liveness measurements).

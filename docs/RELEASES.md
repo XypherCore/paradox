@@ -1,6 +1,6 @@
 # PARADOX — Product Release Charters
 
-**Last Updated:** 2026-12-08  
+**Last Updated:** 2026-12-12  
 This document defines the authoritative release charters across PARADOX's planned version sequence. No version begins implementation until the preceding release gate is approved and its explicit scope, non-goals, dependencies, phases, and release criteria are locked.
 
 ---
@@ -14,8 +14,8 @@ This document defines the authoritative release charters across PARADOX's planne
 | **`v0.2.0`** | `release/v0.2.0` | Pre-Release / Feature Release | Checkpoints (`v2`), state restoration, experiment branching (`@paradox/branching`), mutations, comparison | Merged & Tagged (`v0.2.0` @ `497bac3`) |
 | **`v0.3.0`** | `release/v0.3.0` | Feature Release | Primary-replica replication, epoch log recovery, consistency models, Studio workbench & pinned `$0` CI | Merged & Tagged (`v0.3.0` @ `97a42c0`) |
 | **`v0.3.1`** | `release/v0.3.1` | Maintenance Hotfix | Studio IndexedDB `v3` bijective scoped storage isolation, atomic migration & `schemaVersion` repair | Merged (`8174797`, PR #5) |
-| **`v0.4.0`** | `release/v0.4.0` | Feature Release | `@paradox/resilience`, `MessageQueue`, retries/budgets, circuit breakers, rate limiting, clock skew & disk faults | Complete on `release/v0.4.0` (`P4.1`–`P4.5`; Pending Maintainer Approval) |
-| **`v0.5.0`** | `release/v0.5.0` | Provisional Release | Leader election and verifiable consensus algorithms (Raft/Paxos) | Provisional |
+| **`v0.4.0`** | `release/v0.4.0` | Feature Release | `@paradox/resilience`, `MessageQueue`, retries/budgets, circuit breakers, rate limiting, clock skew & disk faults | Merged & Tagged (`v0.4.0` @ `5652f7e`) |
+| **`v0.5.0`** | `release/v0.5.0` | Feature Release | Fixed-membership Figure 2 Raft consensus, Schema `"1.3.0"`, consensus invariants, Studio Workbench, labs `20`–`29` | Merged & Tagged (`v0.5.0` @ `f4e4885`) |
 
 ---
 
@@ -78,10 +78,10 @@ This document defines the authoritative release charters across PARADOX's planne
 
 ---
 
-## `v0.5.0` — Distributed Coordination and Consensus (`release/v0.5.0`)
+## `v0.5.0` — Distributed Coordination and Consensus (`main` @ `f4e4885`)
 
-- **Branch:** `release/v0.5.0` (branched off `main` @ `5652f7e`)
+- **Branch:** `release/v0.5.0` (merged & tagged `v0.5.0` @ `f4e4885`)
 - **Dependencies:** `v0.4.0` merged on `main` + `P5.0` baseline remediation + `P5.1` normative [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md) & invariant harness (`DEC-030`).
 - **Scope:** `@paradox/protocols` Wave 3 (`UQ-017`–`UQ-023`): Canonical Ongaro/Ousterhout Figure 2 fixed-membership (`{3,5,7}`) Raft (`Follower`/`Candidate`/`Leader`, `DURABLE_ATOMIC_FSYNC` serialized transitions with higher-term & obsolete-persist fencing, `RequestVote` & `AppendEntries` RPCs exclusively over bidirectional links, `matchedThrough` follower commit rule, Figure 8 prior-term commitment barrier, `READ_AS_LOG_ENTRY` + explicitly non-linearizable `STALE_LOCAL_READ`, independent 5-safety + persistence invariant verification, Schema `"1.3.0"`, Studio consensus workbench, bounded real-transition state exploration, and 10 reference labs `20`–`29`).
 - **Explicit Non-Goals:** Optional Pre-Vote, `ReadIndex`, clock-based lease reads, dynamic membership / joint consensus, log compaction snapshots, volatile Raft storage, Byzantine fault tolerance (PBFT/HotStuff), production network transports, or `$` cloud infrastructure.
-- **Release Gate Criteria (`P5.0`–`P5.6` Complete — Release-Ready Pending Review):** Independent invariant checkers (`ElectionSafety`, `LeaderAppendOnly`, `LogMatching`, `LeaderCompleteness`, `StateMachineSafety`, `PersistenceBoundary`), bounded real-transition state exploration (`raft-explorer.ts`), `100`-seed adversarial fault matrix, `29/29` Node/Worker determinism parity across all labs (`01`–`29`), `20/20` Playwright Chromium E2E specs, empirical verification report ([`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md)), and maintainer merge/tag approval.
+- **Release Gate Criteria (`Complete & Merged @ f4e4885`):** Independent invariant checkers (`ElectionSafety`, `LeaderAppendOnly`, `LogMatching`, `LeaderCompleteness`, `StateMachineSafety`, `PersistenceBoundary`), bounded real-transition state exploration (`raft-explorer.ts`), `100`-seed adversarial fault matrix, `29/29` Node/Worker determinism parity across all labs (`01`–`29`), `20/20` Playwright Chromium E2E specs, empirical verification report ([`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md)), and maintainer merge/tag approval.

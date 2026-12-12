@@ -90,3 +90,10 @@ All **`29` Reference Labs (`01`–`29`)** pass Schema validation with **`0` issu
 
 - **Protocol Scope Boundaries (`UQ-017`–`UQ-023`):** Consensus intentionally models canonical Figure 2 fixed odd membership (`{3, 5, 7}`), `DURABLE_ATOMIC_FSYNC` only (volatile consensus storage rejected), `READ_AS_LOG_ENTRY` + explicitly non-linearizable `STALE_LOCAL_READ` only (ReadIndex, lease reads, Pre-Vote, snapshot log compaction, dynamic membership `ADD_NODE`/`REMOVE_NODE`/`REMOVE_LINK`, Byzantine faults, and Paxos remain out of scope for `v0.5.0`; documented explicitly in [`KNOWN_LIMITATIONS.md`](./KNOWN_LIMITATIONS.md), [`CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md), and Studio `ModelDocsModal`).
 - **Maintainer Release Gate (`AGENTS.md` §2):** **`release/v0.5.0` (`P5.0`–`P5.6`) is complete and release-ready.** Execution is **STOPPED prior to merging into `main`, applying `v0.5.0` Git tags, or creating any GitHub Release** pending explicit maintainer review and authorization.
+
+---
+
+## 6. Post-Release Dated Addendum (`2026-12-12`)
+
+1. **Merge & Pre-Release Status Reconciled:** `release/v0.5.0` was approved, merged to `main` at `f4e4885561e05edcdc2aed72030e5ee24d688520`, tagged `v0.5.0`, published as a GitHub pre-release, and verified cleanly by `PARADOX Verification CI` Run `#48939404038`.
+2. **Correction Note on §2.2 Lab 29 Comparison Slicing Measurement:** The historical entry in §2.2 above (`26.32 ms total across 1 slice`) resulted from a benchmark harness invocation that passed an ignored `{ timeBudgetMs: 8 }` option to `createBranchComparisonSession(...)` and omitted `(8, () => performance.now())` when calling `session.stepSlice()`, leaving `maxWallClockMs = Number.POSITIVE_INFINITY` and `nowMs = undefined`. Re-evaluating the compiled `f4e4885` `BranchComparisonSession` on Lab `29` with `session.stepSlice(8, () => performance.now())` executes cooperatively across **`4` slices** (`initMs: 1.03`, slice durations `8.35 ms`, `8.11 ms`, `8.04 ms`, and `5.44 ms`; progress fractions `0.773`, `0.853`, `0.914`, `1.0`). Historical §2.2 measurements above are preserved verbatim with this dated correction record (`v0.6.0` `P6.0`).

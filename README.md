@@ -5,7 +5,7 @@
 
 A deterministic, interactive distributed systems simulation laboratory for modeling virtual infrastructure, injecting controlled faults, inspecting causal execution traces, checkpointing/forking counterfactual timelines, simulating primary-replica replication & consistency guarantees, modeling bounded message queues, retries, circuit breakers, token-bucket rate limiters, clock skew & disk faults, verifying fixed-membership Ongaro/Ousterhout Raft consensus, reproducing experiments, and comparing architectural behavior.
 
-> **Repository Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), `v0.3.0` (`97a42c0`), Apache-2.0 open-source adoption (`7e1168f`), `v0.3.1` IndexedDB `v3` persistence patch (`8174797`), and **`v0.4.0` — Resilience** (`5652f7e`) are merged on `main`. Engineering for **`release/v0.5.0`** (**Consensus** — Phases `P5.0`–`P5.6`) is complete and awaiting maintainer code review prior to merge/tag approval.
+> **Repository Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), `v0.3.0` (`97a42c0`), Apache-2.0 open-source adoption (`7e1168f`), `v0.3.1` IndexedDB `v3` persistence patch (`8174797`), `v0.4.0` — Resilience (`5652f7e`), and **`v0.5.0` — Consensus** (`f4e4885`) are merged and tagged on `main`. Engineering for **`release/v0.6.0`** (**Extensibility** — Phase `P6.0`) is underway from `f4e4885`.
 >
 > **License:** Copyright 2026 XypherCore. Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE) (preserving third-party open-source attributions).
 
@@ -16,7 +16,7 @@ A deterministic, interactive distributed systems simulation laboratory for model
 - **Deterministic Discrete-Event Core:** Integer microsecond virtual clock (`SimTimeUs`), total `(timestampUs, priority, seq)` queue ordering, seeded `SFC32` pseudorandom generation, and canonical trace hashing.
 - **No Fabricated Telemetry:** Every topology badge, message activity indicator, causal graph edge, and metric originates strictly from actual simulation state or recorded events.
 - **Local-First & Zero Backend:** Runs entirely in the browser via isolated Web Workers and IndexedDB persistence, or headlessly in Node.js for automated testing and verification.
-- **Version-Driven Delivery:** Governed by Semantic Versioning across dedicated release branches (`release/v0.0.1` -> `release/v0.5.0`).
+- **Version-Driven Delivery:** Governed by Semantic Versioning across dedicated release branches (`release/v0.0.1` -> `release/v0.6.0`).
 
 ---
 
@@ -39,8 +39,8 @@ A deterministic, interactive distributed systems simulation laboratory for model
 
 ### Governance, Toolchain & Roadmap
 - [docs/VERSIONING.md](./docs/VERSIONING.md) — Semantic Versioning, branch/merge policy, schema vs engine versioning, and tagging workflow.
-- [docs/RELEASES.md](./docs/RELEASES.md) — Version charters (`v0.0.1` through `v0.5.0`) with scope, non-goals, and release gates.
-- [docs/ROADMAP.md](./docs/ROADMAP.md) — Multi-phase breakdown for every planned product version (`v0.0.1`–`v0.5.0`).
+- [docs/RELEASES.md](./docs/RELEASES.md) — Version charters (`v0.0.1` through `v0.6.0`) with scope, non-goals, and release gates.
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — Multi-phase breakdown for every planned product version (`v0.0.1`–`v0.6.0`).
 - [docs/INFRASTRUCTURE.md](./docs/INFRASTRUCTURE.md) — Provisional pinned dependency baselines, license audit, and Cloudflare Pages Free hosting analysis.
 - [docs/DECISIONS.md](./docs/DECISIONS.md) — Architecture Decision Records distinguishing confirmed requirements, recommendations, assumptions, and unresolved questions.
 - [docs/PROGRESS.md](./docs/PROGRESS.md) — Cross-session milestone and phase tracking ledger.
@@ -63,9 +63,9 @@ A deterministic, interactive distributed systems simulation laboratory for model
 
 ---
 
-## Target Local Environment (`release/v0.5.0` Branched Off `main` @ `5652f7e`)
+## Target Local Environment (`release/v0.6.0` Branched Off `main` @ `f4e4885`)
 
-Active milestone (`release/v0.5.0` branched off `main` @ `5652f7e`, Apache-2.0):
+Active baseline (`release/v0.6.0` branched off `main` @ `f4e4885`, Apache-2.0):
 - **Node.js:** `>=22.12.0` (verified locally on `v24.12.0`)
 - **Package Manager:** `pnpm@12.23.0` (via Corepack `0.34.5`, using local `.pnpm-store`)
 - **Workspace Packages (`11`):** `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/resilience`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs`, `@paradox/studio` (`version: 0.5.0`, `"license": "Apache-2.0"`, `"private": true`)
