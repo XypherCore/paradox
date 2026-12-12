@@ -54,6 +54,7 @@ export function App() {
         if (
           state.runStatus !== "ABORTED_SAFETY_TIMEOUT" &&
           state.runStatus !== "ABORTED_USER_CANCEL" &&
+          state.runStatus !== "FAILED_INTERNAL" &&
           state.validation.valid
         ) {
           event.preventDefault();

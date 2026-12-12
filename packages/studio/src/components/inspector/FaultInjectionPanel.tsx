@@ -98,7 +98,8 @@ export function FaultInjectionPanel() {
     runStatus === "COMPLETED_BY_CONDITION" ||
     runStatus === "ABORTED_LIMIT_EXCEEDED" ||
     runStatus === "ABORTED_SAFETY_TIMEOUT" ||
-    runStatus === "ABORTED_USER_CANCEL";
+    runStatus === "ABORTED_USER_CANCEL" ||
+    runStatus === "FAILED_INTERNAL";
 
   const buildFaultInput = (): LiveFaultInput | null => {
     const parsedDuration =

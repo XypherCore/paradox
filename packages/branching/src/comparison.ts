@@ -300,7 +300,8 @@ function isBranchAborted(status: RunStatus): boolean {
   return (
     status === "ABORTED_LIMIT_EXCEEDED" ||
     status === "ABORTED_SAFETY_TIMEOUT" ||
-    status === "ABORTED_USER_CANCEL"
+    status === "ABORTED_USER_CANCEL" ||
+    status === "FAILED_INTERNAL"
   );
 }
 
@@ -396,6 +397,7 @@ function findBestCheckpointForHorizon(
       if (
         ckpt.snapshot.kernelSnapshot.runStatus !== "ABORTED_SAFETY_TIMEOUT" &&
         ckpt.snapshot.kernelSnapshot.runStatus !== "ABORTED_USER_CANCEL" &&
+        ckpt.snapshot.kernelSnapshot.runStatus !== "FAILED_INTERNAL" &&
         ckpt.virtualTimeUs <= maxTime &&
         ckpt.lastProcessedSeq <= maxSeq
       ) {
@@ -414,7 +416,8 @@ function findBestCheckpointForHorizon(
         fk &&
         fk.virtualTimeUs <= horizonUs &&
         fk.snapshot.kernelSnapshot.runStatus !== "ABORTED_SAFETY_TIMEOUT" &&
-        fk.snapshot.kernelSnapshot.runStatus !== "ABORTED_USER_CANCEL"
+        fk.snapshot.kernelSnapshot.runStatus !== "ABORTED_USER_CANCEL" &&
+        fk.snapshot.kernelSnapshot.runStatus !== "FAILED_INTERNAL"
       ) {
         if (
           !best ||
@@ -1491,7 +1494,14 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
 
   return {
     stepSlice(maxWallClockMs = Number.POSITIVE_INFINITY, nowMs?: () => number): ComparisonSliceResult {
-      if (stage === "DONE" && cachedReport) {
+      if (Number.isFinite(maxWallClockMs) && !nowMs) {
+        throw new ParadoxError(
+          "INVALID_STATE",
+          "createBranchComparisonSession.stepSlice requires a nowMs clock function when a finite maxWallClockMs budget is provided"
+        );
+      }
+      if (stage === "DONE") {
+        cachedReport ??= buildFinalReport();
         return { done: true, progressFraction: 1, report: cachedReport };
       }
 
@@ -1534,7 +1544,8 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
             if (
               !stepRes.executed ||
               task.replaySim.engine.getRunStatus() === "COMPLETED_BY_CONDITION" ||
-              task.replaySim.engine.getRunStatus().startsWith("ABORTED_")
+              task.replaySim.engine.getRunStatus().startsWith("ABORTED_") ||
+              task.replaySim.engine.getRunStatus() === "FAILED_INTERNAL"
             ) {
               finalizeTask(task);
               break;
@@ -1598,6 +1609,9 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
         }
         firstOperationalDivergence = scanOp.result;
         stage = "DONE";
+        if (budgetReached()) {
+          return { done: false, progressFraction: 0.99 };
+        }
       }
 
       cachedReport = buildFinalReport();

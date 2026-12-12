@@ -82,10 +82,10 @@ export interface CapturedSnapshotResult {
 export function captureSnapshotV2(input: CaptureSnapshotV2Input): CapturedSnapshotResult {
   const { sim } = input;
   const status = sim.engine.getRunStatus();
-  if (status === "ABORTED_SAFETY_TIMEOUT" || status === "ABORTED_USER_CANCEL") {
+  if (status === "ABORTED_SAFETY_TIMEOUT" || status === "ABORTED_USER_CANCEL" || status === "FAILED_INTERNAL") {
     throw new ParadoxError(
       "INVALID_STATE",
-      `Cannot capture resumable checkpoint from nondeterministic aborted status (${status})`
+      `Cannot capture resumable checkpoint from aborted or failed status (${status})`
     );
   }
 
