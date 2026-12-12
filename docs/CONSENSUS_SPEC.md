@@ -198,14 +198,14 @@ Invariant checking runs **independently** of `RaftNodeComponent` internals again
 
 ---
 
-## 8. Implementation Phase Alignment (`P5.1`–`P5.6`)
+## 8. Implementation Phase Alignment (`P5.0`–`P5.6`)
 
-| Phase | Scope Summary |
-| :--- | :--- |
-| **`P5.0`** *(Complete)* | Baseline `v0.4.0` (`5652f7e`) synchronization -> `release/v0.5.0`, bump to `0.5.0`, reproduction & remediation of `B1`–`B12`. |
-| **`P5.1`** *(Current)* | Publish normative `docs/CONSENSUS_SPEC.md`, reconcile stale `docs/*`, and implement independent Raft 5-safety + persistence invariant checkers + synthetic positive/negative trace suite inside `@paradox/protocols`. |
-| **`P5.2`** *(Next — Requires Approval)* | Persistent Raft state, `DURABLE_ATOMIC_FSYNC` serialized pipeline, `Follower`/`Candidate`/`Leader` roles, `RequestVote`, elections, heartbeats, higher-term fencing. |
-| **`P5.3`** | `AppendEntries`, safe `matchedThrough` follower commit, Figure 8 prior-term commitment, `READ_AS_LOG_ENTRY` / `STALE_LOCAL_READ`, ordered `lastApplied` state machine. |
-| **`P5.4`** | Schema `"1.3.0"`, pairwise link validation, fault/command targeting, checkpoints, cluster/branch invariant snapshot continuity, consensus branch mutations & comparisons. |
-| **`P5.5`** | PARADOX Studio Consensus Workbench UI (roles/terms/quorum badges, log/commit/`lastApplied` inspectors, election/RPC timelines, invariant checker status). |
-| **`P5.6`** | Curated Raft reference labs (`20`–`29`), bounded `RaftNodeComponent` state exploration, adversarial fault matrix, Chromium E2E, benchmarks & release audit. |
+| Phase | Status | Scope Summary |
+| :--- | :--- | :--- |
+| **`P5.0`** | **Complete** | Baseline `v0.4.0` (`5652f7e`) synchronization -> `release/v0.5.0`, bump to `0.5.0`, reproduction & remediation of `B1`–`B12`. |
+| **`P5.1`** | **Complete** | Normative `docs/CONSENSUS_SPEC.md`, documentation reconciliation, and independent Raft 5-safety + persistence invariant checkers + synthetic suite inside `@paradox/protocols`. |
+| **`P5.2`** | **Complete** | Persistent Raft state, `DURABLE_ATOMIC_FSYNC` serialized pipeline, `Follower`/`Candidate`/`Leader` roles, `RequestVote`, elections, heartbeats, higher-term fencing. |
+| **`P5.3`** | **Complete** | `AppendEntries`, safe `matchedThrough` follower commit, Figure 8 prior-term commitment, `READ_AS_LOG_ENTRY` / `STALE_LOCAL_READ`, ordered `lastApplied` state machine. |
+| **`P5.4`** | **Complete** | Schema `"1.3.0"`, pairwise link validation, fault/command targeting, checkpoints, cluster/branch invariant snapshot continuity, consensus branch mutations (`UPDATE_CONSENSUS_CONFIG`) & comparisons. |
+| **`P5.5`** | **Complete** | PARADOX Studio Consensus Workbench UI (roles/terms/observed-leaders/reachability pills, log/commit/`lastApplied` inspectors, election/commit charts, invariant checker panels). |
+| **`P5.6`** | **Complete** *(Release-Ready Pending Review)* | Curated Raft reference labs (`20`–`29`), real-transition bounded state exploration + ddmin minimizers (`raft-explorer.ts`), `100`-seed adversarial fault matrix, `29/29` Worker parity, `20/20` Chromium E2E, empirical benchmarks & [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md). |

@@ -73,6 +73,10 @@ Algorithmic & Academic Reference Attributions
   literature cited in `docs/REPLICATION_CONSISTENCY_SPEC.md` and
   `docs/DECISIONS.md` (Kleppmann 2017; Terry et al., PDIS 1994; Ongaro &
   Ousterhout, USENIX ATC 2014).
+- Distributed Systems Consensus (Raft) Semantics (`v0.5.0`): Based on Diego
+  Ongaro and John Ousterhout, *"In Search of an Understandable Consensus
+  Algorithm"* (USENIX ATC 2014) & TLA+ protocol references cited in
+  `docs/CONSENSUS_SPEC.md` (`@paradox/protocols`).
 - Distributed Systems Resilience, Queueing, Clock & Fault Models: Based on
   published literature and technical notes cited in `docs/RESILIENCE_SPEC.md`
   and `@paradox/resilience` (`RESILIENCE_MODEL_DOCS`) (Kleppmann 2017; Brooker
