@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-12  
-**Active Version:** `v0.6.0` — Extensibility (`P6.0` In Progress on `release/v0.6.0`)  
+**Active Version:** `v0.6.0` — Extensibility (`P6.0` Complete — Pending Maintainer Review before `P6.1`)  
 **Active Branch:** `release/v0.6.0` (branched off synchronized `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`)  
 **Repository Baseline:** `v0.5.0` — Consensus (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
@@ -18,6 +18,18 @@
 | **`v0.3.1`** | `release/v0.3.1` | Studio IndexedDB `v3` Persistence Hotfix | **Incorporated into `v0.4.0` (Merged `8174797`)** | Scoped IndexedDB `v3` migration, bijective keys, `schemaVersion` metadata fix; see [`VERIFICATION_REPORT_v0.3.1.md`](./VERIFICATION_REPORT_v0.3.1.md). |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Merged & Tagged (`v0.4.0` @ `5652f7e`)** | `P4.1`–`P4.5` merged to `main` (`5652f7e`, incorporating `v0.3.1`): `@paradox/resilience`, `MessageQueueComponent`, disk/clock faults, Schema `"1.2.0"`, Studio workbench, and `19` labs (`01`–`19`); see [`VERIFICATION_REPORT_v0.4.0.md`](./VERIFICATION_REPORT_v0.4.0.md). |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **Merged & Tagged (`v0.5.0` @ `f4e4885`)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: Figure 2 Raft (`@paradox/protocols`), Schema `"1.3.0"`, consensus branching, Studio Consensus Workbench, labs `20`–`29`, `raft-explorer` + `100`-seed matrix, and [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md). |
+| **`v0.6.0`** | `release/v0.6.0` | Extensibility (SDK, CLI, Batch, Dist Staging) | **`P6.0` Complete — Pending Maintainer Review** | Approved charter `UQ-024`–`UQ-030` + Corrections `#1`–`#9`: `P6.0` baseline verification, stale doc reconciliation + Lab 29 addendum, `B1`–`B7` remediation, `"0.6.0"` bump + `v0.5.0` rung (`<0.7.0`), [`SDK_CLI_SPEC.md`](./SDK_CLI_SPEC.md), and isolated dist probe. |
+
+---
+
+## Active Milestone Log: `v0.6.0` (`release/v0.6.0` — Extensibility)
+
+### Phase P6.0 — Baseline Synchronization, Defect Remediation, Versioning, Normative Spec & Distribution Probe (`Complete — Pending Maintainer Review`)
+- [x] **Baseline & Stale Docs Reconciliation (`a32e153`):** Verified clean working tree, `main === origin/main === v0.5.0 === f4e4885561e05edcdc2aed72030e5ee24d688520`, GitHub pre-release `v0.5.0`, and CI Run `#48939404038`; created `release/v0.6.0`; synchronized stale release-candidate text across docs and appended Section 6 Lab 29 `stepSlice(8, () => performance.now())` dated addendum inside [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md) while keeping historical numbers intact.
+- [x] **Isolated Baseline Defect Remediation (`d312070`, `0c9ff34`, `8f72938`):** Reproduced `B1`–`B4` before fixing and resolved engine/package hygiene across isolated commits: added `RunStatus` `"FAILED_INTERNAL"` (never mapping fatal internal failures to `ABORTED_LIMIT_EXCEEDED`), rollback recursion & invalid `abortNonDeterministic()` guards, `MetricsHook.reset()` on `metricsState === null`, cloned getters across `SimulationEngine`/`TraceStore`/`MetricsCollector`/`TokenBucketRateLimiter`, normalized `ParadoxError` in `externalCommandToFaultPayload` and `sendOverLink`, scoped `extractConsensusSummaryView` strictly by `(clusterId, branchId)` & validated `RaftNodeComponent.restore` `clusterId`/items, exported all serialized snapshot `.d.ts` types + `selectConsensusRedirectPeer`, rejected finite `stepSlice` budgets missing `nowMs`, yielded `{ done: false, progressFraction: 0.99 }` cleanly before `buildFinalReport()` when comparison budget expires after `ANALYZING_OPERATIONAL`, and updated Studio/Branching checkpoint/fork/worker guards for `"FAILED_INTERNAL"`.
+- [x] **Version `"0.6.0"` & Compatibility Bounds (`584cdf7`):** Bumped root and all `11` private workspace manifests plus `PARADOX_CORE_VERSION` and `*_PACKAGE_INFO` to `"0.6.0"`; updated `@paradox/schema` engine bounds to `<0.7.0`, added `"v0.5.0"` compatibility rung (`>=0.5.0 <0.6.0`), and added prerelease SemVer parsing in `parseSemverTuple`.
+- [x] **Normative Spec & Isolated Distribution Feasibility Probe (`docs/SDK_CLI_SPEC.md`):** Authored [`SDK_CLI_SPEC.md`](./SDK_CLI_SPEC.md) covering `UQ-024`–`UQ-030` and Mandatory Corrections `#1`–`#9` (cooperative `CooperativeYieldScheduler` async execution, single-flight session locks, `5>1>4>3>2>0` CLI exit precedence, `BATCH_LIMIT_CEILINGS`, 5-state fail-closed assertions, `SdkRunResultV1` reproducibility provenance, separate `compareBranches` vs `compareIndependentExperiments`), and verified isolated offline `.dist-staging` `.tgz` packaging (`vite@8.4.0` + `tsc`, zero `.js.map`, zero `@paradox/*` `.d.ts` refs, separate lazy `dist/labs.js`, offline `tsc --strict --noEmit` + Node ESM + `paradox` CLI bin execution).
+- **Next Gate:** **STOP after `P6.0`** — await maintainer review and authorization before creating `@paradox/sdk` (`P6.1`).
 
 ---
 

@@ -238,3 +238,28 @@ All implementation phases are organized strictly under their parent **product ve
 ### Phase P5.6 — Reference Labs (`20`–`29`), Bounded Search, Benchmarks & Release Readiness (`Complete & Merged @ f4e4885`)
 1. **Objective:** Author curated Raft labs `20`–`29`, real-transition bounded state exploration with full search telemetry & honest truncation disclosure, adversarial multi-seed partition/crash matrix, benchmarks, Chromium E2E, and release-readiness audit.
 2. **Delivered:** `raft-explorer.ts` (real-transition `SimulationEngine` + `RaftNodeComponent` bounded BFS/DFS explorer & 1-minimal ddmin minimizer) + `raft-adversarial.test.ts` (`100`-seed `N ∈ {3,5,7}` fault matrix passing `0` safety violations with separate conditional liveness reporting), `RaftInvariantMonitor` `rec.log` post-completion memory release (`107,756` events / `4.74 s`), 10 curated Consensus Labs (`20`–`29`) in `@paradox/labs` (`29/29` Node vs `@vitest/web-worker` parity), `20/20` Playwright Chromium E2E specs, empirical benchmarks & license audit in [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md), and synchronized governance/release docs.
+
+---
+
+## Version `v0.6.0` — Extensibility (`release/v0.6.0`)
+
+**Branch:** `release/v0.6.0` (branched off `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`) | **Target Baseline:** `DEC-031` (`UQ-024`–`UQ-030`, Corrections `#1`–`#9`), [`SDK_CLI_SPEC.md`](./SDK_CLI_SPEC.md)
+
+### Phase P6.0 — Baseline Sync, Defect Remediation, Engine Bump, Spec & Dist Probe (`Complete — Pending Maintainer Review`)
+1. **Objective:** Synchronize baseline, reconcile stale release docs + Lab 29 benchmark addendum, reproduce and fix `B1`–`B4` defects (`FAILED_INTERNAL`, restore/rollback guards, isolated consensus views, cloned getters, missing `nowMs` / comparison slice yield, exported `.d.ts` snapshot types), advance engine/workspace version to `"0.6.0"` (`<0.7.0`, `"v0.5.0"` rung), finalize `SDK_CLI_SPEC.md`, and run an isolated `.tgz` distribution feasibility probe.
+2. **Gate Status:** Verification & isolated `.tgz` probe passed; **STOPPED** awaiting maintainer authorization for `P6.1`.
+
+### Phase P6.1 — `@paradox/sdk` Core Contract, Cooperative Async & Comparison (`Planned — Awaits P6.0 Approval`)
+1. **Objective:** Scaffold `@paradox/sdk` (Layer 6, `"types": []`), public DTOs (`RESULT_FORMAT_VERSION = "1.0.0"`), defensive ingress/egress cloning, `ExperimentBuilder`, `SimulationSession`, single-flight `CooperativeYieldScheduler` async execution & cancellation, `compareBranches`, `compareIndependentExperiments`, and lazy `@paradox/sdk/labs` entrypoint.
+
+### Phase P6.2 — Headless Runtime & `@paradox/cli` (`Planned`)
+1. **Objective:** Scaffold `@paradox/cli` (Layer 7, `paradox` binary) consuming `@paradox/sdk` cleanly with `--version`, `labs list`, `labs run`, `validate`, `run`, `replay`, and `compare`, Node signal/timeout handling (`SIGINT`/`SIGTERM`), strict `5>1>4>3>2>0` exit precedence, JSON/human formatting, and stdout/stderr separation.
+
+### Phase P6.3 — Bounded Batch Execution, Fail-Closed Assertions & Reports (`Planned`)
+1. **Objective:** Implement sequential `runBatch` / `runBatchAsync` with aggregate `BATCH_LIMIT_CEILINGS`, 5-state fail-closed declarative assertions (`PASS`/`FAIL`/`INCONCLUSIVE`/`NOT_APPLICABLE`/`ERROR`), `paradox batch`, and Node/Worker/SDK/CLI canonical parity tests.
+
+### Phase P6.4 — Bundled Staging, Offline Consumer Tests & Studio Interoperability (`Planned`)
+1. **Objective:** Add Vite/Rolldown SDK bundling (`dist/index.js`, `dist/labs.js`, self-contained `.d.ts`), isolated `.dist-staging/` packaging (`@xyphercore/paradox`, `@xyphercore/paradox-cli`), offline `.tgz` external consumer smoke/type/CLI suites, and `WorkspaceBundleV2` SDK<->Studio round-trip tests.
+
+### Phase P6.5 — Scale Benchmarks, Examples, Documentation & Release Readiness (`Planned`)
+1. **Objective:** Measure empirical batch RSS (`< 512 MiB` target) and throughput benchmarks, author runnable examples and developer guide (`SDK_GUIDE.md`), execute full regression/E2E/licensing gates, publish `VERIFICATION_REPORT_v0.6.0.md`, and prepare PR for maintainer release authorization.

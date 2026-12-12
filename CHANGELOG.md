@@ -6,6 +6,18 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ---
 
+## [Unreleased — `release/v0.6.0` (`Extensibility`)]
+
+### Added / Changed (`v0.6.0` — Phase P6.0 Baseline Remediation, Versioning & SDK/CLI Spec)
+- **Normative SDK/CLI Specification ([`docs/SDK_CLI_SPEC.md`](./docs/SDK_CLI_SPEC.md)) & Documentation Sync (`DEC-031`, `a32e153`):** Verified clean `v0.5.0` release baseline (`f4e4885561e05edcdc2aed72030e5ee24d688520`, CI Run `#48939404038`); reconciled stale release-candidate references across docs; appended Section 6 Lab 29 `stepSlice(8, () => performance.now())` dated addendum inside [`docs/VERIFICATION_REPORT_v0.5.0.md`](./docs/VERIFICATION_REPORT_v0.5.0.md); authored normative `SDK_CLI_SPEC.md` specifying `@paradox/sdk` / `@paradox/cli` (`13` packages), cooperative `CooperativeYieldScheduler` async execution, single-flight session locking, `5>1>4>3>2>0` CLI exit precedence, `BATCH_LIMIT_CEILINGS`, 5-state fail-closed assertions, `SdkRunResultV1` reproducibility provenance, separate counterfactual vs independent experiment comparisons, and offline `.dist-staging` bundling (`@xyphercore/paradox`, `@xyphercore/paradox-cli`).
+- **Confirmed Baseline Defect Remediation (`d312070`, `0c9ff34`, `8f72938`):**
+  - Added `"FAILED_INTERNAL"` to `RunStatus` so unexpected runtime/internal engine failures never masquerade as `ABORTED_LIMIT_EXCEEDED` or leave `RUNNING`; guarded mid-step/post-terminal `abortNonDeterministic()` and rollback recursion; added `MetricsHook.reset()` on `metricsState === null`; deep-cloned exposed getters (`SimulationEngine.getRecordedCommands`, `TraceStore` query accessors, `MetricsCollector.getSummary`, `TokenBucketRateLimiter.peekQueue`).
+  - Normalized plain `Error` throws to `ParadoxError` in `externalCommandToFaultPayload` and `sendOverLink`; exported previously unexported `.d.ts` serialized snapshot types and `selectConsensusRedirectPeer`; scoped `extractConsensusSummaryView` strictly per `(clusterId, branchId)` and validated `RaftNodeComponent.restore()` / `MessageQueueComponent.restore()` / `ExplorerClientComponent.restore()` inputs; removed unused `@paradox/trace` project references.
+  - Hardened `createBranchComparisonSession.stepSlice()` to throw `ParadoxError("INVALID_STATE")` on finite wall budgets without `nowMs` and yield `{ done: false, progressFraction: 0.99 }` cleanly before `buildFinalReport()` when comparison budget expires; prohibited checkpoints/forks from `"FAILED_INTERNAL"` in `@paradox/branching` and `@paradox/studio`.
+- **Engine & Schema Compatibility Update (`584cdf7`):** Advanced root and workspace versions plus `PARADOX_CORE_VERSION` and `*_PACKAGE_INFO` to `"0.6.0"` (retaining `"private": true`); extended `@paradox/schema` engine compatibility bounds to `<0.7.0`, added `"v0.5.0"` compatibility rung (`>=0.5.0 <0.6.0`), preserved schemas `"1.0.0"`–`"1.3.0"` and IndexedDB `v3`, and verified `"0.5.0"` checkpoint rejection (`INCOMPATIBLE_SNAPSHOT_VERSION`).
+
+---
+
 ## [0.5.0] — 2026-12-12 (Consensus — Merged & Tagged @ `f4e4885`)
 
 *Merged to `main` and published as GitHub Pre-Release `v0.5.0` (`f4e4885561e05edcdc2aed72030e5ee24d688520`).*

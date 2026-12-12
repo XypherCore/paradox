@@ -16,6 +16,7 @@ This document defines the authoritative release charters across PARADOX's planne
 | **`v0.3.1`** | `release/v0.3.1` | Maintenance Hotfix | Studio IndexedDB `v3` bijective scoped storage isolation, atomic migration & `schemaVersion` repair | Merged (`8174797`, PR #5) |
 | **`v0.4.0`** | `release/v0.4.0` | Feature Release | `@paradox/resilience`, `MessageQueue`, retries/budgets, circuit breakers, rate limiting, clock skew & disk faults | Merged & Tagged (`v0.4.0` @ `5652f7e`) |
 | **`v0.5.0`** | `release/v0.5.0` | Feature Release | Fixed-membership Figure 2 Raft consensus, Schema `"1.3.0"`, consensus invariants, Studio Workbench, labs `20`–`29` | Merged & Tagged (`v0.5.0` @ `f4e4885`) |
+| **`v0.6.0`** | `release/v0.6.0` | Extensibility Release | Environment-neutral `@paradox/sdk`, Node `@paradox/cli`, cooperative async, sequential sweeps, assertions, bundled dist candidates | **`P6.0` Complete** (`P6.1`–`P6.5` Planned) |
 
 ---
 
@@ -85,3 +86,13 @@ This document defines the authoritative release charters across PARADOX's planne
 - **Scope:** `@paradox/protocols` Wave 3 (`UQ-017`–`UQ-023`): Canonical Ongaro/Ousterhout Figure 2 fixed-membership (`{3,5,7}`) Raft (`Follower`/`Candidate`/`Leader`, `DURABLE_ATOMIC_FSYNC` serialized transitions with higher-term & obsolete-persist fencing, `RequestVote` & `AppendEntries` RPCs exclusively over bidirectional links, `matchedThrough` follower commit rule, Figure 8 prior-term commitment barrier, `READ_AS_LOG_ENTRY` + explicitly non-linearizable `STALE_LOCAL_READ`, independent 5-safety + persistence invariant verification, Schema `"1.3.0"`, Studio consensus workbench, bounded real-transition state exploration, and 10 reference labs `20`–`29`).
 - **Explicit Non-Goals:** Optional Pre-Vote, `ReadIndex`, clock-based lease reads, dynamic membership / joint consensus, log compaction snapshots, volatile Raft storage, Byzantine fault tolerance (PBFT/HotStuff), production network transports, or `$` cloud infrastructure.
 - **Release Gate Criteria (`Complete & Merged @ f4e4885`):** Independent invariant checkers (`ElectionSafety`, `LeaderAppendOnly`, `LogMatching`, `LeaderCompleteness`, `StateMachineSafety`, `PersistenceBoundary`), bounded real-transition state exploration (`raft-explorer.ts`), `100`-seed adversarial fault matrix, `29/29` Node/Worker determinism parity across all labs (`01`–`29`), `20/20` Playwright Chromium E2E specs, empirical verification report ([`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md)), and maintainer merge/tag approval.
+
+---
+
+## `v0.6.0` — Extensibility (`release/v0.6.0` — `P6.0` Complete)
+
+- **Branch:** `release/v0.6.0` (branched off synchronized `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`)
+- **Dependencies:** `v0.5.0` merged on `main` + `P6.0` baseline defect remediation, `"0.6.0"` bump, normative [`docs/SDK_CLI_SPEC.md`](./SDK_CLI_SPEC.md), and isolated offline distribution probe (`DEC-031`).
+- **Scope (`P6.0`–`P6.5`):** 13 workspace packages (`@paradox/sdk` Layer 6, `@paradox/cli` Layer 7), environment-neutral cooperative async execution (`CooperativeYieldScheduler`), strict `FAILED_INTERNAL` classification + `5>1>4>3>2>0` CLI exit precedence, sequential bounded sweeps (`concurrency: 1`, `BATCH_LIMIT_CEILINGS`), 5-state fail-closed declarative assertions, versioned `SdkRunResultV1`/`BatchReportV1` provenance (`RESULT_FORMAT_VERSION = "1.0.0"`), counterfactual-vs-independent comparison separation, offline isolated `@xyphercore/paradox` + `@xyphercore/paradox-cli` staging artifacts, Studio interoperability verification, and runnable examples/docs.
+- **Explicit Non-Goals:** Publishing to npm or altering registry settings without explicit approval, modifying `"private": true` on source manifests, raw `SimulationEngine` hooks or arbitrary JS plugins, public Raft explorer APIs, schema `"1.4.0"`, IndexedDB `v4`, parallel batch execution, cloud services, or `$` spend.
+- **Release Gate Criteria (`P6.5` Target):** Preserved `v0.5.0` regression baseline + `P6.0` defect regression tests, SDK/CLI unit & Node/Worker/SDK/CLI canonical parity tests, empirical batch RSS/throughput measurements, isolated offline `.tgz` consumer verification, Chromium E2E passing under strict CSP, documentation sync, and maintainer approval.
