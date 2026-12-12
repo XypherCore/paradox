@@ -82,6 +82,22 @@ export {
   type RaftPeerProgressView,
   type RaftPendingClientOpPreview
 } from "./raft/raft-node.js";
+export {
+  minimizeExplorerActionPath,
+  minimizeFaultSchedule,
+  minimizeSequenceDeltaDebug,
+  replayExplorerActions,
+  runBoundedRaftStateExploration,
+  type BoundedExplorationOptions,
+  type BoundedExplorationReport,
+  type BoundedExplorerBounds,
+  type ExplorerActionKind,
+  type ExplorerActionStep,
+  type ExplorerNodeObservation,
+  type ExplorerProtocolObservation,
+  type ExplorerSearchStrategy,
+  type MinimizeResult
+} from "./raft/raft-explorer.js";
 
 export const PROTOCOLS_PACKAGE_INFO = {
   packageName: "@paradox/protocols",

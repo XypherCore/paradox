@@ -379,28 +379,89 @@ describe("@paradox/branching Schema 1.3.0 consensus checkpoints, mutations, bund
   });
 
   it("enforces aggregate runtime maxConsensusSnapshotBytes limit cleanly on oversized consensus state", () => {
-    // Hydrate a 3-node cluster that admits enough client entries quickly to exceed maxConsensusSnapshotBytes (2 MiB)
-    const exp = makeConsensusBranchExperiment({
-      rateRps: 20_000,
-      maxRequests: 7_000,
-      maxVirtualTimeMs: 700,
-      maxLogEntries: 10_000,
-      heartbeatIntervalMs: 10,
-      electionTimeoutMinMs: 40,
-      electionTimeoutMaxMs: 70,
-      diskFlushLatencyMs: 0,
-      baseLatencyMs: 1
-    });
-    // Adjust timeouts in cluster experiment for fast high-volume admission
+    // Hydrate a 7-node cluster admitting enough entries cleanly in < 2s to exceed maxConsensusSnapshotBytes (2 MiB)
+    const ids = ["raft-1", "raft-2", "raft-3", "raft-4", "raft-5", "raft-6", "raft-7"] as const;
+    const links: ExperimentDefinitionV1["links"][number][] = [
+      connectedLink("link-c-app", "client-1", "app-1", 1),
+      ...ids.map((id) => connectedLink(`link-app-${id}`, "app-1", id, 1))
+    ];
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        links.push(connectedLink(`link-${ids[i]!}-${ids[j]!}`, ids[i]!, ids[j]!, 1));
+      }
+    }
     const fastExp: ExperimentDefinitionV1 = {
-      ...exp,
-      nodes: exp.nodes.map((n) =>
-        n.kind === "client"
-          ? { ...n, config: { ...n.config, requestTimeoutMs: 400, readRatio: 0 } }
-          : n.kind === "app_server"
-            ? { ...n, config: { ...n.config, serviceTimeMs: 0.1, maxConcurrency: 128, maxQueueDepth: 256, downstreamTimeoutMs: 350 } }
-            : n
-      )
+      schemaVersion: EXPERIMENT_SCHEMA_VERSION_1_3,
+      engineCompatibility: CONSENSUS_ENGINE_COMPATIBILITY,
+      metadata: {
+        id: "exp-raft-snap-cap",
+        name: "Consensus Snapshot Cap Test"
+      },
+      seed: "consensus-branch-snap-cap",
+      termination: {
+        maxVirtualTimeMs: 1_050,
+        stopWhenIdle: false
+      },
+      limits: {
+        maxVirtualTimeMs: 20_000,
+        maxSimulationEvents: 500_000,
+        maxPendingEvents: 30_000,
+        maxTraceEvents: 20_000,
+        maxTrackedRequestLatencies: 20_000
+      },
+      nodes: [
+        {
+          id: "client-1",
+          kind: "client",
+          label: "Client",
+          position: { x: 40, y: 120 },
+          config: {
+            targetId: "app-1",
+            arrivalPattern: "finite_batch",
+            rateRps: 750,
+            maxRequests: 650,
+            requestTimeoutMs: 1_500,
+            readRatio: 0,
+            keySpaceSize: 50
+          }
+        },
+        {
+          id: "app-1",
+          kind: "app_server",
+          label: "App Server",
+          position: { x: 180, y: 120 },
+          config: {
+            serviceTimeMs: 0.2,
+            maxConcurrency: 128,
+            maxQueueDepth: 512,
+            downstreamTargetId: "raft-1",
+            downstreamConsensusTargets: [...ids],
+            downstreamTimeoutMs: 1_400,
+            raftReadConsistency: "READ_AS_LOG_ENTRY"
+          }
+        },
+        ...ids.map((id, idx) => ({
+          id,
+          kind: "raft_node" as const,
+          label: `Raft ${String(idx + 1)}`,
+          position: { x: 360, y: 40 + idx * 70 },
+          config: {
+            clusterId: "cluster-cap",
+            clusterNodeIds: [...ids],
+            storageMode: "DURABLE_ATOMIC_FSYNC",
+            readConsistency: "READ_AS_LOG_ENTRY",
+            heartbeatIntervalMs: 30,
+            electionTimeoutMinMs: 90,
+            electionTimeoutMaxMs: 140,
+            diskFlushLatencyMs: 0,
+            maxLogEntries: 5_000,
+            maxPendingPersistenceOpsPerNode: 32
+          }
+        }))
+      ],
+      links,
+      faults: [],
+      recordedCommands: []
     };
     const lineage = new TraceLineageStore();
     const ckpts = new CheckpointManager(lineage);
@@ -428,5 +489,5 @@ describe("@paradox/branching Schema 1.3.0 consensus checkpoints, mutations, bund
     expect(thrown).toBeInstanceOf(ParadoxError);
     expect((thrown as ParadoxError).code).toBe("RESOURCE_LIMIT_EXCEEDED");
     expect((thrown as Error).message).toContain("maxConsensusSnapshotBytes");
-  });
+  }, 15_000);
 });

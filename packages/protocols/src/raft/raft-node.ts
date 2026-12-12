@@ -844,8 +844,12 @@ export class RaftNodeComponent implements SimulationComponent {
       nextPersistSeq: this.nextPersistSeq,
       volatileTerm: this.volatileTerm,
       volatileVotedFor: this.volatileVotedFor,
-      volatileLog: deepCloneJson(this.volatileLog),
-      durableState: deepCloneJson(this.durableState),
+      volatileLog: this.volatileLog.map((e) => ({ ...e })),
+      durableState: {
+        currentTerm: this.durableState.currentTerm,
+        votedFor: this.durableState.votedFor,
+        log: this.durableState.log.map((e) => ({ ...e }))
+      },
       kv: [...this.kv.entries()]
         .sort((a, b) => a[0].localeCompare(b[0]))
         .map(([k, v]) => [k, { ...v }] as const),
@@ -1266,8 +1270,8 @@ export class RaftNodeComponent implements SimulationComponent {
       term: input.term,
       crashGeneration: this.crashGeneration,
       targetVotedFor: input.targetVotedFor,
-      ...(input.targetLog !== undefined ? { targetLog: deepCloneJson([...input.targetLog]) } : {}),
-      onDurableAction: deepCloneJson(input.onDurableAction)
+      ...(input.targetLog !== undefined ? { targetLog: [...input.targetLog] } : {}),
+      onDurableAction: { ...input.onDurableAction }
     };
 
     this.pendingPersistQueue.push(item);
@@ -1408,8 +1412,8 @@ export class RaftNodeComponent implements SimulationComponent {
       this.durableState.votedFor = item.targetVotedFor;
       this.lastVotePersistId = item.persistId;
     } else if ((item.persistKind === "LOG_APPEND" || item.persistKind === "LOG_TRUNCATE_APPEND") && item.targetLog) {
-      this.durableState.log = deepCloneJson([...item.targetLog]);
-      this.volatileLog = deepCloneJson([...item.targetLog]);
+      this.durableState.log = [...item.targetLog];
+      this.volatileLog = [...item.targetLog];
     }
 
     this.executeDurableAction(item, event, ctx);
@@ -1477,7 +1481,7 @@ export class RaftNodeComponent implements SimulationComponent {
   }
 
   private rollbackVolatileLogAndDependentQueue(event: SimulationEvent, ctx: SimulationContext): void {
-    this.volatileLog = deepCloneJson(this.durableState.log);
+    this.volatileLog = [...this.durableState.log];
     const retained: PersistQueueItem[] = [];
     for (const queued of this.pendingPersistQueue) {
       if (queued.persistKind === "LOG_APPEND" || queued.persistKind === "LOG_TRUNCATE_APPEND") {

@@ -153,7 +153,7 @@ interface MutableNodeRuntimeTracker {
     readonly term: number;
     readonly crashGeneration: number;
     readonly votedFor: string | null | undefined;
-    readonly log: RaftLogEntry[] | undefined;
+    log: RaftLogEntry[] | undefined;
     readonly startedEventSeq: number;
     completed: boolean;
     success: boolean | undefined;
@@ -374,7 +374,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
           term: obs.term,
           crashGeneration: obs.crashGeneration,
           votedFor: obs.votedFor,
-          log: obs.log ? deepCloneJson([...obs.log]) : undefined,
+          log: obs.log ? [...obs.log] : undefined,
           startedEventSeq: obs.eventSeq,
           completed: false,
           success: undefined
@@ -411,10 +411,12 @@ export class RaftInvariantMonitor implements SimulationComponent {
             tracker.durable.hasTermRecord = true;
             tracker.durable.hasVoteRecord = true;
           } else if (rec.log !== undefined) {
-            tracker.durable.log = deepCloneJson(rec.log);
+            tracker.durable.log = [...rec.log];
             tracker.durable.hasLogRecord = true;
           }
         }
+        // Release full historical log buffer once completion is processed; durableBaseline holds latest log.
+        rec.log = undefined;
         break;
       }
 
@@ -726,7 +728,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
   ): void {
     const key = leaderTermNodeKey(term, nodeId);
     const prev = ledger.leaderLogs.get(key);
-    const cloned = deepCloneJson([...log]);
+    const cloned = [...log];
 
     if (prev !== undefined) {
       if (cloned.length < prev.length) {
@@ -776,7 +778,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
     timestampUs: SimTimeUs,
     eventSeq: number
   ): void {
-    const cloned = deepCloneJson([...log]);
+    const cloned = [...log];
 
     for (let i = 0; i < cloned.length; i++) {
       const e = cloned[i]!;
@@ -1230,8 +1232,18 @@ export class RaftInvariantMonitor implements SimulationComponent {
         currentTerm: tracker.currentTerm,
         crashGeneration: tracker.crashGeneration,
         lastAppliedIndex: tracker.lastAppliedIndex,
-        durable: deepCloneJson(tracker.durable),
-        persistenceOps: deepCloneJson([...tracker.persistenceOps.values()])
+        durable: {
+          currentTerm: tracker.durable.currentTerm,
+          votedFor: tracker.durable.votedFor,
+          log: tracker.durable.log.map((e) => ({ ...e })),
+          hasTermRecord: tracker.durable.hasTermRecord,
+          hasVoteRecord: tracker.durable.hasVoteRecord,
+          hasLogRecord: tracker.durable.hasLogRecord
+        },
+        persistenceOps: [...tracker.persistenceOps.values()].map((p) => ({
+          ...p,
+          log: p.log !== undefined ? p.log.map((e) => ({ ...e })) : undefined
+        }))
       });
     }
 
@@ -1287,7 +1299,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
         readonly term: number;
         readonly crashGeneration: number;
         readonly votedFor: string | null | undefined;
-        readonly log: RaftLogEntry[] | undefined;
+        log: RaftLogEntry[] | undefined;
         readonly startedEventSeq: number;
         completed: boolean;
         success: boolean | undefined;

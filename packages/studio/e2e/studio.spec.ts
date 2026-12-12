@@ -1725,4 +1725,91 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     expect(externalRequests).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
+
+  test("loads curated consensus reference labs (20, 25 & 29), verifies lazy chunk load, and restores IndexedDB v3 hash parity", async ({
+    page
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+
+    // Load curated Lab 20 from Reference Labs and verify deterministic completion + 5/5 Safety
+    const lab20Card = page.locator("li.item-card", {
+      hasText: "20 — Consensus: Healthy Quorum & Logged Reads"
+    });
+    await expect(lab20Card).toBeVisible();
+    await lab20Card.getByRole("button", { name: /Load Lab/i }).click();
+    await expect(page.locator("#exp-name-input")).toHaveValue("Healthy 3-Node Raft Consensus");
+
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    const lab20Hash = await page.getByTestId("worker-status-pill").getAttribute("data-canonical-hash");
+    expect(lab20Hash).toMatch(/^[0-9a-f]{64}$/);
+    await page.getByRole("tab", { name: "Live State", exact: true }).click();
+    await expect(page.getByTestId("consensus-monitor-card")).toContainText("5 SAFETY PASSING");
+
+    // Load Lab 25 (Conflicting Logs) and verify clean completion
+    await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+    const lab25Card = page.locator("li.item-card", {
+      hasText: "25 — Consensus: Uncommitted Log Conflict Reconciliation"
+    });
+    await lab25Card.getByRole("button", { name: /Load Lab/i }).click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+
+    // Load Lab 29 (Counterfactual Timeout Tuning), save to IndexedDB v3, reload page, restore, and match hash
+    const lab29Card = page.locator("li.item-card", {
+      hasText: "29 — Consensus: Counterfactual Timeout & Read-Policy Comparison"
+    });
+    await lab29Card.getByRole("button", { name: /Load Lab/i }).click();
+    await expect(page.locator("#exp-name-input")).toHaveValue("Counterfactual Raft Timeout Tuning Comparison");
+
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    const lab29HashA = await page.getByTestId("worker-status-pill").getAttribute("data-canonical-hash");
+    expect(lab29HashA).toMatch(/^[0-9a-f]{64}$/);
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const savedLab29 = page
+      .locator("section", { hasText: "Local Saved (IndexedDB)" })
+      .locator("li.item-card", { hasText: "Counterfactual Raft Timeout Tuning Comparison" });
+    await expect(savedLab29).toBeVisible();
+
+    await page.reload();
+    await expect(savedLab29).toBeVisible();
+    await savedLab29.getByRole("button", { name: "Load", exact: true }).click();
+    await page.locator("#playback-speed-select").selectOption("MAX");
+    await page.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-run-status",
+      "COMPLETED_BY_CONDITION",
+      { timeout: 20_000 }
+    );
+    await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+      "data-canonical-hash",
+      lab29HashA!
+    );
+
+    await savedLab29.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(savedLab29).toHaveCount(0);
+    expect(consoleErrors).toEqual([]);
+  });
 });
