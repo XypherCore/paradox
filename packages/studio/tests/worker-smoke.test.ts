@@ -17,7 +17,7 @@ describe("@paradox/studio web-worker smoke", () => {
 
     expect(response).toEqual({
       pong: "paradox-smoke",
-      coreVersion: "0.5.0"
+      coreVersion: "0.6.0"
     });
   });
 });

@@ -226,15 +226,15 @@ describe("@paradox/schema validation & security guards", () => {
     expect(migrated.engineCompatibility).toBe(SUPPORTED_ENGINE_COMPATIBILITY);
     expect(assessExperimentEngineCompatibility(migrated).exactRuntimeMatch).toBe(true);
 
-    // 1.1.0 replication experiment keeps replication floor (>=0.3.0 <0.6.0) across migration
+    // 1.1.0 replication experiment keeps replication floor (>=0.3.0 <0.7.0) across migration
     const repl110: ExperimentDefinitionV1 = {
       ...replLegacyExp,
       schemaVersion: "1.1.0"
     };
     const migrated110 = migrateLegacyExperimentToCurrentEngine(repl110);
-    expect(migrated110.engineCompatibility).toBe(">=0.3.0 <0.6.0");
+    expect(migrated110.engineCompatibility).toBe(">=0.3.0 <0.7.0");
 
-    const futureExp = { ...legacy, engineCompatibility: ">=0.6.0 <0.7.0" };
+    const futureExp = { ...legacy, engineCompatibility: ">=0.7.0 <0.8.0" };
     const futureRes = validateExperiment(futureExp);
     expect(futureRes.valid).toBe(false);
     expect(futureRes.issues.map((i) => i.code)).toContain("UNSUPPORTED_ENGINE_COMPATIBILITY");

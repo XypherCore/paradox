@@ -54,7 +54,7 @@ export interface EngineCompatibilityAssessment {
 type SemverTuple = readonly [number, number, number];
 
 function parseSemverTuple(raw: string): SemverTuple | null {
-  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(raw.trim());
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(raw.trim());
   if (!m) return null;
   return [Number(m[1]), Number(m[2]), Number(m[3])];
 }
@@ -124,6 +124,7 @@ export function assessExperimentEngineCompatibility(
     readonly minEngine: SemverTuple;
     readonly maxBoundToken: string;
   }[] = [
+    { label: "v0.5.0", probeVersion: [0, 5, 0], minEngine: [0, 6, 0], maxBoundToken: "<0.6.0" },
     { label: "v0.4.0", probeVersion: [0, 4, 0], minEngine: [0, 5, 0], maxBoundToken: "<0.5.0" },
     { label: "v0.3.0", probeVersion: [0, 3, 0], minEngine: [0, 4, 0], maxBoundToken: "<0.4.0" },
     { label: "v0.2.0", probeVersion: [0, 2, 0], minEngine: [0, 3, 0], maxBoundToken: "<0.3.0" },

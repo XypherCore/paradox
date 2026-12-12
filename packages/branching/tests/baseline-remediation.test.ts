@@ -5,7 +5,8 @@ import {
   BranchManager,
   CheckpointManager,
   TraceLineageStore,
-  createBranchComparisonSession
+  createBranchComparisonSession,
+  verifyAndRestoreSnapshotV2
 } from "../src/index.js";
 
 function setupLab29BranchTree() {
@@ -119,5 +120,26 @@ describe("@paradox/branching P6.0 baseline remediation regressions", () => {
     expect(res.done).toBe(true);
     expect(slices).toBeGreaterThanOrEqual(2);
     expect(res.report?.consensus?.deltas).toBeDefined();
+  });
+
+  it("rejects v0.5.0 snapshots with INCOMPATIBLE_SNAPSHOT_VERSION on 0.6.0 engine (UQ-025 / DEC-018)", () => {
+    const setup = setupLab29BranchTree();
+    const trunk = setup.branchMgr.getBranch("trunk")!;
+    const ckpt = setup.ckptMgr.getCheckpoint(trunk.headCheckpointId!)!;
+    const v050Snapshot = {
+      ...ckpt.snapshot,
+      engineVersion: "0.5.0",
+      kernelSnapshot: {
+        ...ckpt.snapshot.kernelSnapshot,
+        engineVersion: "0.5.0"
+      }
+    };
+    try {
+      verifyAndRestoreSnapshotV2(v050Snapshot);
+      expect.unreachable("Expected INCOMPATIBLE_SNAPSHOT_VERSION");
+    } catch (err) {
+      expect(err).toBeInstanceOf(ParadoxError);
+      expect((err as ParadoxError).code).toBe("INCOMPATIBLE_SNAPSHOT_VERSION");
+    }
   });
 });
