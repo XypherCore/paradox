@@ -9,6 +9,7 @@ import {
 } from "@paradox/core";
 import type {
   ComponentMetricSummary,
+  ConsensusSummaryView,
   FailureReason,
   LatencySummary,
   MetricsSnapshot,
@@ -56,6 +57,7 @@ export interface MetricsCollectorOptions {
   readonly maxTrackedRequestLatencies?: number;
   readonly maxTimeSeriesPoints?: number;
   readonly resilienceProvider?: (() => ResilienceSummaryView) | undefined;
+  readonly consensusProvider?: (() => ConsensusSummaryView) | undefined;
 }
 
 function nearestRankPercentile(sorted: readonly number[], p: number): number | null {
@@ -97,12 +99,14 @@ export class MetricsCollector implements MetricsHook {
   private readonly components = new Map<string, ComponentIntegrationState>();
   private timeSeries: TimeSeriesPoint[] = [];
   private resilienceProvider: (() => ResilienceSummaryView) | undefined;
+  private consensusProvider: (() => ConsensusSummaryView) | undefined;
 
   public constructor(options: MetricsCollectorOptions = {}) {
     this.windowUs = options.windowUs ?? (1_000_000 as SimTimeUs);
     this.maxTrackedRequestLatencies = options.maxTrackedRequestLatencies ?? 50_000;
     this.maxTimeSeriesPoints = options.maxTimeSeriesPoints ?? 2_000;
     this.resilienceProvider = options.resilienceProvider;
+    this.consensusProvider = options.consensusProvider;
     if (this.windowUs < 1) {
       throw new ParadoxError("INVALID_EXPERIMENT_SCHEMA", `windowUs must be >= 1, got ${String(this.windowUs)}`);
     }
@@ -110,6 +114,10 @@ export class MetricsCollector implements MetricsHook {
 
   public setResilienceProvider(provider?: () => ResilienceSummaryView): void {
     this.resilienceProvider = provider;
+  }
+
+  public setConsensusProvider(provider?: () => ConsensusSummaryView): void {
+    this.consensusProvider = provider;
   }
 
   public advanceClock(atTimeUs: SimTimeUs): void {
@@ -367,6 +375,7 @@ export class MetricsCollector implements MetricsHook {
     }
 
     const resilience = this.resilienceProvider ? this.resilienceProvider() : undefined;
+    const consensus = this.consensusProvider ? this.consensusProvider() : undefined;
 
     return {
       atTimeUs,
@@ -382,7 +391,8 @@ export class MetricsCollector implements MetricsHook {
       completedLatency,
       components: componentsOut,
       timeSeries: [...this.timeSeries],
-      ...(resilience !== undefined ? { resilience } : {})
+      ...(resilience !== undefined ? { resilience } : {}),
+      ...(consensus !== undefined ? { consensus } : {})
     };
   }
 

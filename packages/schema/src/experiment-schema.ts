@@ -1,4 +1,5 @@
 import { HARD_RESOURCE_CEILINGS, usToMs } from "@paradox/core";
+import { RAFT_RESOURCE_CEILINGS } from "@paradox/protocols";
 import {
   MAX_CLOCK_DRIFT_PPM,
   MAX_CLOCK_OFFSET_MS,
@@ -14,15 +15,23 @@ z.config({ jitless: true });
 export const EXPERIMENT_SCHEMA_VERSION = "1.0.0" as const;
 export const EXPERIMENT_SCHEMA_VERSION_1_1 = "1.1.0" as const;
 export const EXPERIMENT_SCHEMA_VERSION_1_2 = "1.2.0" as const;
+export const EXPERIMENT_SCHEMA_VERSION_1_3 = "1.3.0" as const;
 export const EXPERIMENT_SCHEMA_VERSIONS = [
   EXPERIMENT_SCHEMA_VERSION,
   EXPERIMENT_SCHEMA_VERSION_1_1,
-  EXPERIMENT_SCHEMA_VERSION_1_2
+  EXPERIMENT_SCHEMA_VERSION_1_2,
+  EXPERIMENT_SCHEMA_VERSION_1_3
 ] as const;
 export type ExperimentSchemaVersion = (typeof EXPERIMENT_SCHEMA_VERSIONS)[number];
 export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.6.0" as const;
 export const REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.6.0" as const;
 export const RESILIENCE_ENGINE_COMPATIBILITY = ">=0.4.0 <0.6.0" as const;
+export const CONSENSUS_ENGINE_COMPATIBILITY = ">=0.5.0 <0.6.0" as const;
+
+export const RaftReadConsistencyPolicySchema = z.enum([
+  "READ_AS_LOG_ENTRY",
+  "STALE_LOCAL_READ"
+]);
 
 export const ReplicationConsistencyModeSchema = z.enum([
   "EVENTUAL",
@@ -179,7 +188,9 @@ export const ClientConfigSchema = z.strictObject({
   operationConsistency: ReplicationConsistencyModeSchema.optional(),
   retryPolicy: RetryPolicyConfigSchema.optional(),
   circuitBreaker: CircuitBreakerConfigSchema.optional(),
-  attachIdempotencyKey: z.boolean().optional()
+  attachIdempotencyKey: z.boolean().optional(),
+  consensusPeerIds: z.array(NonEmptyId).min(1).max(RAFT_RESOURCE_CEILINGS.maxClusterSize).optional(),
+  raftReadConsistency: RaftReadConsistencyPolicySchema.optional()
 });
 
 export const LoadBalancerConfigSchema = z.strictObject({
@@ -204,6 +215,8 @@ export const ApplicationServerConfigSchema = z.strictObject({
   downstreamTimeoutMs: FinitePositive.optional(),
   downstreamWriteTargetId: NonEmptyId.optional(),
   downstreamReadTargets: z.array(NonEmptyId).min(1).max(HARD_RESOURCE_CEILINGS.maxNodes).optional(),
+  downstreamConsensusTargets: z.array(NonEmptyId).min(1).max(RAFT_RESOURCE_CEILINGS.maxClusterSize).optional(),
+  raftReadConsistency: RaftReadConsistencyPolicySchema.optional(),
   readRoutingPolicy: AppReadRoutingPolicySchema.optional(),
   rateLimiter: TokenBucketConfigSchema.optional(),
   downstreamCircuitBreaker: CircuitBreakerConfigSchema.optional(),
@@ -262,6 +275,21 @@ export const ReplicatedReplicaConfigSchema = z.strictObject({
   waitForLsnTimeoutMs: FinitePositive.optional()
 });
 
+export const RaftNodeConfigSchema = z.strictObject({
+  clusterId: NonEmptyId,
+  clusterNodeIds: z.array(NonEmptyId).min(1).max(HARD_RESOURCE_CEILINGS.maxNodes),
+  storageMode: z.string().trim().min(1).max(64).default("DURABLE_ATOMIC_FSYNC"),
+  readConsistency: z.string().trim().min(1).max(64).default("READ_AS_LOG_ENTRY"),
+  enablePreVote: z.boolean().optional(),
+  heartbeatIntervalMs: FinitePositive,
+  electionTimeoutMinMs: FinitePositive,
+  electionTimeoutMaxMs: FinitePositive,
+  diskFlushLatencyMs: FiniteNonNegative.default(1),
+  maxLogEntries: z.number().int().min(1).optional(),
+  maxPendingAppendEntriesPerPeer: z.number().int().min(1).optional(),
+  maxPendingPersistenceOpsPerNode: z.number().int().min(1).optional()
+});
+
 export const ClientNodeSchema = z.strictObject({
   id: NonEmptyId,
   kind: z.literal("client"),
@@ -318,6 +346,14 @@ export const MessageQueueNodeSchema = z.strictObject({
   config: MessageQueueConfigSchema
 });
 
+export const RaftNodeSchema = z.strictObject({
+  id: NonEmptyId,
+  kind: z.literal("raft_node"),
+  label: z.string().trim().min(1).max(120),
+  position: PositionSchema,
+  config: RaftNodeConfigSchema
+});
+
 export const NodeSchema = z.discriminatedUnion("kind", [
   ClientNodeSchema,
   LoadBalancerNodeSchema,
@@ -325,7 +361,8 @@ export const NodeSchema = z.discriminatedUnion("kind", [
   DatabaseNodeSchema,
   ReplicatedPrimaryNodeSchema,
   ReplicatedReplicaNodeSchema,
-  MessageQueueNodeSchema
+  MessageQueueNodeSchema,
+  RaftNodeSchema
 ]);
 
 export const LinkDirectionConfigSchema = z.strictObject({
@@ -488,4 +525,5 @@ export type DatabaseNode = z.infer<typeof DatabaseNodeSchema>;
 export type ReplicatedPrimaryNode = z.infer<typeof ReplicatedPrimaryNodeSchema>;
 export type ReplicatedReplicaNode = z.infer<typeof ReplicatedReplicaNodeSchema>;
 export type MessageQueueNode = z.infer<typeof MessageQueueNodeSchema>;
+export type RaftNode = z.infer<typeof RaftNodeSchema>;
 export type ExperimentScheduledFault = z.infer<typeof ScheduledFaultSchema>;

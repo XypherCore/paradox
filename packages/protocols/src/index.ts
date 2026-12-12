@@ -34,12 +34,16 @@ export {
 } from "./types.js";
 export {
   RAFT_RESOURCE_CEILINGS,
+  assessAggregateConsensusBudget,
+  assertAggregateConsensusBudget,
   computeMatchedThrough,
   computeRaftCommandDigest,
   computeSafeFollowerCommitIndex,
   validateConsensusConfig,
+  type AggregateConsensusBudgetAssessment,
   type AppendEntriesRequest,
   type AppendEntriesResponse,
+  type ConsensusClusterBudgetInput,
   type ConsensusConfigValidationInput,
   type RaftClientOutcomeKind,
   type RaftEntryKind,
@@ -54,6 +58,7 @@ export {
   type RequestVoteResponse
 } from "./raft/raft-types.js";
 export {
+  CONSENSUS_INVARIANT_MONITOR_ID,
   RaftInvariantMonitor,
   type AppliedEntryRecord,
   type ClusterInvariantReport,
@@ -65,7 +70,12 @@ export {
   type RaftInvariantReport,
   type SerializedClusterLedger
 } from "./raft/raft-invariants.js";
-export { RaftNodeComponent, type RaftNodeOptions } from "./raft/raft-node.js";
+export {
+  RaftNodeComponent,
+  extractConsensusSummaryView,
+  type RaftConsensusReconfigurePatch,
+  type RaftNodeOptions
+} from "./raft/raft-node.js";
 
 export const PROTOCOLS_PACKAGE_INFO = {
   packageName: "@paradox/protocols",

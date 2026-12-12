@@ -7,7 +7,12 @@ import {
   msToUs,
   type ResourceLimits
 } from "@paradox/core";
-import { validateReplicationPolicyConfig } from "@paradox/protocols";
+import {
+  RAFT_RESOURCE_CEILINGS,
+  assessAggregateConsensusBudget,
+  validateConsensusConfig,
+  validateReplicationPolicyConfig
+} from "@paradox/protocols";
 import {
   assessAggregateResilienceBudget,
   validateClockSkewParams,
@@ -19,8 +24,10 @@ import {
 } from "@paradox/resilience";
 import { classifyFaultTargetScope } from "@paradox/faults";
 import {
+  CONSENSUS_ENGINE_COMPATIBILITY,
   EXPERIMENT_SCHEMA_VERSION_1_1,
   EXPERIMENT_SCHEMA_VERSION_1_2,
+  EXPERIMENT_SCHEMA_VERSION_1_3,
   EXPERIMENT_SCHEMA_VERSIONS,
   ExperimentDefinitionV1Schema,
   REPLICATION_ENGINE_COMPATIBILITY,
@@ -28,7 +35,8 @@ import {
   SUPPORTED_ENGINE_COMPATIBILITY,
   type ExperimentDefinitionV1,
   type ExperimentLink,
-  type ExperimentNode
+  type ExperimentNode,
+  type RaftNode
 } from "./experiment-schema.js";
 import { safeParseExperimentJson } from "./security.js";
 
@@ -164,11 +172,13 @@ export function migrateLegacyExperimentToCurrentEngine(def: ExperimentDefinition
     );
   }
   const targetCompat =
-    cloned.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_2 || hasResilienceFeatures(cloned)
-      ? RESILIENCE_ENGINE_COMPATIBILITY
-      : cloned.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_1 || hasReplicationFeatures(cloned)
-        ? REPLICATION_ENGINE_COMPATIBILITY
-        : SUPPORTED_ENGINE_COMPATIBILITY;
+    cloned.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_3 || hasConsensusFeatures(cloned)
+      ? CONSENSUS_ENGINE_COMPATIBILITY
+      : cloned.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_2 || hasResilienceFeatures(cloned)
+        ? RESILIENCE_ENGINE_COMPATIBILITY
+        : cloned.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_1 || hasReplicationFeatures(cloned)
+          ? REPLICATION_ENGINE_COMPATIBILITY
+          : SUPPORTED_ENGINE_COMPATIBILITY;
   return {
     ...cloned,
     engineCompatibility: targetCompat
@@ -295,7 +305,8 @@ const DISK_SUPPORTED_NODE_KINDS = new Set<ExperimentNode["kind"]>([
   "database",
   "replicated_primary",
   "replicated_replica",
-  "message_queue"
+  "message_queue",
+  "raft_node"
 ]);
 
 /**
@@ -340,6 +351,30 @@ export function hasResilienceFeatures(
   }
   for (const cmd of def.recordedCommands) {
     if (RESILIENCE_FAULT_TYPES.has(cmd.action.kind)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Determines whether an experiment defines Raft consensus nodes or consensus-specific routing policies.
+ */
+export function hasConsensusFeatures(def: Pick<ExperimentDefinitionV1, "nodes">): boolean {
+  for (const node of def.nodes) {
+    if (node.kind === "raft_node") {
+      return true;
+    }
+    if (
+      node.kind === "client" &&
+      (node.config.consensusPeerIds !== undefined || node.config.raftReadConsistency !== undefined)
+    ) {
+      return true;
+    }
+    if (
+      node.kind === "app_server" &&
+      (node.config.downstreamConsensusTargets !== undefined || node.config.raftReadConsistency !== undefined)
+    ) {
       return true;
     }
   }
@@ -522,12 +557,13 @@ export function validateExperiment(input: unknown): ValidationResult {
   if (usesReplication) {
     if (
       def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_1 &&
-      def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2
+      def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2 &&
+      def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_3
     ) {
       issues.push({
         code: "REPLICATION_REQUIRES_SCHEMA_1_1",
         severity: "error",
-        message: `Replication nodes and consistency policies require schemaVersion "${EXPERIMENT_SCHEMA_VERSION_1_1}" or "${EXPERIMENT_SCHEMA_VERSION_1_2}" (got "${def.schemaVersion}")`,
+        message: `Replication nodes and consistency policies require schemaVersion "${EXPERIMENT_SCHEMA_VERSION_1_1}", "${EXPERIMENT_SCHEMA_VERSION_1_2}", or "${EXPERIMENT_SCHEMA_VERSION_1_3}" (got "${def.schemaVersion}")`,
         fieldPath: "schemaVersion"
       });
     }
@@ -543,11 +579,14 @@ export function validateExperiment(input: unknown): ValidationResult {
 
   const usesResilience = hasResilienceFeatures(def);
   if (usesResilience) {
-    if (def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2) {
+    if (
+      def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_2 &&
+      def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_3
+    ) {
       issues.push({
         code: "RESILIENCE_REQUIRES_SCHEMA_1_2",
         severity: "error",
-        message: `Message queues, resilience policies, and clock/disk faults require schemaVersion "${EXPERIMENT_SCHEMA_VERSION_1_2}" (got "${def.schemaVersion}")`,
+        message: `Message queues, resilience policies, and clock/disk faults require schemaVersion "${EXPERIMENT_SCHEMA_VERSION_1_2}" or "${EXPERIMENT_SCHEMA_VERSION_1_3}" (got "${def.schemaVersion}")`,
         fieldPath: "schemaVersion"
       });
     }
@@ -565,7 +604,45 @@ export function validateExperiment(input: unknown): ValidationResult {
     }
   }
 
-  if (def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_2 || usesResilience) {
+  const usesConsensus = hasConsensusFeatures(def);
+  if (usesConsensus) {
+    if (def.schemaVersion !== EXPERIMENT_SCHEMA_VERSION_1_3) {
+      issues.push({
+        code: "CONSENSUS_REQUIRES_SCHEMA_1_3",
+        severity: "error",
+        message: `Raft consensus nodes and routing options require schemaVersion "${EXPERIMENT_SCHEMA_VERSION_1_3}" (got "${def.schemaVersion}")`,
+        fieldPath: "schemaVersion"
+      });
+    }
+    if (
+      satisfiesRange([0, 4, 0], def.engineCompatibility) === true ||
+      satisfiesRange([0, 3, 0], def.engineCompatibility) === true ||
+      satisfiesRange([0, 2, 0], def.engineCompatibility) === true ||
+      satisfiesRange([0, 1, 0], def.engineCompatibility) === true
+    ) {
+      issues.push({
+        code: "INCOMPATIBLE_CONSENSUS_ENGINE_METADATA",
+        severity: "error",
+        message: `Consensus schema "${EXPERIMENT_SCHEMA_VERSION_1_3}" requires engineCompatibility excluding pre-v0.5.0 engines (e.g. "${CONSENSUS_ENGINE_COMPATIBILITY}")`,
+        fieldPath: "engineCompatibility"
+      });
+    }
+  }
+
+  if ((usesConsensus || def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_3) && def.termination.maxVirtualTimeMs === undefined) {
+    issues.push({
+      code: "CONSENSUS_REQUIRES_BOUNDED_VIRTUAL_TIME",
+      severity: "error",
+      message: "Consensus experiments schedule recurring election/heartbeat timers and require a bounded termination.maxVirtualTimeMs",
+      fieldPath: "termination.maxVirtualTimeMs"
+    });
+  }
+
+  if (
+    def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_2 ||
+    def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_3 ||
+    usesResilience
+  ) {
     let totalMaxQueueDepth = 0;
     let totalMaxDlqDepth = 0;
     let totalMaxRateLimiterQueueDepth = 0;
@@ -881,7 +958,12 @@ export function validateExperiment(input: unknown): ValidationResult {
           fieldPath: `nodes.${String(i)}.config.targetId`
         });
       } else {
-        if (target.kind !== "load_balancer" && target.kind !== "app_server" && target.kind !== "message_queue") {
+        const clientTargetAllowed =
+          target.kind === "load_balancer" ||
+          target.kind === "app_server" ||
+          target.kind === "message_queue" ||
+          (def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_3 && target.kind === "raft_node");
+        if (!clientTargetAllowed) {
           issues.push({
             code: "INVALID_CLIENT_TARGET_KIND",
             severity: "error",
@@ -898,6 +980,61 @@ export function validateExperiment(input: unknown): ValidationResult {
             entityId: node.id,
             fieldPath: `nodes.${String(i)}.config.targetId`
           });
+        }
+      }
+      if (node.config.consensusPeerIds !== undefined) {
+        if (!node.config.consensusPeerIds.includes(node.config.targetId)) {
+          issues.push({
+            code: "CONSENSUS_TARGET_NOT_IN_PEERS",
+            severity: "error",
+            message: `Client "${node.id}" targetId "${node.config.targetId}" must be listed inside consensusPeerIds`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.consensusPeerIds`
+          });
+        }
+        const seenPeers = new Set<string>();
+        for (let pIdx = 0; pIdx < node.config.consensusPeerIds.length; pIdx++) {
+          const peerId = node.config.consensusPeerIds[pIdx]!;
+          if (seenPeers.has(peerId)) {
+            issues.push({
+              code: "DUPLICATE_CONSENSUS_TARGET",
+              severity: "error",
+              message: `Client "${node.id}" lists duplicate consensus peer "${peerId}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.consensusPeerIds.${String(pIdx)}`
+            });
+            continue;
+          }
+          seenPeers.add(peerId);
+          const peerNode = nodeMap.get(peerId);
+          if (!peerNode) {
+            issues.push({
+              code: "MISSING_TARGET_NODE",
+              severity: "error",
+              message: `Client "${node.id}" consensusPeerIds[${String(pIdx)}] "${peerId}" not found`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.consensusPeerIds.${String(pIdx)}`
+            });
+          } else {
+            if (peerNode.kind !== "raft_node") {
+              issues.push({
+                code: "INVALID_CONSENSUS_TARGET_KIND",
+                severity: "error",
+                message: `Client "${node.id}" consensus peer "${peerId}" must be raft_node, got "${peerNode.kind}"`,
+                entityId: node.id,
+                fieldPath: `nodes.${String(i)}.config.consensusPeerIds.${String(pIdx)}`
+              });
+            }
+            if (!pairSet.has(undirectedPairKey(node.id, peerId))) {
+              issues.push({
+                code: "MISSING_LINK_FOR_ROUTE",
+                severity: "error",
+                message: `No bidirectional network link connects Client "${node.id}" to consensus peer "${peerId}"`,
+                entityId: node.id,
+                fieldPath: `nodes.${String(i)}.config.consensusPeerIds.${String(pIdx)}`
+              });
+            }
+          }
         }
       }
     } else if (node.kind === "load_balancer") {
@@ -1005,12 +1142,13 @@ export function validateExperiment(input: unknown): ValidationResult {
             db.kind !== "database" &&
             db.kind !== "replicated_primary" &&
             db.kind !== "replicated_replica" &&
-            db.kind !== "message_queue"
+            db.kind !== "message_queue" &&
+            !(def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_3 && db.kind === "raft_node")
           ) {
             issues.push({
               code: "INVALID_DOWNSTREAM_TARGET_KIND",
               severity: "error",
-              message: `ApplicationServer "${node.id}" downstream target "${db.id}" must be database, replicated_primary, replicated_replica, or message_queue, got "${db.kind}"`,
+              message: `ApplicationServer "${node.id}" downstream target "${db.id}" must be database, replicated_primary, replicated_replica, message_queue, or raft_node, got "${db.kind}"`,
               entityId: node.id,
               fieldPath: `nodes.${String(i)}.config.downstreamTargetId`
             });
@@ -1052,12 +1190,13 @@ export function validateExperiment(input: unknown): ValidationResult {
           if (
             writeTarget.kind !== "database" &&
             writeTarget.kind !== "replicated_primary" &&
-            writeTarget.kind !== "message_queue"
+            writeTarget.kind !== "message_queue" &&
+            !(def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_3 && writeTarget.kind === "raft_node")
           ) {
             issues.push({
               code: "INVALID_WRITE_TARGET_KIND",
               severity: "error",
-              message: `ApplicationServer "${node.id}" write target "${writeTarget.id}" must be database, replicated_primary, or message_queue, got "${writeTarget.kind}"`,
+              message: `ApplicationServer "${node.id}" write target "${writeTarget.id}" must be database, replicated_primary, message_queue, or raft_node, got "${writeTarget.kind}"`,
               entityId: node.id,
               fieldPath: `nodes.${String(i)}.config.downstreamWriteTargetId`
             });
@@ -1113,12 +1252,13 @@ export function validateExperiment(input: unknown): ValidationResult {
             if (
               readTarget.kind !== "database" &&
               readTarget.kind !== "replicated_primary" &&
-              readTarget.kind !== "replicated_replica"
+              readTarget.kind !== "replicated_replica" &&
+              !(def.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_3 && readTarget.kind === "raft_node")
             ) {
               issues.push({
                 code: "INVALID_READ_TARGET_KIND",
                 severity: "error",
-                message: `ApplicationServer "${node.id}" read target "${readTargetId}" must be database, replicated_primary, or replicated_replica, got "${readTarget.kind}"`,
+                message: `ApplicationServer "${node.id}" read target "${readTargetId}" must be database, replicated_primary, replicated_replica, or raft_node, got "${readTarget.kind}"`,
                 entityId: node.id,
                 fieldPath: `nodes.${String(i)}.config.downstreamReadTargets.${String(rIdx)}`
               });
@@ -1130,6 +1270,52 @@ export function validateExperiment(input: unknown): ValidationResult {
                 message: `No bidirectional network link connects "${node.id}" to read target "${readTarget.id}"`,
                 entityId: node.id,
                 fieldPath: `nodes.${String(i)}.config.downstreamReadTargets.${String(rIdx)}`
+              });
+            }
+          }
+        }
+      }
+      if (node.config.downstreamConsensusTargets !== undefined) {
+        const seenConsensusTargets = new Set<string>();
+        for (let cIdx = 0; cIdx < node.config.downstreamConsensusTargets.length; cIdx++) {
+          const targetId = node.config.downstreamConsensusTargets[cIdx]!;
+          if (seenConsensusTargets.has(targetId)) {
+            issues.push({
+              code: "DUPLICATE_CONSENSUS_TARGET",
+              severity: "error",
+              message: `ApplicationServer "${node.id}" lists duplicate consensus target "${targetId}"`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.downstreamConsensusTargets.${String(cIdx)}`
+            });
+            continue;
+          }
+          seenConsensusTargets.add(targetId);
+          const target = nodeMap.get(targetId);
+          if (!target) {
+            issues.push({
+              code: "MISSING_TARGET_NODE",
+              severity: "error",
+              message: `ApplicationServer "${node.id}" downstreamConsensusTargets[${String(cIdx)}] "${targetId}" not found`,
+              entityId: node.id,
+              fieldPath: `nodes.${String(i)}.config.downstreamConsensusTargets.${String(cIdx)}`
+            });
+          } else {
+            if (target.kind !== "raft_node") {
+              issues.push({
+                code: "INVALID_CONSENSUS_TARGET_KIND",
+                severity: "error",
+                message: `ApplicationServer "${node.id}" consensus target "${targetId}" must be raft_node, got "${target.kind}"`,
+                entityId: node.id,
+                fieldPath: `nodes.${String(i)}.config.downstreamConsensusTargets.${String(cIdx)}`
+              });
+            }
+            if (!pairSet.has(undirectedPairKey(node.id, targetId))) {
+              issues.push({
+                code: "MISSING_LINK_FOR_ROUTE",
+                severity: "error",
+                message: `No bidirectional network link connects "${node.id}" to consensus target "${targetId}"`,
+                entityId: node.id,
+                fieldPath: `nodes.${String(i)}.config.downstreamConsensusTargets.${String(cIdx)}`
               });
             }
           }
@@ -1364,6 +1550,182 @@ export function validateExperiment(input: unknown): ValidationResult {
           }
         }
       }
+    } else if (node.kind === "raft_node") {
+      checkQuantizableMs(
+        node.config.heartbeatIntervalMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.heartbeatIntervalMs`,
+        node.id,
+        issues
+      );
+      checkQuantizableMs(
+        node.config.electionTimeoutMinMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.electionTimeoutMinMs`,
+        node.id,
+        issues
+      );
+      checkQuantizableMs(
+        node.config.electionTimeoutMaxMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.electionTimeoutMaxMs`,
+        node.id,
+        issues
+      );
+      checkQuantizableMs(
+        node.config.diskFlushLatencyMs,
+        limits.maxVirtualTimeUs,
+        `nodes.${String(i)}.config.diskFlushLatencyMs`,
+        node.id,
+        issues
+      );
+
+      try {
+        validateConsensusConfig({
+          clusterId: node.config.clusterId,
+          nodeIds: node.config.clusterNodeIds,
+          storageMode: node.config.storageMode,
+          readConsistency: node.config.readConsistency,
+          enablePreVote: node.config.enablePreVote,
+          heartbeatIntervalMs: node.config.heartbeatIntervalMs,
+          electionTimeoutMinMs: node.config.electionTimeoutMinMs,
+          electionTimeoutMaxMs: node.config.electionTimeoutMaxMs,
+          maxLogEntries: node.config.maxLogEntries,
+          maxPendingAppendEntriesPerPeer: node.config.maxPendingAppendEntriesPerPeer,
+          maxPendingPersistenceOpsPerNode: node.config.maxPendingPersistenceOpsPerNode
+        });
+      } catch (err) {
+        if (err instanceof ParadoxError) {
+          let code: string = err.code;
+          if (err.message.includes("CONSENSUS_REQUIRES_DURABLE_STORAGE")) {
+            code = "CONSENSUS_REQUIRES_DURABLE_STORAGE";
+          } else if (err.message.includes("PRE_VOTE_NOT_SUPPORTED")) {
+            code = "PRE_VOTE_NOT_SUPPORTED";
+          } else if (err.message.includes("UNSUPPORTED_CONSENSUS_READ_POLICY")) {
+            code = "UNSUPPORTED_CONSENSUS_READ_POLICY";
+          }
+          issues.push({
+            code,
+            severity: "error",
+            message: err.message,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config`
+          });
+        } else {
+          throw err;
+        }
+      }
+
+      if (!node.config.clusterNodeIds.includes(node.id)) {
+        issues.push({
+          code: "CONSENSUS_MEMBERSHIP_MISMATCH",
+          severity: "error",
+          message: `RaftNode "${node.id}" must appear in its own clusterNodeIds for cluster "${node.config.clusterId}"`,
+          entityId: node.id,
+          fieldPath: `nodes.${String(i)}.config.clusterNodeIds`
+        });
+      }
+
+      for (let mIdx = 0; mIdx < node.config.clusterNodeIds.length; mIdx++) {
+        const peerId = node.config.clusterNodeIds[mIdx]!;
+        const peerNode = nodeMap.get(peerId);
+        if (!peerNode) {
+          issues.push({
+            code: "MISSING_TARGET_NODE",
+            severity: "error",
+            message: `RaftNode "${node.id}" clusterNodeIds[${String(mIdx)}] references missing node "${peerId}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.clusterNodeIds.${String(mIdx)}`
+          });
+        } else if (peerNode.kind !== "raft_node") {
+          issues.push({
+            code: "INVALID_CONSENSUS_MEMBER_KIND",
+            severity: "error",
+            message: `RaftNode "${node.id}" cluster member "${peerId}" must be raft_node, got "${peerNode.kind}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.clusterNodeIds.${String(mIdx)}`
+          });
+        } else if (peerNode.config.clusterId !== node.config.clusterId) {
+          issues.push({
+            code: "CONSENSUS_MEMBERSHIP_MISMATCH",
+            severity: "error",
+            message: `RaftNode "${peerId}" declares clusterId "${peerNode.config.clusterId}" instead of "${node.config.clusterId}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.clusterNodeIds.${String(mIdx)}`
+          });
+        } else if (peerId !== node.id && !pairSet.has(undirectedPairKey(node.id, peerId))) {
+          issues.push({
+            code: "MISSING_LINK_FOR_ROUTE",
+            severity: "error",
+            message: `No bidirectional network link connects Raft peers "${node.id}" and "${peerId}"`,
+            entityId: node.id,
+            fieldPath: `nodes.${String(i)}.config.clusterNodeIds.${String(mIdx)}`
+          });
+        }
+      }
+    }
+  }
+
+  const raftNodesByCluster = new Map<string, RaftNode[]>();
+  for (const node of def.nodes) {
+    if (node.kind === "raft_node") {
+      const list = raftNodesByCluster.get(node.config.clusterId) ?? [];
+      list.push(node);
+      raftNodesByCluster.set(node.config.clusterId, list);
+    }
+  }
+  if (raftNodesByCluster.size > 0) {
+    const budgetInputs: {
+      readonly clusterId: string;
+      readonly peerCount: number;
+      readonly maxLogEntries: number;
+      readonly maxPendingAppendEntriesPerPeer: number;
+      readonly maxPendingPersistenceOpsPerNode: number;
+    }[] = [];
+
+    for (const [clusterId, members] of raftNodesByCluster.entries()) {
+      const baseline = members[0]!;
+      const baselineSorted = [...baseline.config.clusterNodeIds].sort();
+      const memberIdsSorted = members.map((m) => m.id).sort();
+      for (const m of members) {
+        const sorted = [...m.config.clusterNodeIds].sort();
+        if (
+          sorted.length !== baselineSorted.length ||
+          sorted.some((id, idx) => id !== baselineSorted[idx]) ||
+          sorted.length !== memberIdsSorted.length ||
+          sorted.some((id, idx) => id !== memberIdsSorted[idx])
+        ) {
+          issues.push({
+            code: "CONSENSUS_MEMBERSHIP_MISMATCH",
+            severity: "error",
+            message: `Consensus cluster "${clusterId}" has asymmetric clusterNodeIds across members (${m.id})`,
+            entityId: m.id,
+            fieldPath: "nodes"
+          });
+          break;
+        }
+      }
+      for (const m of members) {
+        budgetInputs.push({
+          clusterId,
+          peerCount: Math.max(0, m.config.clusterNodeIds.length - 1),
+          maxLogEntries: m.config.maxLogEntries ?? RAFT_RESOURCE_CEILINGS.defaultMaxLogEntries,
+          maxPendingAppendEntriesPerPeer:
+            m.config.maxPendingAppendEntriesPerPeer ?? RAFT_RESOURCE_CEILINGS.defaultMaxPendingAppendEntriesPerPeer,
+          maxPendingPersistenceOpsPerNode:
+            m.config.maxPendingPersistenceOpsPerNode ?? RAFT_RESOURCE_CEILINGS.defaultMaxPendingPersistenceOpsPerNode
+        });
+      }
+    }
+
+    const consensusBudget = assessAggregateConsensusBudget(budgetInputs);
+    if (!consensusBudget.withinBudget) {
+      issues.push({
+        code: "RESOURCE_LIMIT_EXCEEDED",
+        severity: "error",
+        message: consensusBudget.violations.join("; "),
+        fieldPath: "nodes"
+      });
     }
   }
 

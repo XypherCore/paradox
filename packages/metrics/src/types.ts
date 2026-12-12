@@ -20,7 +20,35 @@ export type FailureReason =
   | "IDEMPOTENCY_CAPACITY_EXCEEDED"
   | "CLOCK_SKEW_DEADLINE_REJECTED"
   | "DLQ_FULL_DROP"
+  | "REJECTED_NOT_LEADER"
+  | "UNSUPPORTED_CONSENSUS_READ_POLICY"
+  | "INVALID_COMMAND_PAYLOAD"
+  | "DISK_ABORTED"
+  | "CONSENSUS_RECOVERY_BLOCKED"
   | (string & {});
+
+export interface ConsensusSummaryView {
+  readonly clusterCount: number;
+  readonly nodeCount: number;
+  readonly maxTermObserved: number;
+  readonly electionsStarted: number;
+  readonly electionWins: number;
+  readonly leaderCountCurrent: number;
+  readonly maxCommitIndex: number;
+  readonly maxLastApplied: number;
+  readonly clientWritesAdmitted: number;
+  readonly clientLoggedReadsAdmitted: number;
+  readonly staleLocalReadsServed: number;
+  readonly nonLeaderRejections: number;
+  readonly diskAbortedClientOps: number;
+  readonly committedEntriesTotal: number;
+  readonly appliedClientOpsTotal: number;
+  readonly staleRpcsIgnored: number;
+  readonly stalePersistencesIgnored: number;
+  readonly diskIoErrors: number;
+  readonly invariantViolationsTotal: number;
+  readonly anyIncompleteEvidence: boolean;
+}
 
 export interface ResilienceSummaryView {
   readonly logicalRequestsStarted: number;
@@ -127,6 +155,7 @@ export interface MetricsSnapshot {
   readonly components: Readonly<Record<string, ComponentMetricSummary>>;
   readonly timeSeries: readonly TimeSeriesPoint[];
   readonly resilience?: ResilienceSummaryView | undefined;
+  readonly consensus?: ConsensusSummaryView | undefined;
 }
 
 export const METRIC_DEFINITIONS: readonly MetricDefinition[] = [

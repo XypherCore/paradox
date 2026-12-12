@@ -30,6 +30,8 @@ function kindLabel(kind: ExperimentNode["kind"]): string {
       return "READ REPLICA";
     case "message_queue":
       return "MESSAGE QUEUE";
+    case "raft_node":
+      return "RAFT NODE";
   }
 }
 

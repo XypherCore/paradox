@@ -36,6 +36,7 @@ import {
   type LocalClockSnapshot,
   type PendingLocalTimer
 } from "@paradox/resilience";
+import type { ConsensusSummaryView } from "@paradox/metrics";
 import type { VersionedKvEntry } from "../types.js";
 import type { RaftInvariantMonitor } from "./raft-invariants.js";
 import {
@@ -57,6 +58,14 @@ import {
 const RAFT_ELECTION_TIMEOUT_EVENT = "paradox.raft.election_timeout" as const;
 const RAFT_HEARTBEAT_TICK_EVENT = "paradox.raft.heartbeat_tick" as const;
 const RAFT_PERSIST_DONE_EVENT = "paradox.raft.persist_done" as const;
+
+export interface RaftConsensusReconfigurePatch {
+  readonly readConsistency?: string | undefined;
+  readonly heartbeatIntervalMs?: number | undefined;
+  readonly electionTimeoutMinMs?: number | undefined;
+  readonly electionTimeoutMaxMs?: number | undefined;
+  readonly diskFlushLatencyMs?: number | undefined;
+}
 
 export interface RaftNodeOptions {
   readonly id: string;
@@ -195,6 +204,11 @@ interface RaftNodeSerializedSnapshot {
   readonly committedEntriesCount: number;
   readonly appliedEntriesCount: number;
   readonly appliedClientOpsCount: number;
+  readonly readConsistency?: RaftReadConsistencyPolicy | undefined;
+  readonly heartbeatIntervalUs?: number | undefined;
+  readonly electionTimeoutMinUs?: number | undefined;
+  readonly electionTimeoutMaxUs?: number | undefined;
+  readonly diskFlushLatencyUs?: number | undefined;
   readonly localClock: LocalClockSnapshot;
   readonly diskModel: DiskIoFaultSnapshot;
   readonly pendingCommandRestoreIds?: readonly string[] | undefined;
@@ -257,12 +271,12 @@ export class RaftNodeComponent implements SimulationComponent {
   private readonly peerIds: readonly string[];
   private readonly quorumSize: number;
   private readonly storageMode: RaftPersistenceMode = "DURABLE_ATOMIC_FSYNC";
-  private readonly readConsistency: RaftReadConsistencyPolicy;
+  private readConsistency: RaftReadConsistencyPolicy;
 
-  private readonly heartbeatIntervalUs: number;
-  private readonly electionTimeoutMinUs: number;
-  private readonly electionTimeoutMaxUs: number;
-  private readonly diskFlushLatencyUs: number;
+  private heartbeatIntervalUs: number;
+  private electionTimeoutMinUs: number;
+  private electionTimeoutMaxUs: number;
+  private diskFlushLatencyUs: number;
   private readonly maxLogEntries: number;
   private readonly maxPendingAppendEntriesPerPeer: number;
   private readonly maxPendingPersistenceOpsPerNode: number;
@@ -461,7 +475,89 @@ export class RaftNodeComponent implements SimulationComponent {
   }
 
   public isIdle(): boolean {
-    return this.inFlightPersist === null && this.pendingPersistQueue.length === 0 && this.outboundRpcs.size === 0;
+    return (
+      this.inFlightPersist === null &&
+      this.pendingPersistQueue.length === 0 &&
+      this.outboundRpcs.size === 0 &&
+      this.pendingClientOps.size === 0
+    );
+  }
+
+  public getClusterId(): string {
+    return this.clusterId;
+  }
+
+  public getBranchId(): string {
+    return this.branchId;
+  }
+
+  public getClusterNodeIds(): readonly string[] {
+    return [...this.clusterNodeIds];
+  }
+
+  public setBranchId(nextBranchId: string): void {
+    if (nextBranchId.trim().length === 0) {
+      throw new ParadoxError("INVALID_BRANCH_MUTATION", "Consensus branchId must be non-empty");
+    }
+    this.branchId = nextBranchId;
+  }
+
+  /**
+   * Reconfigures consensus timing and read consistency deterministically from current fork point onward
+   * without retroactively invalidating durable logs, committed indices, or in-flight RPC history.
+   */
+  public reconfigureConsensusConfig(patch: RaftConsensusReconfigurePatch, ctx: SimulationContext): void {
+    const nextReadConsistency = patch.readConsistency ?? this.readConsistency;
+    const nextHbMs = patch.heartbeatIntervalMs ?? this.heartbeatIntervalUs / 1000;
+    const nextMinMs = patch.electionTimeoutMinMs ?? this.electionTimeoutMinUs / 1000;
+    const nextMaxMs = patch.electionTimeoutMaxMs ?? this.electionTimeoutMaxUs / 1000;
+    const nextDiskMs = patch.diskFlushLatencyMs ?? this.diskFlushLatencyUs / 1000;
+
+    validateConsensusConfig({
+      clusterId: this.clusterId,
+      nodeIds: this.clusterNodeIds,
+      storageMode: this.storageMode,
+      readConsistency: nextReadConsistency,
+      heartbeatIntervalMs: nextHbMs,
+      electionTimeoutMinMs: nextMinMs,
+      electionTimeoutMaxMs: nextMaxMs,
+      maxLogEntries: this.maxLogEntries,
+      maxPendingAppendEntriesPerPeer: this.maxPendingAppendEntriesPerPeer,
+      maxPendingPersistenceOpsPerNode: this.maxPendingPersistenceOpsPerNode
+    });
+
+    if (!Number.isFinite(nextDiskMs) || nextDiskMs < 0) {
+      throw new ParadoxError("INVALID_BRANCH_MUTATION", "Raft diskFlushLatencyMs must be finite >= 0");
+    }
+
+    this.readConsistency = nextReadConsistency as RaftReadConsistencyPolicy;
+    this.heartbeatIntervalUs = msToUs(nextHbMs);
+    this.electionTimeoutMinUs = msToUs(nextMinMs);
+    this.electionTimeoutMaxUs = msToUs(nextMaxMs);
+    this.diskFlushLatencyUs = msToUs(nextDiskMs);
+
+    if (this.availability === "HEALTHY") {
+      if (this.role === "LEADER") {
+        this.scheduleHeartbeatTimer(ctx);
+      } else {
+        this.scheduleElectionTimer(ctx);
+      }
+    }
+
+    ctx.emitTrace({
+      type: "RAFT_CONFIG_UPDATED",
+      componentId: this.id,
+      causalParentEventId: ctx.currentEventId,
+      details: {
+        clusterId: this.clusterId,
+        branchId: this.branchId,
+        readConsistency: this.readConsistency,
+        heartbeatIntervalMs: nextHbMs,
+        electionTimeoutMinMs: nextMinMs,
+        electionTimeoutMaxMs: nextMaxMs,
+        diskFlushLatencyMs: nextDiskMs
+      }
+    });
   }
 
   public getRole(): RaftRole {
@@ -619,6 +715,11 @@ export class RaftNodeComponent implements SimulationComponent {
       committedEntriesCount: this.committedEntriesCount,
       appliedEntriesCount: this.appliedEntriesCount,
       appliedClientOpsCount: this.appliedClientOpsCount,
+      readConsistency: this.readConsistency,
+      heartbeatIntervalUs: this.heartbeatIntervalUs,
+      electionTimeoutMinUs: this.electionTimeoutMinUs,
+      electionTimeoutMaxUs: this.electionTimeoutMaxUs,
+      diskFlushLatencyUs: this.diskFlushLatencyUs,
       localClock: this.localClock.snapshot(),
       diskModel: this.diskModel.snapshot(),
       ...(this.pendingCommandRestoreIds.size > 0
@@ -736,6 +837,21 @@ export class RaftNodeComponent implements SimulationComponent {
     this.committedEntriesCount = s.committedEntriesCount ?? 0;
     this.appliedEntriesCount = s.appliedEntriesCount ?? 0;
     this.appliedClientOpsCount = s.appliedClientOpsCount ?? 0;
+    if (s.readConsistency === "READ_AS_LOG_ENTRY" || s.readConsistency === "STALE_LOCAL_READ") {
+      this.readConsistency = s.readConsistency;
+    }
+    if (typeof s.heartbeatIntervalUs === "number" && Number.isSafeInteger(s.heartbeatIntervalUs) && s.heartbeatIntervalUs > 0) {
+      this.heartbeatIntervalUs = s.heartbeatIntervalUs;
+    }
+    if (typeof s.electionTimeoutMinUs === "number" && Number.isSafeInteger(s.electionTimeoutMinUs) && s.electionTimeoutMinUs > 0) {
+      this.electionTimeoutMinUs = s.electionTimeoutMinUs;
+    }
+    if (typeof s.electionTimeoutMaxUs === "number" && Number.isSafeInteger(s.electionTimeoutMaxUs) && s.electionTimeoutMaxUs > 0) {
+      this.electionTimeoutMaxUs = s.electionTimeoutMaxUs;
+    }
+    if (typeof s.diskFlushLatencyUs === "number" && Number.isSafeInteger(s.diskFlushLatencyUs) && s.diskFlushLatencyUs >= 0) {
+      this.diskFlushLatencyUs = s.diskFlushLatencyUs;
+    }
 
     this.pendingCommandRestoreIds.clear();
     for (const id of s.pendingCommandRestoreIds ?? []) {
@@ -761,7 +877,7 @@ export class RaftNodeComponent implements SimulationComponent {
     this.electionTargetLocalUs = targetLocalUs;
     this.electionTimerEventId = ctx.schedule({
       timestampUs: resolved.canonicalUs,
-      priority: EventPriority.LIFECYCLE_HEALTHCHECK,
+      priority: EventPriority.COMPONENT_WORK,
       kind: RAFT_ELECTION_TIMEOUT_EVENT,
       targetComponentId: this.id,
       causalParentEventId: ctx.currentEventId
@@ -814,7 +930,7 @@ export class RaftNodeComponent implements SimulationComponent {
       if (item.timerId === "raft-election") {
         this.electionTimerEventId = ctx.schedule({
           timestampUs: fireAt,
-          priority: EventPriority.LIFECYCLE_HEALTHCHECK,
+          priority: EventPriority.COMPONENT_WORK,
           kind: RAFT_ELECTION_TIMEOUT_EVENT,
           targetComponentId: this.id,
           causalParentEventId: ctx.currentEventId
@@ -2839,4 +2955,83 @@ export class RaftNodeComponent implements SimulationComponent {
       this.pendingPersistQueue.length
     );
   }
+}
+
+/**
+ * Aggregates read-only consensus protocol metrics and invariant verification coverage deterministically.
+ */
+export function extractConsensusSummaryView(
+  nodes: Iterable<RaftNodeComponent>,
+  invariantMonitor?: RaftInvariantMonitor
+): ConsensusSummaryView {
+  const clusters = new Set<string>();
+  let nodeCount = 0;
+  let maxTermObserved = 0;
+  let electionsStarted = 0;
+  let electionWins = 0;
+  let leaderCountCurrent = 0;
+  let maxCommitIndex = 0;
+  let maxLastApplied = 0;
+  let clientWritesAdmitted = 0;
+  let clientLoggedReadsAdmitted = 0;
+  let staleLocalReadsServed = 0;
+  let nonLeaderRejections = 0;
+  let diskAbortedClientOps = 0;
+  let committedEntriesTotal = 0;
+  let appliedClientOpsTotal = 0;
+  let staleRpcsIgnored = 0;
+  let stalePersistencesIgnored = 0;
+  let diskIoErrors = 0;
+
+  for (const node of nodes) {
+    nodeCount += 1;
+    clusters.add(node.getClusterId());
+    const t = node.getTelemetry();
+    const extra = t.extra ?? {};
+    const term = typeof extra.currentTerm === "number" ? extra.currentTerm : 0;
+    maxTermObserved = Math.max(maxTermObserved, term);
+    if (extra.role === "LEADER" && t.availability === "HEALTHY") {
+      leaderCountCurrent += 1;
+    }
+    maxCommitIndex = Math.max(maxCommitIndex, typeof extra.commitIndex === "number" ? extra.commitIndex : 0);
+    maxLastApplied = Math.max(maxLastApplied, typeof extra.lastApplied === "number" ? extra.lastApplied : 0);
+    electionsStarted += typeof extra.electionsStarted === "number" ? extra.electionsStarted : 0;
+    electionWins += typeof extra.electionWins === "number" ? extra.electionWins : 0;
+    clientWritesAdmitted += typeof extra.clientWritesAdmitted === "number" ? extra.clientWritesAdmitted : 0;
+    clientLoggedReadsAdmitted +=
+      typeof extra.clientLoggedReadsAdmitted === "number" ? extra.clientLoggedReadsAdmitted : 0;
+    staleLocalReadsServed += typeof extra.staleLocalReadsServed === "number" ? extra.staleLocalReadsServed : 0;
+    nonLeaderRejections += typeof extra.nonLeaderRejections === "number" ? extra.nonLeaderRejections : 0;
+    diskAbortedClientOps += typeof extra.diskAbortedClientOps === "number" ? extra.diskAbortedClientOps : 0;
+    committedEntriesTotal += typeof extra.committedEntriesCount === "number" ? extra.committedEntriesCount : 0;
+    appliedClientOpsTotal += typeof extra.appliedClientOpsCount === "number" ? extra.appliedClientOpsCount : 0;
+    staleRpcsIgnored += typeof extra.staleRpcsIgnored === "number" ? extra.staleRpcsIgnored : 0;
+    stalePersistencesIgnored +=
+      typeof extra.stalePersistencesIgnored === "number" ? extra.stalePersistencesIgnored : 0;
+    diskIoErrors += typeof extra.diskIoErrors === "number" ? extra.diskIoErrors : 0;
+  }
+
+  const report = invariantMonitor?.getReport();
+  return {
+    clusterCount: clusters.size,
+    nodeCount,
+    maxTermObserved,
+    electionsStarted,
+    electionWins,
+    leaderCountCurrent,
+    maxCommitIndex,
+    maxLastApplied,
+    clientWritesAdmitted,
+    clientLoggedReadsAdmitted,
+    staleLocalReadsServed,
+    nonLeaderRejections,
+    diskAbortedClientOps,
+    committedEntriesTotal,
+    appliedClientOpsTotal,
+    staleRpcsIgnored,
+    stalePersistencesIgnored,
+    diskIoErrors,
+    invariantViolationsTotal: report?.totalViolations ?? 0,
+    anyIncompleteEvidence: report?.anyIncompleteEvidence ?? false
+  };
 }

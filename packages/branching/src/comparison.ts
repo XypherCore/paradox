@@ -6,7 +6,13 @@ import {
   type RunStatus,
   type SimTimeUs
 } from "@paradox/core";
-import type { ComponentMetricSummary, MetricsSnapshot, TimeSeriesPoint } from "@paradox/metrics";
+import type {
+  ComponentMetricSummary,
+  ConsensusSummaryView,
+  MetricsSnapshot,
+  ResilienceSummaryView,
+  TimeSeriesPoint
+} from "@paradox/metrics";
 import type { ReplicationConsistencySummary } from "@paradox/protocols";
 import {
   hydrateExperiment,
@@ -23,12 +29,12 @@ import {
 import type { BranchManager } from "./branch-manager.js";
 import type { CheckpointManager } from "./checkpoint-manager.js";
 import {
+  extractConsensusStats,
   extractReplicationStats,
   extractResilienceStats,
   verifyAndRestoreSnapshotV2,
   type ExtractedReplicationStats
 } from "./snapshot-v2.js";
-import type { ResilienceSummaryView } from "@paradox/metrics";
 import type { TraceLineageStore } from "./trace-lineage.js";
 import type {
   BranchMutationRecord,
@@ -136,7 +142,9 @@ export interface BranchComparisonWarning {
     | "LATENCY_SAMPLE_TRUNCATED"
     | "TRACE_TRUNCATED"
     | "NON_PRODUCTION_ESTIMATE"
-    | "PRNG_PATH_DIVERGENCE";
+    | "PRNG_PATH_DIVERGENCE"
+    | "CONSENSUS_EVIDENCE_INCOMPLETE"
+    | "CONSENSUS_INVARIANT_VIOLATION";
   readonly severity: "info" | "warning";
   readonly message: string;
 }
@@ -190,6 +198,30 @@ export interface BranchResilienceComparison {
   };
 }
 
+export interface BranchConsensusComparison {
+  readonly branchA: ConsensusSummaryView | null;
+  readonly branchB: ConsensusSummaryView | null;
+  readonly deltas: {
+    readonly maxTermObservedDelta: number | null;
+    readonly electionsStartedDelta: number | null;
+    readonly electionWinsDelta: number | null;
+    readonly leaderCountCurrentDelta: number | null;
+    readonly maxCommitIndexDelta: number | null;
+    readonly maxLastAppliedDelta: number | null;
+    readonly clientWritesAdmittedDelta: number | null;
+    readonly clientLoggedReadsAdmittedDelta: number | null;
+    readonly staleLocalReadsServedDelta: number | null;
+    readonly nonLeaderRejectionsDelta: number | null;
+    readonly diskAbortedClientOpsDelta: number | null;
+    readonly committedEntriesTotalDelta: number | null;
+    readonly appliedClientOpsTotalDelta: number | null;
+    readonly staleRpcsIgnoredDelta: number | null;
+    readonly stalePersistencesIgnoredDelta: number | null;
+    readonly diskIoErrorsDelta: number | null;
+    readonly invariantViolationsTotalDelta: number | null;
+  };
+}
+
 export interface BranchComparisonReport {
   readonly experimentId: string;
   readonly windowMode: ComparisonObservationWindow;
@@ -221,6 +253,7 @@ export interface BranchComparisonReport {
   };
   readonly replication?: BranchReplicationComparison;
   readonly resilience?: BranchResilienceComparison;
+  readonly consensus?: BranchConsensusComparison;
   readonly timeSeriesOverlay: readonly ComparisonTimeSeriesPoint[];
   readonly firstDivergence: TraceDivergenceSummary | null;
   readonly firstOperationalDivergence: TraceDivergenceSummary | null;
@@ -259,6 +292,7 @@ interface ResolvedBranchTerminal {
   readonly metrics: MetricsSnapshot;
   readonly replicationStats?: ExtractedReplicationStats | undefined;
   readonly resilienceSummary?: ResilienceSummaryView | undefined;
+  readonly consensusSummary?: ConsensusSummaryView | undefined;
   readonly liveSim?: HydratedSimulation;
 }
 
@@ -414,6 +448,7 @@ function resolveBranchTerminal(
       metrics: deepCloneJson(live.metrics.getSummary(endTimeUs)),
       replicationStats: extractReplicationStats(live),
       resilienceSummary: extractResilienceStats(live),
+      consensusSummary: extractConsensusStats(live),
       liveSim: live
     };
   }
@@ -430,6 +465,10 @@ function resolveBranchTerminal(
       branch.outcomeSummary.resilienceSummary !== undefined
         ? deepCloneJson(branch.outcomeSummary.resilienceSummary)
         : undefined;
+    const consensusSummary =
+      branch.outcomeSummary.consensusSummary !== undefined
+        ? deepCloneJson(branch.outcomeSummary.consensusSummary)
+        : undefined;
     return {
       branch,
       status: branch.outcomeSummary.status,
@@ -438,7 +477,8 @@ function resolveBranchTerminal(
       canonicalStateHash: branch.outcomeSummary.canonicalStateHash,
       metrics: deepCloneJson(branch.outcomeSummary.metrics),
       replicationStats,
-      resilienceSummary
+      resilienceSummary,
+      consensusSummary
     };
   }
 
@@ -447,13 +487,16 @@ function resolveBranchTerminal(
     if (head && head.metricsSummary) {
       let replicationStats: ExtractedReplicationStats | undefined;
       let resilienceSummary: ResilienceSummaryView | undefined;
+      let consensusSummary: ConsensusSummaryView | undefined;
       if (
         head.snapshot.effectiveConfig.schemaVersion === "1.1.0" ||
-        head.snapshot.effectiveConfig.schemaVersion === "1.2.0"
+        head.snapshot.effectiveConfig.schemaVersion === "1.2.0" ||
+        head.snapshot.effectiveConfig.schemaVersion === "1.3.0"
       ) {
         const restored = verifyAndRestoreSnapshotV2(head.snapshot, hydrateOptions);
         replicationStats = extractReplicationStats(restored);
         resilienceSummary = extractResilienceStats(restored);
+        consensusSummary = extractConsensusStats(restored);
       }
       return {
         branch,
@@ -463,7 +506,8 @@ function resolveBranchTerminal(
         canonicalStateHash: head.canonicalStateHash,
         metrics: deepCloneJson(head.metricsSummary),
         replicationStats,
-        resilienceSummary
+        resilienceSummary,
+        consensusSummary
       };
     }
   }
@@ -932,6 +976,65 @@ function buildResilienceComparison(
   };
 }
 
+function buildConsensusComparison(
+  conA: ConsensusSummaryView | undefined,
+  conB: ConsensusSummaryView | undefined
+): BranchConsensusComparison | undefined {
+  if (!conA && !conB) {
+    return undefined;
+  }
+  return {
+    branchA: conA ?? null,
+    branchB: conB ?? null,
+    deltas: {
+      maxTermObservedDelta: nullableDelta(conA?.maxTermObserved ?? null, conB?.maxTermObserved ?? null),
+      electionsStartedDelta: nullableDelta(conA?.electionsStarted ?? null, conB?.electionsStarted ?? null),
+      electionWinsDelta: nullableDelta(conA?.electionWins ?? null, conB?.electionWins ?? null),
+      leaderCountCurrentDelta: nullableDelta(conA?.leaderCountCurrent ?? null, conB?.leaderCountCurrent ?? null),
+      maxCommitIndexDelta: nullableDelta(conA?.maxCommitIndex ?? null, conB?.maxCommitIndex ?? null),
+      maxLastAppliedDelta: nullableDelta(conA?.maxLastApplied ?? null, conB?.maxLastApplied ?? null),
+      clientWritesAdmittedDelta: nullableDelta(
+        conA?.clientWritesAdmitted ?? null,
+        conB?.clientWritesAdmitted ?? null
+      ),
+      clientLoggedReadsAdmittedDelta: nullableDelta(
+        conA?.clientLoggedReadsAdmitted ?? null,
+        conB?.clientLoggedReadsAdmitted ?? null
+      ),
+      staleLocalReadsServedDelta: nullableDelta(
+        conA?.staleLocalReadsServed ?? null,
+        conB?.staleLocalReadsServed ?? null
+      ),
+      nonLeaderRejectionsDelta: nullableDelta(
+        conA?.nonLeaderRejections ?? null,
+        conB?.nonLeaderRejections ?? null
+      ),
+      diskAbortedClientOpsDelta: nullableDelta(
+        conA?.diskAbortedClientOps ?? null,
+        conB?.diskAbortedClientOps ?? null
+      ),
+      committedEntriesTotalDelta: nullableDelta(
+        conA?.committedEntriesTotal ?? null,
+        conB?.committedEntriesTotal ?? null
+      ),
+      appliedClientOpsTotalDelta: nullableDelta(
+        conA?.appliedClientOpsTotal ?? null,
+        conB?.appliedClientOpsTotal ?? null
+      ),
+      staleRpcsIgnoredDelta: nullableDelta(conA?.staleRpcsIgnored ?? null, conB?.staleRpcsIgnored ?? null),
+      stalePersistencesIgnoredDelta: nullableDelta(
+        conA?.stalePersistencesIgnored ?? null,
+        conB?.stalePersistencesIgnored ?? null
+      ),
+      diskIoErrorsDelta: nullableDelta(conA?.diskIoErrors ?? null, conB?.diskIoErrors ?? null),
+      invariantViolationsTotalDelta: nullableDelta(
+        conA?.invariantViolationsTotal ?? null,
+        conB?.invariantViolationsTotal ?? null
+      )
+    }
+  };
+}
+
 interface PendingHorizonReplayTask {
   readonly slot: "A" | "B";
   readonly terminal: ResolvedBranchTerminal;
@@ -947,6 +1050,7 @@ interface PendingHorizonReplayTask {
     readonly metrics: MetricsSnapshot;
     readonly replicationStats?: ExtractedReplicationStats | undefined;
     readonly resilienceSummary?: ResilienceSummaryView | undefined;
+    readonly consensusSummary?: ConsensusSummaryView | undefined;
     readonly rawTrace: RawBranchTraceInput;
   };
 }
@@ -1079,6 +1183,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       metrics: deepCloneJson(replaySim.metrics.getSummary(horizonUs)),
       replicationStats: extractReplicationStats(replaySim),
       resilienceSummary: extractResilienceStats(replaySim),
+      consensusSummary: extractConsensusStats(replaySim),
       rawTrace: {
         events: merged,
         forkBoundaries: input.branchManager.getForkBoundariesForBranch(task.terminal.branch.branchId),
@@ -1320,6 +1425,28 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       taskA ? taskA.result?.resilienceSummary : termA.resilienceSummary,
       taskB ? taskB.result?.resilienceSummary : termB.resilienceSummary
     );
+    const consensus = buildConsensusComparison(
+      taskA ? taskA.result?.consensusSummary : termA.consensusSummary,
+      taskB ? taskB.result?.consensusSummary : termB.consensusSummary
+    );
+    if (consensus?.branchA?.anyIncompleteEvidence || consensus?.branchB?.anyIncompleteEvidence) {
+      warnings.push({
+        code: "CONSENSUS_EVIDENCE_INCOMPLETE",
+        severity: "warning",
+        message:
+          "Consensus invariant verification ledger has truncated or incomplete historical evidence on at least one branch."
+      });
+    }
+    if (
+      (consensus?.branchA?.invariantViolationsTotal ?? 0) > 0 ||
+      (consensus?.branchB?.invariantViolationsTotal ?? 0) > 0
+    ) {
+      warnings.push({
+        code: "CONSENSUS_INVARIANT_VIOLATION",
+        severity: "warning",
+        message: `Consensus invariant violation(s) recorded (${String(consensus?.branchA?.invariantViolationsTotal ?? 0)} vs ${String(consensus?.branchB?.invariantViolationsTotal ?? 0)}).`
+      });
+    }
 
     const maxOverlayMs = windowMode === "SHARED_HORIZON" ? usToMs(commonHorizonUs) : undefined;
     return {
@@ -1353,6 +1480,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       },
       ...(replication !== undefined ? { replication } : {}),
       ...(resilience !== undefined ? { resilience } : {}),
+      ...(consensus !== undefined ? { consensus } : {}),
       timeSeriesOverlay: buildTimeSeriesOverlay(snapA.timeSeries, snapB.timeSeries, maxOverlayMs),
       firstDivergence,
       firstOperationalDivergence,

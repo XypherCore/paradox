@@ -41,6 +41,7 @@ import {
 import {
   NODE_DELIVERY_EVENT_KIND,
   cloneAndValidateEnvelope,
+  selectConsensusRedirectPeer,
   sendOverLink,
   type LinkDirectory,
   type MessageKind,
@@ -66,6 +67,8 @@ export interface ApplicationServerOptions {
   readonly downstreamTimeoutMs?: number | undefined;
   readonly downstreamWriteTargetId?: string | undefined;
   readonly downstreamReadTargets?: readonly string[] | undefined;
+  readonly downstreamConsensusTargets?: readonly string[] | undefined;
+  readonly raftReadConsistency?: "READ_AS_LOG_ENTRY" | "STALE_LOCAL_READ" | undefined;
   readonly readRoutingPolicy?: AppReadRoutingPolicy | undefined;
   readonly rateLimiter?: TokenBucketConfig | undefined;
   readonly downstreamCircuitBreaker?: CircuitBreakerConfig | undefined;
@@ -92,6 +95,8 @@ interface ActiveWorkerSlot {
   prevDownstreamBackoffUs?: number | undefined;
   downstreamIdempotencyKey?: string | undefined;
   downstreamDeadlineUs?: SimTimeUs | undefined;
+  lastDownstreamTargetId?: string | undefined;
+  consensusRedirectCount?: number | undefined;
 }
 
 interface AppServerSerializedSnapshot {
@@ -100,6 +105,8 @@ interface AppServerSerializedSnapshot {
   activeSlots: ActiveWorkerSlot[];
   queue: NetworkEnvelope[];
   readRrCursor?: number;
+  activeConsensusLeaderHint?: string | null;
+  consensusCursor?: number;
   attachIdempotencyKey?: boolean;
   downstreamQueueTarget?: boolean;
   rateLimiter?: TokenBucketSnapshot<NetworkEnvelope>;
@@ -160,7 +167,11 @@ export class ApplicationServerComponent implements SimulationComponent {
   private downstreamTimeoutUs: number | undefined;
   private downstreamWriteTargetId: string | undefined;
   private downstreamReadTargets: string[];
+  private readonly downstreamConsensusTargets: string[];
+  private readonly raftReadConsistency: "READ_AS_LOG_ENTRY" | "STALE_LOCAL_READ" | undefined;
   private readRoutingPolicy: AppReadRoutingPolicy;
+  private activeConsensusLeaderHint: string | null = null;
+  private consensusCursor = 0;
   private readonly links: LinkDirectory;
   private readonly metricsSink: SimulationMetricsSink | undefined;
   private readonly resilienceMonitor: ResilienceMonitor | undefined;
@@ -197,6 +208,8 @@ export class ApplicationServerComponent implements SimulationComponent {
       options.downstreamTimeoutMs !== undefined ? msToUs(options.downstreamTimeoutMs) : undefined;
     this.downstreamWriteTargetId = options.downstreamWriteTargetId;
     this.downstreamReadTargets = options.downstreamReadTargets ? [...options.downstreamReadTargets] : [];
+    this.downstreamConsensusTargets = options.downstreamConsensusTargets ? [...options.downstreamConsensusTargets] : [];
+    this.raftReadConsistency = options.raftReadConsistency;
     this.readRoutingPolicy = options.readRoutingPolicy ?? "PRIMARY_ONLY";
     this.links = options.links;
     this.metricsSink = options.metricsSink;
@@ -369,6 +382,10 @@ export class ApplicationServerComponent implements SimulationComponent {
     if (this.downstreamWriteTargetId !== undefined || this.downstreamReadTargets.length > 0) {
       snap.readRrCursor = this.readRrCursor;
     }
+    if (this.downstreamConsensusTargets.length > 0) {
+      snap.activeConsensusLeaderHint = this.activeConsensusLeaderHint;
+      snap.consensusCursor = this.consensusCursor;
+    }
     if (this.rateLimiter) {
       snap.rateLimiter = this.rateLimiter.snapshot();
       snap.rateDrainEventId = this.rateDrainEventId;
@@ -451,6 +468,14 @@ export class ApplicationServerComponent implements SimulationComponent {
     this.availability = s.availability;
     this.generation = s.generation as number;
     this.readRrCursor = s.readRrCursor ?? 0;
+    this.activeConsensusLeaderHint =
+      typeof s.activeConsensusLeaderHint === "string" || s.activeConsensusLeaderHint === null
+        ? s.activeConsensusLeaderHint
+        : null;
+    this.consensusCursor =
+      typeof s.consensusCursor === "number" && Number.isSafeInteger(s.consensusCursor) && s.consensusCursor >= 0
+        ? s.consensusCursor
+        : 0;
     this.activeSlots.clear();
     for (const [k, v] of nextSlots) {
       this.activeSlots.set(k, v);
@@ -933,6 +958,13 @@ export class ApplicationServerComponent implements SimulationComponent {
           resolvedTargetId !== this.downstreamWriteTargetId &&
           this.downstreamReadTargets.includes(resolvedTargetId)
         );
+      slot.lastDownstreamTargetId = resolvedTargetId;
+      const forwardPayload =
+        slot.envelope.protocolPayload !== undefined
+          ? deepCloneJson(slot.envelope.protocolPayload)
+          : slot.envelope.operation === "READ" && this.raftReadConsistency !== undefined
+            ? { readConsistency: this.raftReadConsistency }
+            : undefined;
       sendOverLink(ctx, this.links, {
         messageId: ctx.nextEntityId("msg"),
         kind: isQueueTarget ? "MQ_ENQUEUE" : "DB_REQUEST",
@@ -943,6 +975,7 @@ export class ApplicationServerComponent implements SimulationComponent {
         replyToNodeId: this.id,
         correlationTag: outgoingTag,
         ...(slot.envelope.meta !== undefined ? { meta: deepCloneJson(slot.envelope.meta) } : {}),
+        ...(forwardPayload !== undefined ? { protocolPayload: forwardPayload } : {}),
         causalParentEventId: event.eventId
       });
       return;
@@ -1083,6 +1116,7 @@ export class ApplicationServerComponent implements SimulationComponent {
           }
         : baseMeta;
 
+    slot.lastDownstreamTargetId = targetNodeId;
     const isQueueAttemptTarget =
       this.downstreamQueueTarget &&
       !(
@@ -1091,6 +1125,12 @@ export class ApplicationServerComponent implements SimulationComponent {
         targetNodeId !== this.downstreamWriteTargetId &&
         this.downstreamReadTargets.includes(targetNodeId)
       );
+    const forwardPayload =
+      slot.envelope.protocolPayload !== undefined
+        ? deepCloneJson(slot.envelope.protocolPayload)
+        : slot.envelope.operation === "READ" && this.raftReadConsistency !== undefined
+          ? { readConsistency: this.raftReadConsistency }
+          : undefined;
     sendOverLink(ctx, this.links, {
       messageId: ctx.nextEntityId("msg"),
       kind: isQueueAttemptTarget ? "MQ_ENQUEUE" : "DB_REQUEST",
@@ -1101,6 +1141,7 @@ export class ApplicationServerComponent implements SimulationComponent {
       replyToNodeId: this.id,
       correlationTag: attemptTag,
       ...(sendMeta !== undefined ? { meta: sendMeta } : {}),
+      ...(forwardPayload !== undefined ? { protocolPayload: forwardPayload } : {}),
       causalParentEventId: causalEventId
     });
   }
@@ -1245,7 +1286,7 @@ export class ApplicationServerComponent implements SimulationComponent {
       return;
     }
     slot.downstreamRetryTimerId = null;
-    const targetNodeId = this.selectDownstreamTarget(slot.envelope);
+    const targetNodeId = this.selectDownstreamTarget(slot.envelope, true, slot.lastDownstreamTargetId);
     if (!targetNodeId) {
       this.finishAndReleaseSlot(slot, false, "NO_DOWNSTREAM_TARGET", undefined, event.eventId, ctx);
       return;
@@ -1253,7 +1294,76 @@ export class ApplicationServerComponent implements SimulationComponent {
     this.dispatchDownstreamAttempt(slot, targetNodeId, event.eventId, ctx);
   }
 
-  private selectDownstreamTarget(envelope: NetworkEnvelope): string | undefined {
+  private selectDownstreamTarget(
+    envelope: NetworkEnvelope,
+    advanceConsensus = false,
+    previousConsensusTarget?: string
+  ): string | undefined {
+    if (this.downstreamConsensusTargets.length > 0 && envelope.operation !== "READ") {
+      if (advanceConsensus) {
+        this.activeConsensusLeaderHint = null;
+        const picked = selectConsensusRedirectPeer({
+          ownerId: this.id,
+          peers: this.downstreamConsensusTargets,
+          previousTargetId: previousConsensusTarget,
+          leaderHint: undefined,
+          cursor: this.consensusCursor,
+          links: this.links
+        });
+        this.consensusCursor = picked.nextCursor;
+        return picked.targetId;
+      }
+      if (
+        this.activeConsensusLeaderHint !== null &&
+        this.downstreamConsensusTargets.includes(this.activeConsensusLeaderHint) &&
+        this.links.getLinkId(this.id, this.activeConsensusLeaderHint) !== undefined
+      ) {
+        return this.activeConsensusLeaderHint;
+      }
+      if (
+        this.downstreamTargetId !== undefined &&
+        this.downstreamConsensusTargets.includes(this.downstreamTargetId) &&
+        this.links.getLinkId(this.id, this.downstreamTargetId) !== undefined
+      ) {
+        return this.downstreamTargetId;
+      }
+      const fallback = this.downstreamConsensusTargets[this.consensusCursor % this.downstreamConsensusTargets.length];
+      this.consensusCursor = (this.consensusCursor + 1) % this.downstreamConsensusTargets.length;
+      return fallback;
+    }
+    if (
+      this.downstreamConsensusTargets.length > 0 &&
+      envelope.operation === "READ" &&
+      this.downstreamWriteTargetId === undefined &&
+      this.downstreamReadTargets.length === 0
+    ) {
+      if (this.raftReadConsistency === "STALE_LOCAL_READ") {
+        const target = this.downstreamConsensusTargets[this.consensusCursor % this.downstreamConsensusTargets.length];
+        this.consensusCursor = (this.consensusCursor + 1) % this.downstreamConsensusTargets.length;
+        return target;
+      }
+      if (advanceConsensus) {
+        this.activeConsensusLeaderHint = null;
+        const picked = selectConsensusRedirectPeer({
+          ownerId: this.id,
+          peers: this.downstreamConsensusTargets,
+          previousTargetId: previousConsensusTarget,
+          leaderHint: undefined,
+          cursor: this.consensusCursor,
+          links: this.links
+        });
+        this.consensusCursor = picked.nextCursor;
+        return picked.targetId;
+      }
+      if (
+        this.activeConsensusLeaderHint !== null &&
+        this.downstreamConsensusTargets.includes(this.activeConsensusLeaderHint) &&
+        this.links.getLinkId(this.id, this.activeConsensusLeaderHint) !== undefined
+      ) {
+        return this.activeConsensusLeaderHint;
+      }
+      return this.downstreamTargetId ?? this.downstreamConsensusTargets[0];
+    }
     const writeTarget = this.downstreamWriteTargetId ?? this.downstreamTargetId;
     if (this.downstreamWriteTargetId === undefined && this.downstreamReadTargets.length === 0) {
       return this.downstreamTargetId;
@@ -1334,6 +1444,102 @@ export class ApplicationServerComponent implements SimulationComponent {
         });
         return;
       }
+    }
+
+    if (slot.downstreamTimeoutId !== undefined) {
+      ctx.cancel(slot.downstreamTimeoutId);
+      slot.downstreamTimeoutId = undefined;
+    }
+
+    if (
+      !(envelope.ok ?? false) &&
+      envelope.failureReason === "REJECTED_NOT_LEADER" &&
+      this.downstreamConsensusTargets.length > 0 &&
+      (slot.consensusRedirectCount ?? 0) < Math.max(1, this.downstreamConsensusTargets.length)
+    ) {
+      const picked = selectConsensusRedirectPeer({
+        ownerId: this.id,
+        peers: this.downstreamConsensusTargets,
+        previousTargetId: slot.lastDownstreamTargetId ?? envelope.sourceNodeId,
+        leaderHint: envelope.protocolPayload?.leaderIdHint,
+        cursor: this.consensusCursor,
+        links: this.links
+      });
+      this.consensusCursor = picked.nextCursor;
+      if (picked.targetId !== undefined) {
+        const prevTarget = slot.lastDownstreamTargetId ?? envelope.sourceNodeId;
+        this.activeConsensusLeaderHint = picked.targetId;
+        slot.lastDownstreamTargetId = picked.targetId;
+        slot.consensusRedirectCount = (slot.consensusRedirectCount ?? 0) + 1;
+
+        ctx.emitTrace({
+          type: "RAFT_APP_REDIRECTED",
+          componentId: this.id,
+          requestId: slot.requestId,
+          messageId: envelope.messageId,
+          causalParentEventId: event.causalParentEventId,
+          details: {
+            fromTarget: prevTarget,
+            toTarget: picked.targetId,
+            leaderIdHint:
+              typeof envelope.protocolPayload?.leaderIdHint === "string"
+                ? envelope.protocolPayload.leaderIdHint
+                : null,
+            redirectAttempt: slot.consensusRedirectCount
+          }
+        });
+
+        const baseMeta = slot.envelope.meta ? deepCloneJson(slot.envelope.meta) : undefined;
+        const sendMeta: ReplicationEnvelopeMeta | undefined =
+          slot.downstreamIdempotencyKey !== undefined
+            ? {
+                ...(baseMeta ?? { key: "k1", value: slot.requestId }),
+                idempotencyKey: slot.downstreamIdempotencyKey
+              }
+            : baseMeta;
+        const forwardPayload =
+          slot.envelope.protocolPayload !== undefined
+            ? deepCloneJson(slot.envelope.protocolPayload)
+            : slot.envelope.operation === "READ" && this.raftReadConsistency !== undefined
+              ? { readConsistency: this.raftReadConsistency }
+              : undefined;
+
+        if (this.downstreamTimeoutUs !== undefined && ctx.virtualTimeUs + this.downstreamTimeoutUs <= MAX_VIRTUAL_TIME_US) {
+          const perAttemptTimeoutUs = this.validatedDownstreamRetryPolicy?.perAttemptTimeoutUs ?? this.downstreamTimeoutUs;
+          slot.downstreamTimeoutId = ctx.schedule({
+            timestampUs: addSimTimeUs(ctx.virtualTimeUs, perAttemptTimeoutUs),
+            priority: EventPriority.COMPONENT_WORK,
+            kind: APP_DOWNSTREAM_TIMEOUT_EVENT,
+            targetComponentId: this.id,
+            causalParentEventId: event.eventId,
+            payload: {
+              requestId: slot.requestId,
+              generation: slot.generation,
+              ...(slot.downstreamAttempt !== undefined ? { attemptNumber: slot.downstreamAttempt } : {}),
+              ...(slot.slotKey !== undefined ? { slotKey: slot.slotKey } : {})
+            }
+          });
+        }
+
+        sendOverLink(ctx, this.links, {
+          messageId: ctx.nextEntityId("msg"),
+          kind: "DB_REQUEST",
+          requestId: slot.requestId,
+          operation: slot.envelope.operation,
+          sourceNodeId: this.id,
+          targetNodeId: picked.targetId,
+          replyToNodeId: this.id,
+          correlationTag: slot.activeDownstreamTag ?? rawTag,
+          ...(sendMeta !== undefined ? { meta: sendMeta } : {}),
+          ...(forwardPayload !== undefined ? { protocolPayload: forwardPayload } : {}),
+          causalParentEventId: event.eventId
+        });
+        return;
+      }
+    }
+
+    if (this.hasDownstreamResilience() && daIdx >= 0) {
+      const probeGen = slot.downstreamProbeGenerations?.[rawTag];
       if (probeGen !== undefined) {
         this.recordDownstreamBreakerOutcome(
           envelope.ok === true,
@@ -1344,11 +1550,6 @@ export class ApplicationServerComponent implements SimulationComponent {
           ctx
         );
       }
-    }
-
-    if (slot.downstreamTimeoutId !== undefined) {
-      ctx.cancel(slot.downstreamTimeoutId);
-      slot.downstreamTimeoutId = undefined;
     }
     slot.activeDownstreamTag = null;
 

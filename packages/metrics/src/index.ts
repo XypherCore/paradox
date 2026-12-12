@@ -2,6 +2,7 @@ export { MetricsCollector, type MetricsCollectorOptions } from "./metrics-collec
 export {
   METRIC_DEFINITIONS,
   type ComponentMetricSummary,
+  type ConsensusSummaryView,
   type FailureReason,
   type LatencySummary,
   type MetricDefinition,

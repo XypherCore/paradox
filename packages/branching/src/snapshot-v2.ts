@@ -8,7 +8,15 @@ import {
   deepCloneJson,
   sha256Hex
 } from "@paradox/core";
-import { ReplicatedPrimaryComponent, type ReplicationConsistencySummary } from "@paradox/protocols";
+import type { ConsensusSummaryView } from "@paradox/metrics";
+import {
+  CONSENSUS_INVARIANT_MONITOR_ID,
+  RAFT_RESOURCE_CEILINGS,
+  RaftNodeComponent,
+  ReplicatedPrimaryComponent,
+  extractConsensusSummaryView,
+  type ReplicationConsistencySummary
+} from "@paradox/protocols";
 import {
   EXPERIMENT_SCHEMA_VERSIONS,
   hydrateExperiment,
@@ -109,6 +117,25 @@ export function captureSnapshotV2(input: CaptureSnapshotV2Input): CapturedSnapsh
   };
 
   const serialized = canonicalStringify(fullSnapshot);
+  const consensusStateEntries: Record<string, unknown> = {};
+  let hasConsensusComponentState = false;
+  for (const [compId, state] of Object.entries(kernelSnapshot.componentsState)) {
+    const node = input.sim.nodes.get(compId);
+    if (node instanceof RaftNodeComponent || compId === CONSENSUS_INVARIANT_MONITOR_ID) {
+      consensusStateEntries[compId] = state;
+      hasConsensusComponentState = true;
+    }
+  }
+  if (hasConsensusComponentState) {
+    const consensusBytes = utf8ByteLength(canonicalStringify(consensusStateEntries));
+    if (consensusBytes > RAFT_RESOURCE_CEILINGS.maxConsensusSnapshotBytes) {
+      throw new ParadoxError(
+        "RESOURCE_LIMIT_EXCEEDED",
+        `Consensus snapshot state size (${String(consensusBytes)} B) exceeds maxConsensusSnapshotBytes (${String(RAFT_RESOURCE_CEILINGS.maxConsensusSnapshotBytes)} B)`,
+        { consensusBytes, limit: RAFT_RESOURCE_CEILINGS.maxConsensusSnapshotBytes }
+      );
+    }
+  }
   const byteSize = utf8ByteLength(serialized);
   const hardLimit = input.maxSnapshotBytes ?? BRANCHING_LIMITS.maxSnapshotJsonBytes;
   if (byteSize > hardLimit) {
@@ -231,4 +258,17 @@ export function extractResilienceStats(
     return undefined;
   }
   return deepCloneJson(sim.resilienceMonitor.getSummary());
+}
+
+export function extractConsensusStats(sim: HydratedSimulation): ConsensusSummaryView | undefined {
+  if (!sim.consensusMonitor) {
+    return undefined;
+  }
+  const raftNodes: RaftNodeComponent[] = [];
+  for (const node of sim.nodes.values()) {
+    if (node instanceof RaftNodeComponent) {
+      raftNodes.push(node);
+    }
+  }
+  return deepCloneJson(extractConsensusSummaryView(raftNodes, sim.consensusMonitor));
 }

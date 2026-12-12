@@ -334,3 +334,42 @@ export function sendOverLink(
   }
   comp.transmit(envelope, ctx);
 }
+
+/**
+ * Selects the next reachable Raft peer without global oracle access, using only
+ * explicitly configured peer identities, optional leaderIdHint from prior replies, and registered links.
+ */
+export function selectConsensusRedirectPeer(input: {
+  readonly ownerId: string;
+  readonly peers: readonly string[];
+  readonly previousTargetId: string | undefined;
+  readonly leaderHint: unknown;
+  readonly cursor: number;
+  readonly links: LinkDirectory;
+}): { readonly targetId: string | undefined; readonly nextCursor: number } {
+  const { ownerId, peers, previousTargetId, leaderHint, cursor, links } = input;
+  if (
+    typeof leaderHint === "string" &&
+    leaderHint !== previousTargetId &&
+    peers.includes(leaderHint) &&
+    links.getLinkId(ownerId, leaderHint) !== undefined
+  ) {
+    return { targetId: leaderHint, nextCursor: cursor };
+  }
+  const len = peers.length;
+  for (let step = 0; step < len; step++) {
+    const idx = (cursor + step) % len;
+    const candidate = peers[idx]!;
+    if (candidate !== previousTargetId && links.getLinkId(ownerId, candidate) !== undefined) {
+      return { targetId: candidate, nextCursor: (idx + 1) % len };
+    }
+  }
+  if (
+    previousTargetId &&
+    peers.includes(previousTargetId) &&
+    links.getLinkId(ownerId, previousTargetId) !== undefined
+  ) {
+    return { targetId: previousTargetId, nextCursor: cursor };
+  }
+  return { targetId: undefined, nextCursor: cursor };
+}

@@ -1,4 +1,4 @@
-import { ParadoxError, deepCloneJson, type SimTimeUs } from "@paradox/core";
+import { ParadoxError, assertSafeJsonStructure, deepCloneJson, type SimTimeUs, type SimulationComponent } from "@paradox/core";
 import {
   RAFT_RESOURCE_CEILINGS,
   computeSafeFollowerCommitIndex,
@@ -7,6 +7,8 @@ import {
   type RaftInvariantViolation,
   type RaftLogEntry
 } from "./raft-types.js";
+
+export const CONSENSUS_INVARIANT_MONITOR_ID = "__paradox_consensus_monitor__" as const;
 
 export interface CommittedEntryRecord {
   readonly index: number;
@@ -214,7 +216,10 @@ function entriesEqual(a: RaftLogEntry, b: RaftLogEntry): boolean {
  * matchedThrough follower commitment safety, durability boundaries, and checkpoint evidence continuity.
  * Scoped strictly per (clusterId, branchId) and decoupled from RaftNodeComponent internals.
  */
-export class RaftInvariantMonitor {
+export class RaftInvariantMonitor implements SimulationComponent {
+  public readonly id = CONSENSUS_INVARIANT_MONITOR_ID;
+  public readonly kind = "consensus_monitor";
+
   private readonly maxHistoryEntries: number;
   private readonly maxViolationsPerLedger: number;
   private totalObservations = 0;
@@ -249,6 +254,14 @@ export class RaftInvariantMonitor {
 
     this.maxHistoryEntries = requestedHistory;
     this.maxViolationsPerLedger = requestedViolations;
+  }
+
+  public init(): void {
+    // Passive system monitor receives synchronous observations from RaftNodeComponent
+  }
+
+  public onEvent(): void {
+    // Passive system monitor does not consume scheduled events
   }
 
   /**
@@ -604,6 +617,7 @@ export class RaftInvariantMonitor {
   }
 
   public restore(rawSnapshot: unknown): void {
+    assertSafeJsonStructure(rawSnapshot);
     if (
       typeof rawSnapshot !== "object" ||
       rawSnapshot === null ||

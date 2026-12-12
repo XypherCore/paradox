@@ -1,4 +1,5 @@
 import { ParadoxError, canonicalStringify, sha256Hex, type SimTimeUs } from "@paradox/core";
+import type { ConsensusSummaryView } from "@paradox/metrics";
 
 export type RaftRole = "FOLLOWER" | "CANDIDATE" | "LEADER";
 
@@ -98,8 +99,107 @@ export const RAFT_RESOURCE_CEILINGS = {
   defaultMaxInvariantHistoryEntries: 5_000,
   hardMaxInvariantHistoryEntries: 10_000,
   maxViolationsRetainedPerLedger: 1_000,
-  maxConsensusSnapshotBytes: 2_097_152
+  maxConsensusSnapshotBytes: 2_097_152,
+  maxAggregateLogEntries: 35_000,
+  maxAggregatePendingAppendRpcs: 1_500,
+  maxAggregatePendingPersistOps: 256,
+  maxConsensusClusters: 4
 } as const;
+
+export interface ConsensusClusterBudgetInput {
+  readonly clusterId: string;
+  readonly nodeCount: number;
+  readonly maxLogEntries?: number | undefined;
+  readonly maxPendingAppendEntriesPerPeer?: number | undefined;
+  readonly maxPendingPersistenceOpsPerNode?: number | undefined;
+}
+
+export interface AggregateConsensusBudgetAssessment {
+  readonly withinBudget: boolean;
+  readonly totalMaxLogEntries: number;
+  readonly totalMaxPendingAppendRpcs: number;
+  readonly totalMaxPendingPersistOps: number;
+  readonly violations: readonly string[];
+}
+
+/**
+ * Evaluates aggregate schema-level memory/resource budgets across all Raft clusters so
+ * multi-node or multi-cluster configurations cannot combine per-node ceilings into OOM snapshots (UQ-023, Correction #9).
+ */
+export function assessAggregateConsensusBudget(
+  nodes: readonly {
+    readonly clusterId: string;
+    readonly peerCount: number;
+    readonly maxLogEntries: number;
+    readonly maxPendingAppendEntriesPerPeer: number;
+    readonly maxPendingPersistenceOpsPerNode: number;
+  }[]
+): AggregateConsensusBudgetAssessment {
+  const violations: string[] = [];
+  const clusters = new Set<string>();
+  let totalMaxLogEntries = 0;
+  let totalMaxPendingAppendRpcs = 0;
+  let totalMaxPendingPersistOps = 0;
+
+  for (const n of nodes) {
+    clusters.add(n.clusterId);
+    totalMaxLogEntries += n.maxLogEntries;
+    totalMaxPendingAppendRpcs += n.peerCount * n.maxPendingAppendEntriesPerPeer;
+    totalMaxPendingPersistOps += n.maxPendingPersistenceOpsPerNode;
+  }
+
+  if (clusters.size > RAFT_RESOURCE_CEILINGS.maxConsensusClusters) {
+    violations.push(
+      `Consensus cluster count (${String(clusters.size)}) exceeds limit (${String(RAFT_RESOURCE_CEILINGS.maxConsensusClusters)})`
+    );
+  }
+  if (totalMaxLogEntries > RAFT_RESOURCE_CEILINGS.maxAggregateLogEntries) {
+    violations.push(
+      `Aggregate Raft maxLogEntries (${String(totalMaxLogEntries)}) exceeds limit (${String(RAFT_RESOURCE_CEILINGS.maxAggregateLogEntries)})`
+    );
+  }
+  if (totalMaxPendingAppendRpcs > RAFT_RESOURCE_CEILINGS.maxAggregatePendingAppendRpcs) {
+    violations.push(
+      `Aggregate pending AppendEntries RPC slots (${String(totalMaxPendingAppendRpcs)}) exceed limit (${String(RAFT_RESOURCE_CEILINGS.maxAggregatePendingAppendRpcs)})`
+    );
+  }
+  if (totalMaxPendingPersistOps > RAFT_RESOURCE_CEILINGS.maxAggregatePendingPersistOps) {
+    violations.push(
+      `Aggregate pending persistence ops (${String(totalMaxPendingPersistOps)}) exceed limit (${String(RAFT_RESOURCE_CEILINGS.maxAggregatePendingPersistOps)})`
+    );
+  }
+
+  return {
+    withinBudget: violations.length === 0,
+    totalMaxLogEntries,
+    totalMaxPendingAppendRpcs,
+    totalMaxPendingPersistOps,
+    violations
+  };
+}
+
+/**
+ * Throws deterministic RESOURCE_LIMIT_EXCEEDED if aggregate consensus allocations exceed safety ceilings.
+ */
+export function assertAggregateConsensusBudget(
+  nodes: readonly {
+    readonly clusterId: string;
+    readonly peerCount: number;
+    readonly maxLogEntries: number;
+    readonly maxPendingAppendEntriesPerPeer: number;
+    readonly maxPendingPersistenceOpsPerNode: number;
+  }[]
+): AggregateConsensusBudgetAssessment {
+  const assessment = assessAggregateConsensusBudget(nodes);
+  if (!assessment.withinBudget) {
+    throw new ParadoxError("RESOURCE_LIMIT_EXCEEDED", assessment.violations.join("; "), {
+      assessment
+    });
+  }
+  return assessment;
+}
+
+export type { ConsensusSummaryView };
 
 export interface ConsensusConfigValidationInput {
   readonly clusterId: string;
