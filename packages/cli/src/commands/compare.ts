@@ -8,7 +8,8 @@ import {
   type IndependentExperimentComparisonReport,
   type SdkBranchComparisonReport,
   type SdkBranchMutation,
-  type SdkComparisonWindowMode
+  type SdkComparisonWindowMode,
+  type SdkRunStatus
 } from "@paradox/sdk";
 import {
   ASSERTION_FLAG_SPECS,
@@ -105,6 +106,13 @@ function extractMutationsArray(rawText: string): readonly SdkBranchMutation[] {
     "INVALID_ARGUMENT",
     "--mutations JSON must be an array of BranchMutation objects or { mutations: [...] }"
   );
+}
+
+function exitCodeForComparedBranchStatus(status: SdkRunStatus): ExitCode {
+  if (status === "PAUSED" || status === "IDLE") {
+    return EXIT_CODES.SUCCESS;
+  }
+  return exitCodeForRunStatus(status);
 }
 
 function emitCompareResultAndComputeExitCode(options: {
@@ -553,8 +561,8 @@ export async function runCompareCommand(argv: readonly string[], io: CliIoStream
       baseText: formatBranchCompareText(report),
       statusExitCodes: [
         forkExitCode,
-        exitCodeForRunStatus(report.branchA.status),
-        exitCodeForRunStatus(report.branchB.status)
+        exitCodeForComparedBranchStatus(report.branchA.status),
+        exitCodeForComparedBranchStatus(report.branchB.status)
       ],
       loadedAssertions: loadedCompareAssertions,
       outPath,

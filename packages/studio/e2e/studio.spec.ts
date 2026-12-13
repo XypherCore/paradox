@@ -1,6 +1,12 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { LAB_HEALTHY_THREE_TIER, LAB_RESIL_DISK_FAILURE_DURABILITY } from "@paradox/labs";
 import { hydrateExperiment } from "@paradox/schema";
+
+const CLI_BIN_PATH = resolve(process.cwd(), "packages/cli/dist/bin.js");
 
 declare global {
   interface Window {
@@ -1811,5 +1817,235 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
     await savedLab29.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(savedLab29).toHaveCount(0);
     expect(consoleErrors).toEqual([]);
+  });
+
+  test("round-trips WorkspaceBundleV2 between Chromium Studio UI, CLI/SDK, and IndexedDB v3 without weakening CSP or destroying incompatible rows", async ({
+    page
+  }) => {
+    const outboundRequests: string[] = [];
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    const workDir = mkdtempSync(join(tmpdir(), "paradox-e2e-cli-interop-"));
+
+    page.on("request", (request) => {
+      const url = request.url();
+      if (
+        !url.startsWith("http://127.0.0.1:4173/") &&
+        !url.startsWith("blob:") &&
+        !url.startsWith("data:")
+      ) {
+        outboundRequests.push(url);
+      }
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    try {
+      await page.goto("/");
+
+      // 1. Step default Lab 01, capture checkpoint, fork counterfactual branch in Studio, run to completion, and save to IDB v3
+      for (let i = 0; i < 4; i++) {
+        await page.getByRole("button", { name: "Step", exact: true }).click();
+      }
+      await page.getByTestId("capture-checkpoint-btn").click();
+      await page.getByRole("tab", { name: /Branches/i }).click();
+      await page
+        .getByTestId("checkpoints-list")
+        .locator("li.item-card")
+        .first()
+        .getByRole("button", { name: "Fork & Mutate", exact: true })
+        .click();
+      await page.locator("#fork-branch-name-input").fill("Studio InterOp Fork");
+      await page.locator("#mut-cap-concurrency").fill("10");
+      await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
+      await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
+
+      await page.locator("#playback-speed-select").selectOption("MAX");
+      await page.getByRole("button", { name: "Resume", exact: true }).click();
+      await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+        "data-run-status",
+        "COMPLETED_BY_CONDITION",
+        { timeout: 20_000 }
+      );
+      const studioForkHash = await page.getByTestId("worker-status-pill").getAttribute("data-canonical-hash");
+      expect(studioForkHash).toMatch(/^[0-9a-f]{64}$/);
+
+      // Persist compatible Studio workspace to IndexedDB v3
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+
+      // 2. Download Studio-exported WorkspaceBundleV2 (.workspace.v2.json)
+      await page.getByRole("button", { name: "Import / Export" }).click();
+      await page.getByTestId("export-format-select").selectOption("workspace-v2");
+      await expect(page.getByRole("region", { name: "Exported experiment JSON" })).toContainText(
+        '"bundleVersion": "2.0.0"',
+        { timeout: 10_000 }
+      );
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        page.getByRole("button", { name: "Download .workspace.v2.json" }).click()
+      ]);
+      const downloadedPath = await download.path();
+      expect(downloadedPath).toBeTruthy();
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+
+      const studioBundlePath = join(workDir, "studio-export.workspace.v2.json");
+      const studioBundleRaw = readFileSync(downloadedPath, "utf8");
+      writeFileSync(studioBundlePath, studioBundleRaw, "utf8");
+      const studioBundle = JSON.parse(studioBundleRaw) as {
+        readonly branches: readonly {
+          readonly branchId: string;
+          readonly name: string;
+          readonly parentBranchId: string | null;
+          readonly forkCheckpointId: string | null;
+          readonly forkAfterSeq: number;
+          readonly ancestorTraceSegmentIds: readonly string[];
+        }[];
+        readonly checkpoints: readonly {
+          readonly checkpointId: string;
+          readonly branchId: string;
+          readonly snapshot: { readonly engineVersion: string; readonly [k: string]: unknown };
+          readonly [k: string]: unknown;
+        }[];
+        readonly [k: string]: unknown;
+      };
+
+      const studioForkBranch = studioBundle.branches.find((b) => b.name === "Studio InterOp Fork");
+      expect(studioForkBranch).toBeTruthy();
+      expect(studioForkBranch!.parentBranchId).toBe("trunk");
+      expect(studioForkBranch!.forkCheckpointId).toBeTruthy();
+
+      // 3. Validate & replay Studio bundle via CLI/SDK and assert canonical hash parity with Chromium Worker
+      const cliValidate = spawnSync(
+        process.execPath,
+        [CLI_BIN_PATH, "validate", studioBundlePath, "--kind", "bundle", "--strict", "--json", "--quiet"],
+        { encoding: "utf8" }
+      );
+      expect(cliValidate.status).toBe(0);
+
+      const cliReplay = spawnSync(
+        process.execPath,
+        [
+          CLI_BIN_PATH,
+          "replay",
+          studioBundlePath,
+          "--branch",
+          studioForkBranch!.branchId,
+          "--verify-hash",
+          studioForkHash!,
+          "--json",
+          "--quiet"
+        ],
+        { encoding: "utf8" }
+      );
+      expect(cliReplay.status).toBe(0);
+      const cliReplayJson = JSON.parse(cliReplay.stdout) as { canonicalStateHash: string };
+      expect(cliReplayJson.canonicalStateHash).toBe(studioForkHash);
+
+      // 4. Fork another branch via CLI/SDK (--fork-from) & export bundle back for Studio upload
+      const mutationsPath = join(workDir, "cli-mutations.json");
+      const cliOutBundlePath = join(workDir, "cli-to-studio.workspace.v2.json");
+      writeFileSync(
+        mutationsPath,
+        JSON.stringify([{ kind: "UPDATE_NODE_CAPACITY", targetId: "app-2", maxConcurrency: 2 }]),
+        "utf8"
+      );
+      const cliCompareFork = spawnSync(
+        process.execPath,
+        [
+          CLI_BIN_PATH,
+          "compare",
+          studioBundlePath,
+          "--fork-from",
+          studioForkBranch!.forkCheckpointId!,
+          "--mutations",
+          mutationsPath,
+          "--name",
+          "CLI To Studio Fork",
+          "--bundle-out",
+          cliOutBundlePath,
+          "--json",
+          "--quiet"
+        ],
+        { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }
+      );
+      expect(cliCompareFork.status, cliCompareFork.stderr).toBe(0);
+      const cliCompareJson = JSON.parse(cliCompareFork.stdout) as {
+        readonly lcaCheckpointId: string | null;
+        readonly branchB: { readonly branchId: string; readonly canonicalStateHash: string };
+      };
+      expect(cliCompareJson.lcaCheckpointId).toBe(studioForkBranch!.forkCheckpointId);
+      expect(cliCompareJson.branchB.canonicalStateHash).toMatch(/^[0-9a-f]{64}$/);
+
+      // 5. Reject incompatible v0.5.0 bundle in Studio UI & verify saved IDB v3 workspace stays preserved
+      const incompatBundlePath = join(workDir, "incompatible-v050.workspace.v2.json");
+      writeFileSync(
+        incompatBundlePath,
+        JSON.stringify({
+          ...studioBundle,
+          checkpoints: studioBundle.checkpoints.map((c) => ({
+            ...c,
+            snapshot: { ...c.snapshot, engineVersion: "0.5.0" }
+          }))
+        }),
+        "utf8"
+      );
+
+      await page.getByRole("button", { name: "Import / Export" }).click();
+      await page.locator("#import-json-file").setInputFiles(incompatBundlePath);
+      await page.getByRole("button", { name: "Validate & Load Experiment" }).click();
+      await expect(page.getByRole("alert")).toContainText(/INCOMPATIBLE_SNAPSHOT_VERSION|SNAPSHOT_INTEGRITY_FAILED/);
+
+      // 6. Upload valid CLI-exported WorkspaceBundleV2 into Studio UI and run restored CLI branch in Chromium Worker
+      await page.locator("#import-json-file").setInputFiles(cliOutBundlePath);
+      await expect(page.getByTestId("uploaded-bundle-status")).toBeVisible();
+      await page.getByRole("button", { name: "Validate & Load Experiment" }).click();
+
+      await page.getByRole("tab", { name: /Branches/i }).click();
+      await expect(page.getByTestId("branches-list").getByText("CLI To Studio Fork")).toBeVisible();
+      await expect(page.getByTestId("branches-list").getByText("Studio InterOp Fork")).toBeVisible();
+
+      await page
+        .getByTestId("branches-list")
+        .locator("li.item-card", { hasText: "CLI To Studio Fork" })
+        .getByRole("button", { name: "Switch", exact: true })
+        .click();
+      await expect(page.getByTestId("active-branch-pill")).toHaveText("CLI To Studio Fork");
+
+      await page.locator("#playback-speed-select").selectOption("MAX");
+      const currentStatus = await page.getByTestId("worker-status-pill").getAttribute("data-run-status");
+      if (currentStatus !== "COMPLETED_BY_CONDITION") {
+        await page.getByRole("button", { name: "Resume", exact: true }).click();
+      }
+      await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+        "data-run-status",
+        "COMPLETED_BY_CONDITION",
+        { timeout: 20_000 }
+      );
+      await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
+        "data-canonical-hash",
+        cliCompareJson.branchB.canonicalStateHash
+      );
+
+      // Reload & confirm compatible IndexedDB v3 save was NOT destroyed by incompatible import attempt
+      await page.reload();
+      await page.getByRole("tab", { name: /Catalog & Labs/i }).click();
+      const savedCard = page
+        .locator("section", { hasText: "Local Saved (IndexedDB)" })
+        .locator("li.item-card", { hasText: "01 — Healthy 3-Tier Baseline" });
+      await expect(savedCard).toBeVisible();
+      await savedCard.getByRole("button", { name: "Delete", exact: true }).click();
+
+      const cspViolations = await page.evaluate(() => window.__paradoxCspViolations ?? []);
+      expect(cspViolations).toEqual([]);
+      expect(outboundRequests).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
   });
 });

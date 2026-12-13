@@ -90,23 +90,40 @@ export async function runValidateCommand(argv: readonly string[], io: CliIoStrea
   }
 
   let report: SdkExperimentValidationReport | SdkWorkspaceBundleValidationReport;
+  let jsonOutputPayload: unknown;
   let passed: boolean;
   if (resolvedKind === "bundle") {
     const bundleReport = parseWorkspaceBundleJson(rawText);
     report = bundleReport;
     const hasWarnings = bundleReport.issues.some((i) => i.severity === "warning");
     passed = bundleReport.valid && (!strict || !hasWarnings);
+    jsonOutputPayload = {
+      valid: bundleReport.valid,
+      kind: "bundle",
+      ...(bundleReport.bundle
+        ? {
+            bundleVersion: bundleReport.bundle.bundleVersion,
+            schemaVersion: bundleReport.bundle.baseExperiment.schemaVersion,
+            experimentId: bundleReport.bundle.baseExperiment.metadata.id,
+            branchCount: bundleReport.bundle.branches.length,
+            checkpointCount: bundleReport.bundle.checkpoints.length,
+            traceSegmentCount: bundleReport.bundle.traceSegments.length
+          }
+        : {}),
+      issues: bundleReport.issues
+    };
   } else {
     const expReport = parseExperimentJson(rawText, SDK_BYTE_LIMITS.maxExperimentJsonBytes);
     report = expReport;
     const hasWarnings =
       expReport.issues.some((i) => i.severity === "warning") || Boolean(expReport.requiresUpgradeWarning);
     passed = expReport.valid && expReport.compatible && (!strict || !hasWarnings);
+    jsonOutputPayload = expReport;
   }
 
   writePrimaryOutput({
     formattedText:
-      format === "json" ? formatJson(report) : formatValidationText(resolvedKind, report),
+      format === "json" ? formatJson(jsonOutputPayload) : formatValidationText(resolvedKind, report),
     outPath,
     format,
     quiet,
