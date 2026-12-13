@@ -40,12 +40,14 @@ export function mapParadoxErrorCode(rawCode: string, message?: string): ParadoxS
     case "INVALID_JSON_STRUCTURE":
       return "INVALID_EXPERIMENT";
     case "INVALID_BRANCH_MUTATION":
+    case "PAST_MUTATION_REJECTED":
       return "INVALID_ARGUMENT";
     case "INCOMPATIBLE_SNAPSHOT_VERSION":
       return "INCOMPATIBLE_SNAPSHOT";
     case "SNAPSHOT_INTEGRITY_FAILED":
       return "SNAPSHOT_INTEGRITY_FAILED";
     case "RESOURCE_LIMIT_EXCEEDED":
+    case "CHECKPOINT_LIMIT_EXCEEDED":
       return "RESOURCE_LIMIT_EXCEEDED";
     case "ZERO_TIME_CYCLE_LIMIT_EXCEEDED":
       return "ZERO_TIME_CYCLE_LIMIT_EXCEEDED";

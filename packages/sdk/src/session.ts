@@ -291,6 +291,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
   >();
 
   #activeAsyncOperation: "RUN" | "COMPARE" | null = null;
+  #activeBranchModified = true;
   #disposed = false;
   #disposeRequested = false;
   #lastRunTelemetry: { readonly wallDurationMs: number; readonly slicesExecuted: number } = {
@@ -404,6 +405,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
     }
 
     const { engine } = sim;
+    this.#activeBranchModified = true;
     let stepsExecuted = 0;
     try {
       if (engine.getRunStatus() === "IDLE") {
@@ -458,6 +460,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
     const nowMs = resolveHostNowMs(options.nowMs);
     const runStartMs = nowMs();
     const { engine } = sim;
+    this.#activeBranchModified = true;
     this.#lastTerminalDiagnostic = undefined;
 
     if (options.signal?.aborted) {
@@ -520,9 +523,17 @@ class EncapsulatedSimulationSession implements SimulationSession {
             }
           } catch (cbErr) {
             const failErr = engine.markFailedInternal(cbErr);
-            this.#lastTerminalDiagnostic = errorToSdkDiagnostic(failErr);
+            const sdkErr = new ParadoxSdkError("INTERNAL_ERROR", failErr.message, {
+              causeCode:
+                cbErr instanceof ParadoxSdkError
+                  ? cbErr.code
+                  : cbErr instanceof Error
+                    ? cbErr.name
+                    : failErr.code
+            });
+            this.#lastTerminalDiagnostic = errorToSdkDiagnostic(sdkErr);
             this.#syncBranchProgressSafe();
-            throw normalizeToSdkError(failErr, "INTERNAL_ERROR");
+            throw sdkErr;
           }
         }
       }
@@ -571,6 +582,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
     const { engine } = sim;
 
     this.#activeAsyncOperation = "RUN";
+    this.#activeBranchModified = true;
     this.#disposeRequested = false;
     this.#lastTerminalDiagnostic = undefined;
 
@@ -643,9 +655,17 @@ class EncapsulatedSimulationSession implements SimulationSession {
               throw new ParadoxSdkError("CANCELLED", "Session disposed during execution");
             }
             const failErr = engine.markFailedInternal(cbErr);
-            this.#lastTerminalDiagnostic = errorToSdkDiagnostic(failErr);
+            const sdkErr = new ParadoxSdkError("INTERNAL_ERROR", failErr.message, {
+              causeCode:
+                cbErr instanceof ParadoxSdkError
+                  ? cbErr.code
+                  : cbErr instanceof Error
+                    ? cbErr.name
+                    : failErr.code
+            });
+            this.#lastTerminalDiagnostic = errorToSdkDiagnostic(sdkErr);
             this.#syncBranchProgressSafe();
-            throw normalizeToSdkError(failErr, "INTERNAL_ERROR");
+            throw sdkErr;
           }
           if (this.#disposeRequested) {
             this.#finalizeDisposed();
@@ -679,9 +699,17 @@ class EncapsulatedSimulationSession implements SimulationSession {
             throw new ParadoxSdkError("CANCELLED", "Session disposed during execution");
           }
           const failErr = engine.markFailedInternal(schedErr);
-          this.#lastTerminalDiagnostic = errorToSdkDiagnostic(failErr);
+          const sdkErr = new ParadoxSdkError("INTERNAL_ERROR", failErr.message, {
+            causeCode:
+              schedErr instanceof ParadoxSdkError
+                ? schedErr.code
+                : schedErr instanceof Error
+                  ? schedErr.name
+                  : failErr.code
+          });
+          this.#lastTerminalDiagnostic = errorToSdkDiagnostic(sdkErr);
           this.#syncBranchProgressSafe();
-          throw normalizeToSdkError(failErr, "INTERNAL_ERROR");
+          throw sdkErr;
         }
 
         if (this.#disposeRequested) {
@@ -744,6 +772,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
     }
 
     try {
+      this.#activeBranchModified = true;
       if (engine.getRunStatus() === "IDLE") {
         engine.initialize();
       }
@@ -789,6 +818,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
     const effective = this.#activeEffectiveConfig!;
 
     try {
+      this.#activeBranchModified = true;
       if (sim.engine.getRunStatus() === "RUNNING") {
         sim.engine.pause();
       }
@@ -817,6 +847,9 @@ class EncapsulatedSimulationSession implements SimulationSession {
     if (typeof checkpointId !== "string" || checkpointId.length === 0) {
       throw new ParadoxSdkError("INVALID_ARGUMENT", "checkpointId must be a non-empty string");
     }
+    if (!this.#checkpointManager!.getCheckpoint(checkpointId)) {
+      throw new ParadoxSdkError("INVALID_ARGUMENT", `Checkpoint "${checkpointId}" not found`);
+    }
     try {
       const { checkpoint, sim } = this.#checkpointManager!.restoreCheckpoint(
         checkpointId,
@@ -828,6 +861,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
       this.#hydrated = sim;
       this.#activeEffectiveConfig = deepCloneJson(sim.experiment);
       this.#activeBranchId = checkpoint.branchId;
+      this.#activeBranchModified = true;
       this.#branchLatestSnapshots.delete(checkpoint.branchId);
       this.#lastAutoTimeUs = sim.engine.getVirtualTimeUs();
       this.#lastAutoEvents = sim.engine.getEventsProcessed();
@@ -896,9 +930,17 @@ class EncapsulatedSimulationSession implements SimulationSession {
       throw new ParadoxSdkError("INVALID_ARGUMENT", "forkBranch input must be an object");
     }
     assertSafeJsonStructure(input);
+    if (typeof input.fromCheckpointId !== "string" || !this.#checkpointManager!.getCheckpoint(input.fromCheckpointId)) {
+      throw new ParadoxSdkError(
+        "INVALID_ARGUMENT",
+        `Parent checkpoint "${String(input.fromCheckpointId)}" not found`
+      );
+    }
 
     try {
-      this.#saveOutgoingBranchState();
+      if (this.#activeBranchModified) {
+        this.#saveOutgoingBranchState();
+      }
       const clonedMutations = input.mutations ? deepCloneJson(input.mutations) : [];
       const forked = this.#branchManager!.forkBranch({
         parentCheckpointId: input.fromCheckpointId,
@@ -910,6 +952,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
       this.#hydrated = forked.sim;
       this.#activeEffectiveConfig = deepCloneJson(forked.baseCheckpoint.snapshot.effectiveConfig);
       this.#activeBranchId = forked.branch.branchId;
+      this.#activeBranchModified = true;
       this.#branchLatestSnapshots.delete(this.#activeBranchId);
       this.#lastAutoTimeUs = forked.sim.engine.getVirtualTimeUs();
       this.#lastAutoEvents = forked.sim.engine.getEventsProcessed();
@@ -929,6 +972,9 @@ class EncapsulatedSimulationSession implements SimulationSession {
     if (typeof branchId !== "string" || branchId.length === 0) {
       throw new ParadoxSdkError("INVALID_ARGUMENT", "branchId must be a non-empty string");
     }
+    if (!this.#branchManager!.getBranch(branchId)) {
+      throw new ParadoxSdkError("INVALID_ARGUMENT", `Branch "${branchId}" not found`);
+    }
     if (branchId === this.#activeBranchId) {
       return;
     }
@@ -936,7 +982,9 @@ class EncapsulatedSimulationSession implements SimulationSession {
       if (sim.engine.getRunStatus() === "RUNNING") {
         sim.engine.pause();
       }
-      this.#saveOutgoingBranchState();
+      if (this.#activeBranchModified) {
+        this.#saveOutgoingBranchState();
+      }
       this.#restoreBranchIntoSession(branchId);
     } catch (err) {
       throw normalizeToSdkError(err);
@@ -981,11 +1029,19 @@ class EncapsulatedSimulationSession implements SimulationSession {
     if (!input || typeof input !== "object") {
       throw new ParadoxSdkError("INVALID_ARGUMENT", "compareBranches input must be an object");
     }
+    if (!this.#branchManager!.getBranch(input.branchIdA)) {
+      throw new ParadoxSdkError("INVALID_ARGUMENT", `Branch "${String(input.branchIdA)}" not found`);
+    }
+    if (!this.#branchManager!.getBranch(input.branchIdB)) {
+      throw new ParadoxSdkError("INVALID_ARGUMENT", `Branch "${String(input.branchIdB)}" not found`);
+    }
     try {
       if (sim.engine.getRunStatus() === "RUNNING") {
         sim.engine.pause();
       }
-      this.#branchManager!.syncBranchProgress(this.#activeBranchId, sim);
+      if (this.#activeBranchModified) {
+        this.#branchManager!.syncBranchProgress(this.#activeBranchId, sim);
+      }
       const hydratedMap = this.#buildHydratedCompareMap(sim);
       const session = createBranchComparisonSession({
         baseExperiment: this.#baseExperiment!,
@@ -1002,7 +1058,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
       if (!res.done || !res.report) {
         throw new ParadoxSdkError("INTERNAL_ERROR", "Synchronous branch comparison failed to complete");
       }
-      return deepCloneJson(res.report) as unknown as SdkBranchComparisonReport;
+      return deepCloneJson(res.report);
     } catch (err) {
       throw normalizeToSdkError(err);
     }
@@ -1013,6 +1069,12 @@ class EncapsulatedSimulationSession implements SimulationSession {
     const sim = this.#requireAlive();
     if (!input || typeof input !== "object") {
       throw new ParadoxSdkError("INVALID_ARGUMENT", "compareBranchesAsync input must be an object");
+    }
+    if (!this.#branchManager!.getBranch(input.branchIdA)) {
+      throw new ParadoxSdkError("INVALID_ARGUMENT", `Branch "${String(input.branchIdA)}" not found`);
+    }
+    if (!this.#branchManager!.getBranch(input.branchIdB)) {
+      throw new ParadoxSdkError("INVALID_ARGUMENT", `Branch "${String(input.branchIdB)}" not found`);
     }
     const maxSliceWallMs = input.maxSliceWallMs ?? 8;
     if (!Number.isFinite(maxSliceWallMs) || maxSliceWallMs <= 0) {
@@ -1034,12 +1096,16 @@ class EncapsulatedSimulationSession implements SimulationSession {
 
     try {
       if (input.signal?.aborted) {
-        throw new ParadoxSdkError("CANCELLED", "Branch comparison cancelled prior to start");
+        throw new ParadoxSdkError("CANCELLED", "Branch comparison cancelled prior to start", {
+          causeCode: "ABORTED_USER_CANCEL"
+        });
       }
       if (sim.engine.getRunStatus() === "RUNNING") {
         sim.engine.pause();
       }
-      this.#branchManager!.syncBranchProgress(this.#activeBranchId, sim);
+      if (this.#activeBranchModified) {
+        this.#branchManager!.syncBranchProgress(this.#activeBranchId, sim);
+      }
       const hydratedMap = this.#buildHydratedCompareMap(sim);
       const compSession = createBranchComparisonSession({
         baseExperiment: this.#baseExperiment!,
@@ -1056,16 +1122,21 @@ class EncapsulatedSimulationSession implements SimulationSession {
       while (true) {
         if (this.#disposeRequested) {
           this.#finalizeDisposed();
-          throw new ParadoxSdkError("CANCELLED", "Session disposed during comparison");
+          throw new ParadoxSdkError("CANCELLED", "Session disposed during comparison", {
+            causeCode: "ABORTED_USER_CANCEL"
+          });
         }
         if (input.signal?.aborted) {
-          throw new ParadoxSdkError("CANCELLED", "Branch comparison cancelled by caller signal");
+          throw new ParadoxSdkError("CANCELLED", "Branch comparison cancelled by caller signal", {
+            causeCode: "ABORTED_USER_CANCEL"
+          });
         }
         const elapsed = nowMs() - startMs;
         if (input.maxWallClockMs !== undefined && elapsed >= input.maxWallClockMs) {
           throw new ParadoxSdkError(
             "CANCELLED",
-            `Branch comparison exceeded wall-clock limit (${String(input.maxWallClockMs)} ms)`
+            `Branch comparison exceeded wall-clock limit (${String(input.maxWallClockMs)} ms)`,
+            { causeCode: "ABORTED_SAFETY_TIMEOUT" }
           );
         }
 
@@ -1079,12 +1150,27 @@ class EncapsulatedSimulationSession implements SimulationSession {
           await input.onProgress(stepOut.progressFraction);
           if (this.#disposeRequested) {
             this.#finalizeDisposed();
-            throw new ParadoxSdkError("CANCELLED", "Session disposed during comparison");
+            throw new ParadoxSdkError("CANCELLED", "Session disposed during comparison", {
+              causeCode: "ABORTED_USER_CANCEL"
+            });
+          }
+          if (input.signal?.aborted) {
+            throw new ParadoxSdkError("CANCELLED", "Branch comparison cancelled by caller signal", {
+              causeCode: "ABORTED_USER_CANCEL"
+            });
           }
         }
 
         if (stepOut.done && stepOut.report) {
-          return deepCloneJson(stepOut.report) as unknown as SdkBranchComparisonReport;
+          return deepCloneJson(stepOut.report);
+        }
+
+        if (input.maxWallClockMs !== undefined && nowMs() - startMs >= input.maxWallClockMs) {
+          throw new ParadoxSdkError(
+            "CANCELLED",
+            `Branch comparison exceeded wall-clock limit (${String(input.maxWallClockMs)} ms)`,
+            { causeCode: "ABORTED_SAFETY_TIMEOUT" }
+          );
         }
 
         await scheduler.yieldSlice(input.signal);
@@ -1092,7 +1178,9 @@ class EncapsulatedSimulationSession implements SimulationSession {
     } catch (err) {
       if (this.#disposeRequested && this.#hydrated !== null) {
         this.#finalizeDisposed();
-        throw new ParadoxSdkError("CANCELLED", "Session disposed during comparison");
+        throw new ParadoxSdkError("CANCELLED", "Session disposed during comparison", {
+          causeCode: "ABORTED_USER_CANCEL"
+        });
       }
       throw normalizeToSdkError(err);
     } finally {
@@ -1107,7 +1195,10 @@ class EncapsulatedSimulationSession implements SimulationSession {
     this.#requireNoActiveAsync();
     const sim = this.#requireAlive();
     try {
-      this.#branchManager!.syncBranchProgress(this.#activeBranchId, sim);
+      const branch = this.#branchManager!.getBranch(this.#activeBranchId);
+      if (this.#activeBranchModified || !branch?.outcomeSummary) {
+        this.#branchManager!.syncBranchProgress(this.#activeBranchId, sim);
+      }
       const bundle = this.#branchManager!.exportWorkspaceBundle(this.#baseExperiment!, exportedAtIso);
       return deepCloneJson(bundle);
     } catch (err) {
@@ -1166,8 +1257,13 @@ class EncapsulatedSimulationSession implements SimulationSession {
     try {
       const typedBundle = deepCloneJson(parsed.bundle) as unknown as Parameters<BranchManager["loadWorkspaceBundle"]>[0];
       nextBranchManager.loadWorkspaceBundle(typedBundle);
-      const requestedId = activeBranchId ?? "trunk";
-      const targetBranchId = nextBranchManager.getBranch(requestedId) ? requestedId : "trunk";
+      if (activeBranchId !== undefined && !nextBranchManager.getBranch(activeBranchId)) {
+        throw new ParadoxSdkError(
+          "INVALID_ARGUMENT",
+          `Branch "${activeBranchId}" not found in workspace bundle`
+        );
+      }
+      const targetBranchId = activeBranchId ?? "trunk";
       const targetBranch = nextBranchManager.getBranch(targetBranchId);
       if (!targetBranch) {
         throw new ParadoxSdkError("INVALID_EXPERIMENT", "Workspace bundle contains no valid trunk or target branch");
@@ -1199,6 +1295,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
       this.#baseExperiment = deepCloneJson(typedBundle.baseExperiment);
       this.#activeEffectiveConfig = deepCloneJson(restoredSim.experiment);
       this.#activeBranchId = targetBranchId;
+      this.#activeBranchModified = false;
       this.#hydrated = restoredSim;
       this.#lastAutoTimeUs = restoredSim.engine.getVirtualTimeUs();
       this.#lastAutoEvents = restoredSim.engine.getEventsProcessed();
@@ -1591,13 +1688,18 @@ class EncapsulatedSimulationSession implements SimulationSession {
     this.#hydrated = nextSim;
     this.#activeEffectiveConfig = deepCloneJson(nextSim.experiment);
     this.#activeBranchId = targetBranchId;
+    this.#activeBranchModified = cached !== undefined;
     this.#lastAutoTimeUs = nextSim.engine.getVirtualTimeUs();
     this.#lastAutoEvents = nextSim.engine.getEventsProcessed();
     this.#lastTerminalDiagnostic = undefined;
   }
 
   #buildHydratedCompareMap(activeSim: HydratedSimulation): Map<string, HydratedSimulation> {
-    const map = new Map<string, HydratedSimulation>([[this.#activeBranchId, activeSim]]);
+    const map = new Map<string, HydratedSimulation>();
+    const activeBranch = this.#branchManager?.getBranch(this.#activeBranchId);
+    if (this.#activeBranchModified || !activeBranch?.outcomeSummary) {
+      map.set(this.#activeBranchId, activeSim);
+    }
     for (const [bId, cached] of this.#branchLatestSnapshots.entries()) {
       if (bId !== this.#activeBranchId && !map.has(bId)) {
         map.set(bId, verifyAndRestoreSnapshotV2(cached.snapshot, this.#hydrateOptions()));

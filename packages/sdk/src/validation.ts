@@ -1,5 +1,5 @@
 import { PARADOX_CORE_VERSION, assertSafeJsonStructure, deepCloneJson } from "@paradox/core";
-import { parseAndValidateWorkspaceBundleJson } from "@paradox/branching";
+import { BRANCHING_LIMITS, parseAndValidateWorkspaceBundleJson } from "@paradox/branching";
 import {
   MAX_IMPORT_BYTES,
   assessExperimentEngineCompatibility,
@@ -10,6 +10,7 @@ import {
 } from "@paradox/schema";
 import { normalizeToSdkError } from "./errors.js";
 import type {
+  SdkByteLimits,
   SdkEngineCompatibilityAssessment,
   SdkExperimentDefinitionV1,
   SdkExperimentSchemaVersion,
@@ -18,6 +19,14 @@ import type {
   SdkValidationIssue,
   SdkWorkspaceBundleValidationReport
 } from "./types.js";
+
+export const ENGINE_VERSION = PARADOX_CORE_VERSION;
+
+export const SDK_BYTE_LIMITS: SdkByteLimits = {
+  maxExperimentJsonBytes: MAX_IMPORT_BYTES,
+  maxWorkspaceBundleBytes: BRANCHING_LIMITS.maxWorkspaceBundleBytes,
+  maxArtifactBytes: MAX_IMPORT_BYTES
+};
 
 function mapIssues(
   issues: readonly {

@@ -1,6 +1,13 @@
 export const SDK_VERSION = "0.6.0" as const;
 export const RESULT_FORMAT_VERSION = "1.0.0" as const;
 export const REPRODUCIBILITY_FORMAT_VERSION = "1.0.0" as const;
+export const SUPPORTED_EXPERIMENT_SCHEMA_VERSIONS = ["1.0.0", "1.1.0", "1.2.0", "1.3.0"] as const;
+
+export interface SdkByteLimits {
+  readonly maxExperimentJsonBytes: number;
+  readonly maxWorkspaceBundleBytes: number;
+  readonly maxArtifactBytes: number;
+}
 
 export type SdkExperimentSchemaVersion = "1.0.0" | "1.1.0" | "1.2.0" | "1.3.0";
 
@@ -998,6 +1005,87 @@ export interface SdkExperimentBranch {
   } | undefined;
 }
 
+export interface SdkBranchComparisonEntry {
+  readonly branchId: string;
+  readonly name: string;
+  readonly status: SdkRunStatus;
+  readonly endTimeUs: number;
+  readonly eventsProcessed: number;
+  readonly postForkEvents: number;
+  readonly canonicalStateHash: string;
+  readonly traceDigest: string;
+  readonly traceTruncated: boolean;
+  readonly truncatedCount: number;
+  readonly metrics: SdkMetricsSnapshot & {
+    readonly windowStartUs: number;
+    readonly windowEndUs: number;
+    readonly windowDurationMs: number;
+    readonly postForkCompleted: number;
+    readonly postForkThroughputRps: number;
+    readonly resolvedFailureRate: number;
+    readonly generatedFailureRate: number;
+  };
+  readonly appliedMutations: readonly SdkBranchMutationRecord[];
+}
+
+export interface SdkComponentComparisonDelta {
+  readonly componentId: string;
+  readonly presentInA: boolean;
+  readonly presentInB: boolean;
+  readonly availabilityA: SdkComponentMetricSummary["availability"] | null;
+  readonly availabilityB: SdkComponentMetricSummary["availability"] | null;
+  readonly availabilityPctA: number | null;
+  readonly availabilityPctB: number | null;
+  readonly availabilityPctDelta: number | null;
+  readonly downtimeMsA: number;
+  readonly downtimeMsB: number;
+  readonly downtimeMsDelta: number;
+  readonly utilizationA: number | null;
+  readonly utilizationB: number | null;
+  readonly utilizationDelta: number | null;
+  readonly queueDepthA: number | null;
+  readonly queueDepthB: number | null;
+  readonly queueDepthDelta: number | null;
+}
+
+export interface SdkComparisonTimeSeriesPoint {
+  readonly timeMs: number;
+  readonly completedRpsA: number | null;
+  readonly completedRpsB: number | null;
+  readonly failedRpsA: number | null;
+  readonly failedRpsB: number | null;
+  readonly p95MsA: number | null;
+  readonly p95MsB: number | null;
+  readonly totalQueueDepthA: number | null;
+  readonly totalQueueDepthB: number | null;
+  readonly avgUtilizationA: number | null;
+  readonly avgUtilizationB: number | null;
+  readonly completedA: number | null;
+  readonly completedB: number | null;
+  readonly failedA: number | null;
+  readonly failedB: number | null;
+}
+
+export interface SdkDivergenceEventTuple {
+  readonly traceSeq: number;
+  readonly relativeSeq: number;
+  readonly virtualTimeUs: number;
+  readonly relativeTimeMs: number;
+  readonly type: string;
+  readonly componentId: string;
+  readonly requestId: string | null;
+  readonly failureReason: string | null;
+}
+
+export interface SdkTraceDivergenceSummary {
+  readonly relativeSeq: number;
+  readonly virtualTimeUs: number;
+  readonly relativeTimeMs: number;
+  readonly reason: string;
+  readonly eventA: SdkDivergenceEventTuple | null;
+  readonly eventB: SdkDivergenceEventTuple | null;
+}
+
 export interface SdkBranchComparisonReport {
   readonly experimentId: string;
   readonly windowMode: SdkComparisonWindowMode;
@@ -1010,15 +1098,34 @@ export interface SdkBranchComparisonReport {
     readonly commonHorizonUs: number;
     readonly durationsMatch: boolean;
   };
-  readonly branchA: Readonly<Record<string, unknown>>;
-  readonly branchB: Readonly<Record<string, unknown>>;
-  readonly deltas: Readonly<Record<string, unknown>>;
-  readonly replication?: Readonly<Record<string, unknown>> | undefined;
-  readonly resilience?: Readonly<Record<string, unknown>> | undefined;
-  readonly consensus?: Readonly<Record<string, unknown>> | undefined;
-  readonly timeSeriesOverlay: readonly Readonly<Record<string, unknown>>[];
-  readonly firstDivergence: Readonly<Record<string, unknown>> | null;
-  readonly firstOperationalDivergence: Readonly<Record<string, unknown>> | null;
+  readonly branchA: SdkBranchComparisonEntry;
+  readonly branchB: SdkBranchComparisonEntry;
+  readonly deltas: {
+    readonly generatedRequestsDelta: number;
+    readonly completedRequestsDelta: number;
+    readonly failedRequestsDelta: number;
+    readonly pendingRequestsDelta: number;
+    readonly resolvedFailureRateDelta: number;
+    readonly generatedFailureRateDelta: number;
+    readonly postForkThroughputRpsDelta: number;
+    readonly meanLatencyMsDelta: number | null;
+    readonly p50LatencyMsDelta: number | null;
+    readonly p95LatencyMsDelta: number | null;
+    readonly p99LatencyMsDelta: number | null;
+    readonly componentDeltas: readonly SdkComponentComparisonDelta[];
+    readonly failureReasons: readonly {
+      readonly reason: string;
+      readonly countA: number;
+      readonly countB: number;
+      readonly delta: number;
+    }[];
+  };
+  readonly replication?: object | undefined;
+  readonly resilience?: object | undefined;
+  readonly consensus?: object | undefined;
+  readonly timeSeriesOverlay: readonly SdkComparisonTimeSeriesPoint[];
+  readonly firstDivergence: SdkTraceDivergenceSummary | null;
+  readonly firstOperationalDivergence: SdkTraceDivergenceSummary | null;
   readonly tracesIdenticalPostFork: boolean;
   readonly warnings: readonly {
     readonly code: string;

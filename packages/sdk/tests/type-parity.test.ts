@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type {
   AutoCheckpointPolicy,
+  BranchComparisonEntry,
+  BranchComparisonReport,
   BranchMutation,
   ExperimentBranch,
   ExperimentWorkspaceBundleV2
@@ -23,6 +25,8 @@ import {
   SDK_PACKAGE_INFO,
   SDK_VERSION,
   type SdkAutoCheckpointPolicy,
+  type SdkBranchComparisonEntry,
+  type SdkBranchComparisonReport,
   type SdkBranchMutation,
   type SdkCircuitBreakerConfig,
   type SdkExperimentBranch,
@@ -67,6 +71,8 @@ type SdkTypeParityChecks = [
   AssertExtends<SdkExperimentBranch, ExperimentBranch>,
   AssertExtends<SdkLiveFaultInput, LiveFaultInput>,
   AssertExtends<LiveFaultInput, SdkLiveFaultInput>,
+  AssertExtends<SdkBranchComparisonEntry, BranchComparisonEntry>,
+  AssertExtends<SdkBranchComparisonReport, BranchComparisonReport>,
   AssertExtends<SdkWorkspaceBundleV2, ExperimentWorkspaceBundleV2>
 ];
 

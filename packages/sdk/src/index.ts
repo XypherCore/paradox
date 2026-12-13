@@ -2,6 +2,8 @@ export {
   REPRODUCIBILITY_FORMAT_VERSION,
   RESULT_FORMAT_VERSION,
   SDK_VERSION,
+  SUPPORTED_EXPERIMENT_SCHEMA_VERSIONS,
+  type SdkByteLimits,
   type CooperativeSignal,
   type CooperativeYieldScheduler,
   type IndependentExperimentComparisonReport,
@@ -13,6 +15,7 @@ export {
   type SdkAppServerNode,
   type SdkAutoCheckpointPolicy,
   type SdkBranchAncestryReference,
+  type SdkBranchComparisonEntry,
   type SdkBranchComparisonReport,
   type SdkBranchMutation,
   type SdkBranchMutationRecord,
@@ -21,8 +24,12 @@ export {
   type SdkCircuitBreakerConfig,
   type SdkClientNode,
   type SdkClusterInvariantReport,
+  type SdkComparisonTimeSeriesPoint,
   type SdkComparisonWindowMode,
+  type SdkComponentComparisonDelta,
   type SdkComponentMetricSummary,
+  type SdkDivergenceEventTuple,
+  type SdkTraceDivergenceSummary,
   type SdkConsensusClusterReportView,
   type SdkConsensusElectionEventRecord,
   type SdkConsensusObservedLeaderEntry,
@@ -86,6 +93,8 @@ export {
   normalizeToSdkError
 } from "./errors.js";
 export {
+  ENGINE_VERSION,
+  SDK_BYTE_LIMITS,
   assessEngineCompatibility,
   compareSemverVersions,
   parseExperimentJson,
