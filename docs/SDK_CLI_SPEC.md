@@ -3,15 +3,15 @@
 **Last Updated:** 2026-12-13  
 **Target Release Branch:** `release/v0.6.0` (branched off synchronized `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`)  
 **Engine & Package Baseline:** `0.6.0` (`PARADOX_CORE_VERSION = "0.6.0"`, `PARADOX_SNAPSHOT_FORMAT_VERSION = 2`)  
-**Governing Decisions:** `DEC-031` (`UQ-024`–`UQ-030`), `DEC-032` (`P6.1`), `DEC-033` (`P6.2`) & Mandatory Corrections `#1`–`#9`
+**Governing Decisions:** `DEC-031` (`UQ-024`–`UQ-030`), `DEC-032` (`P6.1`), `DEC-033` (`P6.2`), `DEC-034` (`P6.3`) & Mandatory Corrections `#1`–`#9`
 
 ---
 
 ## 1. Architectural Scope & Decisions (`UQ-024`–`UQ-030`)
 
 1. **Workspace Package Topology (`UQ-024`):** PARADOX now contains all **`13`** workspace packages in an acyclic dependency DAG:
-   - **`@paradox/sdk`** (`packages/sdk`, Layer 6 — **Implemented in `P6.1`**): Environment-neutral ES2022 SDK (`"types": []`, zero `node:*` imports, zero DOM/Worker globals, strict ESLint global-purity rules enforced). Runs identically in Node.js `>=22.12.0` and browser/Web Worker runtimes.
-   - **`@paradox/cli`** (`packages/cli`, Layer 7 — **Implemented in `P6.2`**): Node.js `>=22.12.0` CLI binary (`paradox`, `"types": ["node"]`), consuming the public SDK contract exclusively (`--version`/`-V`, `--help`/`-h`, `labs list`, `labs run`, `validate`, `run`, `replay`, and `compare` modes; `paradox batch` and `--assert` remain staged for `P6.3`). Enforces incremental chunk byte limits during ingestion, pre-flight input/output path collision checks, atomic temp-sibling rename writes, and live `SIGINT`/`SIGTERM` cancellation.
+   - **`@paradox/sdk`** (`packages/sdk`, Layer 6 — **Implemented in `P6.1`, Extended in `P6.3`**): Environment-neutral ES2022 SDK (`"types": []`, zero `node:*` imports, zero DOM/Worker globals, strict ESLint global-purity rules enforced). Runs identically in Node.js `>=22.12.0` and browser/Web Worker runtimes; exports single-run/comparison lifecycle plus `runBatch`/`runBatchAsync`, `evaluateAssertions`/`evaluateCompareAssertions`, and `BATCH_LIMIT_CEILINGS`.
+   - **`@paradox/cli`** (`packages/cli`, Layer 7 — **Implemented in `P6.2`, Extended in `P6.3`**): Node.js `>=22.12.0` CLI binary (`paradox`, `"types": ["node"]`), consuming the public SDK contract exclusively (`--version`/`-V`, `--help`/`-h`, `labs list`, `labs run`, `validate`, `run`, `replay`, `compare`, and `batch`, plus `--assert` / `--fail-on-not-applicable`). Enforces incremental chunk byte limits during ingestion, pre-flight input/output path collision checks, atomic temp-sibling rename writes, relative `EXPERIMENT_FILE` host resolution, and live `SIGINT`/`SIGTERM` cancellation.
    - **Bundled Distribution Candidates:** Staged external distribution targets **`@xyphercore/paradox`** (SDK) and **`@xyphercore/paradox-cli`** (CLI). Source repository manifests remain `"private": true` (`UQ-026`). Public `@xyphercore` npm namespace ownership remains unverified until explicitly provisioned and authorized by the maintainer; zero automatic publishing or registry edits are permitted.
 2. **Engine Version, Snapshot & Schema Compatibility (`UQ-025`):**
    - `PARADOX_CORE_VERSION`, package versions, and `*_PACKAGE_INFO.version` advance cleanly to `"0.6.0"`.
@@ -32,10 +32,10 @@
 - **Ingress Validation & Cloning:** Every caller input (`SdkExperimentDefinitionV1`, `SdkWorkspaceBundleV2`, `SdkLiveFaultInput`, `SdkBranchMutation[]`, `SdkReproducibilityArtifactV1`) runs through `assertSafeJsonStructure` (depth `<= 32`, rejecting `__proto__`/`constructor`/`prototype` and non-finite numbers) and `deepCloneJson` before storage or hydration. Subsequent caller mutations cannot affect an active session.
 - **Egress Immutability:** Accessors (`getEffectiveConfig()`, `getMetrics()`, `getConsensusReport()`, `getReplicationSummary()`, `getResilienceSummary()`, `queryTrace()`, `getCausalChain()`, `getResult()`, `listLabs()`, `getLab()`, `compareBranches()`) return fresh deep-cloned plain JSON/readonly DTO structures.
 - **Self-Contained Declarations & Drift Guard:** `packages/sdk/src/types.ts` defines the standalone public TypeScript surface with **zero references to `@paradox/*` private workspace package names**. External compilation with `typescript@6.0.2` (`strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes: true`, `moduleResolution: "Bundler"`) is verified automatically alongside compile-time structural parity checks (`packages/sdk/tests/type-parity.test.ts`) and isolated `.tgz` packaging verification (`scripts/verify-sdk-dist.mjs`).
-- **Pre-`1.0.0` Stability Classification (`P6.1` Implemented + `P6.2`/`P6.3` Planned):**
-  - `Core Preview (0.6.x)`: `SDK_VERSION`, `RESULT_FORMAT_VERSION`, `REPRODUCIBILITY_FORMAT_VERSION`, `validateExperimentSpec`, `parseExperimentJson`, `parseWorkspaceBundleJson`, `parseSemverString`, `compareSemverVersions`, `assessEngineCompatibility`, `createSimulationSession`, `runExperiment`, `runExperimentAsync`, `reproduceFromArtifact`, `reproduceFromArtifactAsync`, `listLabs`, `getLab`, `runLab`, `runLabAsync`.
+- **Pre-`1.0.0` Stability Classification (`P6.1`–`P6.3` Implemented):**
+  - `Core Preview (0.6.x)`: `SDK_VERSION`, `RESULT_FORMAT_VERSION`, `REPRODUCIBILITY_FORMAT_VERSION`, `BATCH_REPORT_VERSION`, `BATCH_SCHEMA_VERSION`, `validateExperimentSpec`, `parseExperimentJson`, `parseWorkspaceBundleJson`, `parseSemverString`, `compareSemverVersions`, `assessEngineCompatibility`, `createSimulationSession`, `runExperiment`, `runExperimentAsync`, `reproduceFromArtifact`, `reproduceFromArtifactAsync`, `listLabs`, `getLab`, `runLab`, `runLabAsync`.
   - `@beta`: `createExperimentBuilder`, `compareIndependentExperiments`, `compareIndependentExperimentsAsync`.
-  - `@experimental` *(staged for `P6.3`)*: `runBatch`, `evaluateAssertions`, `BatchExperimentSpecV1`, `DeclarativeAssertion`, `AggregateBatchAssertion`.
+  - `@experimental` *(implemented in `P6.3`)*: `BATCH_LIMIT_CEILINGS`, `runBatch`, `runBatchAsync`, `runLabBatch`, `runLabBatchAsync`, `validateBatchSpec`, `parseBatchSpecJson`, `validateAssertions`, `validateCompareAssertions`, `evaluateAssertions`, `evaluateCompareAssertions`, `BatchExperimentSpecV1`, `BatchReportV1`, `DeclarativeAssertion`, `DeclarativeCompareAssertion`, `AggregateBatchAssertion`.
 
 ---
 
@@ -156,9 +156,9 @@ Zero `eval`, zero `new Function`, and zero arbitrary JS/JSONPath expressions. As
 
 ### 7.2 Termination vs Assertion Separation & Precedence
 1. **Strict Separation:** `SdkRunResultV1.termination` ALWAYS reports simulation execution facts (`COMPLETED_BY_CONDITION`, `ABORTED_*`, `FAILED_INTERNAL`) independently of `SdkRunResultV1.assertions`. An aborted run never flips to `COMPLETED` if assertions pass, nor does a failed assertion alter `canonicalStateHash` or `termination.status`.
-2. **Deterministic Outcome Rollup Precedence:** When aggregating multiple assertions across a single run or across `AggregateBatchAssertion` rows:
+2. **Deterministic Outcome Rollup Precedence & Aggregate Checks:** When aggregating multiple assertions across a single run or across `AggregateBatchAssertion` rows:
    **`ERROR` > `FAIL` > `INCONCLUSIVE` > `NOT_APPLICABLE` > `PASS`**.
-   Any summary with rollup !== `"PASS"` sets `assertions.allPassed = false` and fails CI cleanly (`exit 2`, unless pre-empted by exit `5` / `1` / `4` / `3` precedence in §4.2!).
+   Any summary with rollup !== `"PASS"` (or strict `NOT_APPLICABLE` with `failOnNotApplicable !== false`) sets `assertions.allPassed = false` and fails CI cleanly (`exit 2`, unless pre-empted by exit `5` / `1` / `4` / `3` precedence in §4.2!). For `PASS_RATE` aggregate assertions over metric/numeric/status targets, callers MUST supply an explicit `perRunComparator` separate from the `[0..1]` pass-rate `comparator`.
 
 ---
 

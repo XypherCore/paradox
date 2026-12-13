@@ -253,12 +253,14 @@ All implementation phases are organized strictly under their parent **product ve
 1. **Objective:** Scaffold `@paradox/sdk` (Layer 6, `12th` workspace package, `"types": []`), self-contained public DTOs (`RESULT_FORMAT_VERSION = "1.0.0"`, `REPRODUCIBILITY_FORMAT_VERSION = "1.0.0"`), strict SemVer 2.0.0 compatibility parsing, defensive ingress/egress cloning, `ExperimentBuilder`, private-encapsulated `SimulationSession`, single-flight `CooperativeYieldScheduler` async execution & cancellation, `SdkReproducibilityArtifactV1` export/replay, `WorkspaceBundleV2` portability, `compareBranches` vs `compareIndependentExperiments`, lazy `@paradox/sdk/labs` entrypoint, and tracked offline packaging tooling (`scripts/verify-sdk-dist.mjs`).
 2. **Gate Status:** Approved (`P6.2` authorized).
 
-### Phase P6.2 — Headless Runtime & `@paradox/cli` (`Complete — Pending Maintainer Review`)
+### Phase P6.2 — Headless Runtime & `@paradox/cli` (`Complete — Reviewed & Approved`)
 1. **Objective:** Scaffold `@paradox/cli` (Layer 7, `13th` workspace package, `paradox` binary) consuming `@paradox/sdk` exclusively across `--version`/`-V`, `--help`/`-h`, `labs list`, `labs run`, `validate`, `run`, `replay` (`artifact`/`bundle`/`experiment`), and `compare` (`expA`/`expB`, `--branch-a`/`--branch-b`, `--fork-from` + `--mutations`), with `SIGINT`/`SIGTERM` cancellation, `--wall-timeout-ms`, strict `5>1>4>3>2>0` exit precedence, strict JSON `stdout` isolation, streaming chunk byte limits, pre-flight collision guards, atomic writes, and async comparison hardening across `@paradox/sdk`.
 2. **Gate Status:** **STOP after `P6.2`** — await maintainer review before `P6.3`.
 
-### Phase P6.3 — Bounded Batch Execution, Fail-Closed Assertions & Reports (`Planned`)
-1. **Objective:** Implement sequential `runBatch` / `runBatchAsync` with aggregate `BATCH_LIMIT_CEILINGS`, 5-state fail-closed declarative assertions (`PASS`/`FAIL`/`INCONCLUSIVE`/`NOT_APPLICABLE`/`ERROR`), `paradox batch`, and Node/Worker/SDK/CLI canonical parity tests.
+### Phase P6.3 — Bounded Batch Execution, Fail-Closed Assertions & Reports (`Complete — Pending Maintainer Review`)
+1. **Objective:** Implement sequential `runBatch` / `runBatchAsync` with aggregate `BATCH_LIMIT_CEILINGS`, 5-state fail-closed declarative assertions (`PASS`/`FAIL`/`INCONCLUSIVE`/`NOT_APPLICABLE`/`ERROR`), `paradox batch`, `--assert`, and CI gate verification suites.
+2. **Delivered:** `projectExperimentWithMutations` (`@paradox/branching`), `SdkRunResultV1.replicationMaxLagEntries`, zero-`eval` `evaluateAssertions`/`evaluateCompareAssertions`, bounded sequential `runBatch`/`runBatchAsync`/`runLabBatch`/`runLabBatchAsync` (`<= 128` runs, `<= 4` axes, `<= 10M` cumulative events, `<= 1 MiB` batch spec, `<= 16` retained violations/run, `0` retained traces, `8 MiB`/`16 MiB` progressive report cutoffs, separate `perRunComparator` on `PASS_RATE`, telemetry-free `batchDigest`), CLI `--assert`/`--fail-on-not-applicable` + `paradox batch`, [`examples/ci-gate/`](../examples/ci-gate/README.md), and Vitest/subprocess gates.
+3. **Gate Status:** **STOP after `P6.3`** — await maintainer code review before `P6.4`.
 
 ### Phase P6.4 — Bundled Staging, Offline Consumer Tests & Studio Interoperability (`Planned`)
 1. **Objective:** Add Vite/Rolldown SDK bundling (`dist/index.js`, `dist/labs.js`, self-contained `.d.ts`), isolated `.dist-staging/` packaging (`@xyphercore/paradox`, `@xyphercore/paradox-cli`), offline `.tgz` external consumer smoke/type/CLI suites, and `WorkspaceBundleV2` SDK<->Studio round-trip tests.
