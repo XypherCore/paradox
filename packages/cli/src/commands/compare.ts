@@ -2,11 +2,20 @@ import {
   SDK_BYTE_LIMITS,
   compareIndependentExperimentsAsync,
   createSimulationSession,
+  evaluateCompareAssertions,
   parseExperimentJson,
   parseWorkspaceBundleJson,
+  type IndependentExperimentComparisonReport,
+  type SdkBranchComparisonReport,
   type SdkBranchMutation,
   type SdkComparisonWindowMode
 } from "@paradox/sdk";
+import {
+  ASSERTION_FLAG_SPECS,
+  extractAssertionFlags,
+  loadCompareAssertionsFromCli,
+  type LoadedCompareAssertions
+} from "../assertions.js";
 import {
   getBooleanFlag,
   getStringFlag,
@@ -31,6 +40,7 @@ import {
   type ExitCode
 } from "../exit-codes.js";
 import {
+  formatAssertionSummaryText,
   formatBranchCompareText,
   formatCommandHelpText,
   formatDiagnosticLine,
@@ -63,6 +73,7 @@ const COMPARE_FLAG_SPECS: readonly FlagSpec[] = [
   { name: "trace-overflow", kind: "string" },
   { name: "slice-events", kind: "string" },
   { name: "slice-wall-ms", kind: "string" },
+  ...ASSERTION_FLAG_SPECS,
   { name: "bundle-out", kind: "string" },
   { name: "out", kind: "string" },
   { name: "format", kind: "string" },
@@ -96,6 +107,54 @@ function extractMutationsArray(rawText: string): readonly SdkBranchMutation[] {
   );
 }
 
+function emitCompareResultAndComputeExitCode(options: {
+  readonly report: IndependentExperimentComparisonReport | SdkBranchComparisonReport;
+  readonly baseText: string;
+  readonly statusExitCodes: readonly ExitCode[];
+  readonly loadedAssertions?: LoadedCompareAssertions | undefined;
+  readonly outPath?: string | undefined;
+  readonly format: "text" | "json";
+  readonly quiet: boolean;
+  readonly io: CliIoStreams;
+}): ExitCode {
+  const { report, loadedAssertions, format, outPath, quiet, io } = options;
+  const assertionReport = loadedAssertions
+    ? evaluateCompareAssertions(report, loadedAssertions.assertions, {
+        failOnNotApplicable: loadedAssertions.failOnNotApplicable
+      })
+    : undefined;
+
+  if (assertionReport && !assertionReport.allPassed && !quiet) {
+    io.writeStderr(
+      formatDiagnosticLine({
+        ok: false,
+        exitCode: EXIT_CODES.ASSERTION_OR_VERIFICATION_FAILED,
+        code: `ASSERTION_${assertionReport.rollupOutcome}`,
+        category: "VERIFICATION",
+        message: `${String(assertionReport.failCount + assertionReport.inconclusiveCount + assertionReport.errorCount + (assertionReport.failOnNotApplicable ? assertionReport.notApplicableCount : 0))} compare assertion(s) failed under rollup=${assertionReport.rollupOutcome}`
+      })
+    );
+  }
+
+  const payload = assertionReport ? { ...report, assertions: assertionReport } : report;
+  writePrimaryOutput({
+    formattedText:
+      format === "json"
+        ? formatJson(payload)
+        : `${options.baseText}${assertionReport ? formatAssertionSummaryText(assertionReport) : ""}`,
+    outPath,
+    format,
+    quiet,
+    io
+  });
+
+  const codes = [...options.statusExitCodes];
+  if (assertionReport && !assertionReport.allPassed) {
+    codes.push(EXIT_CODES.ASSERTION_OR_VERIFICATION_FAILED);
+  }
+  return resolvePrecedentExitCode(codes);
+}
+
 export async function runCompareCommand(argv: readonly string[], io: CliIoStreams): Promise<ExitCode> {
   const parsed = parseCommandArgs(argv, COMPARE_FLAG_SPECS);
   if (getBooleanFlag(parsed.flags, "help")) {
@@ -108,6 +167,7 @@ export async function runCompareCommand(argv: readonly string[], io: CliIoStream
   const verbose = getBooleanFlag(parsed.flags, "verbose");
   const outPath = getStringFlag(parsed.flags, "out");
   const bundleOutPath = getStringFlag(parsed.flags, "bundle-out");
+  const assertionFlags = extractAssertionFlags(parsed.flags);
 
   const branchA = getStringFlag(parsed.flags, "branch-a");
   const branchB = getStringFlag(parsed.flags, "branch-b");
@@ -196,7 +256,13 @@ export async function runCompareCommand(argv: readonly string[], io: CliIoStream
     const maxEvents =
       maxEventsRaw !== undefined ? parsePositiveIntFlag(maxEventsRaw, "max-events") : undefined;
 
-    preflightOutputPaths([srcA, srcB], buildOutputPreflightEntries({ outPath }));
+    const loadedCompareAssertions = await loadCompareAssertionsFromCli({
+      parsedFlags: assertionFlags,
+      existingStdinUsed: srcA === "-" || srcB === "-",
+      stdinStream: io.stdinStream
+    });
+    const compareInputs = loadedCompareAssertions ? [srcA, srcB, loadedCompareAssertions.assertPath] : [srcA, srcB];
+    preflightOutputPaths(compareInputs, buildOutputPreflightEntries({ outPath }));
 
     const [textA, textB] = await Promise.all([
       readInputWithByteLimit({
@@ -273,22 +339,23 @@ export async function runCompareCommand(argv: readonly string[], io: CliIoStream
         scheduler: createNodeYieldScheduler()
       });
 
-      writePrimaryOutput({
-        formattedText: format === "json" ? formatJson(report) : formatIndependentCompareText(report),
+      if (report.durationMismatchWarning && !quiet) {
+        io.writeStderr(`Warning: ${report.durationMismatchWarning}\n`);
+      }
+
+      return emitCompareResultAndComputeExitCode({
+        report,
+        baseText: formatIndependentCompareText(report),
+        statusExitCodes: [
+          exitCodeForRunStatus(report.baselineResult.termination.status),
+          exitCodeForRunStatus(report.candidateResult.termination.status)
+        ],
+        loadedAssertions: loadedCompareAssertions,
         outPath,
         format,
         quiet,
         io
       });
-
-      if (report.durationMismatchWarning && !quiet) {
-        io.writeStderr(`Warning: ${report.durationMismatchWarning}\n`);
-      }
-
-      return resolvePrecedentExitCode([
-        exitCodeForRunStatus(report.baselineResult.termination.status),
-        exitCodeForRunStatus(report.candidateResult.termination.status)
-      ]);
     } finally {
       sig.dispose();
     }
@@ -346,7 +413,13 @@ export async function runCompareCommand(argv: readonly string[], io: CliIoStream
     );
   }
 
-  const inputPaths = mutationsPath !== undefined ? [bundleSource, mutationsPath] : [bundleSource];
+  const loadedCompareAssertions = await loadCompareAssertionsFromCli({
+    parsedFlags: assertionFlags,
+    existingStdinUsed: bundleSource === "-" || mutationsPath === "-",
+    stdinStream: io.stdinStream
+  });
+  const baseInputs = mutationsPath !== undefined ? [bundleSource, mutationsPath] : [bundleSource];
+  const inputPaths = loadedCompareAssertions ? [...baseInputs, loadedCompareAssertions.assertPath] : baseInputs;
   preflightOutputPaths(inputPaths, buildOutputPreflightEntries({ outPath, bundleOutPath }));
 
   const bundleText = await readInputWithByteLimit({
@@ -469,25 +542,26 @@ export async function runCompareCommand(argv: readonly string[], io: CliIoStream
       scheduler: createNodeYieldScheduler()
     });
 
-    writePrimaryOutput({
-      formattedText: format === "json" ? formatJson(report) : formatBranchCompareText(report),
-      outPath,
-      format,
-      quiet,
-      io
-    });
-
     if (!quiet) {
       for (const w of report.warnings) {
         io.writeStderr(`Warning [${w.code}]: ${w.message}\n`);
       }
     }
 
-    return resolvePrecedentExitCode([
-      forkExitCode,
-      exitCodeForRunStatus(report.branchA.status),
-      exitCodeForRunStatus(report.branchB.status)
-    ]);
+    return emitCompareResultAndComputeExitCode({
+      report,
+      baseText: formatBranchCompareText(report),
+      statusExitCodes: [
+        forkExitCode,
+        exitCodeForRunStatus(report.branchA.status),
+        exitCodeForRunStatus(report.branchB.status)
+      ],
+      loadedAssertions: loadedCompareAssertions,
+      outPath,
+      format,
+      quiet,
+      io
+    });
   } finally {
     sig.dispose();
     session.dispose();

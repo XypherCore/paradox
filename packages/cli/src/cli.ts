@@ -1,3 +1,4 @@
+import { runBatchCommand } from "./commands/batch.js";
 import { runCompareCommand } from "./commands/compare.js";
 import { runLabsCommand } from "./commands/labs.js";
 import { runReplayCommand } from "./commands/replay.js";
@@ -107,6 +108,8 @@ export async function runCli(argv: readonly string[], io: CliIoStreams = createD
         return await runReplayCommand(subArgv, io);
       case "compare":
         return await runCompareCommand(subArgv, io);
+      case "batch":
+        return await runBatchCommand(subArgv, io);
       case "help": {
         const parsedHelp = parseCommandArgs(subArgv, [{ name: "format", kind: "string" }]);
         if (getStringFlag(parsedHelp.flags, "format") !== undefined) {

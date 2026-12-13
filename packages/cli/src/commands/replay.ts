@@ -1,6 +1,7 @@
 import {
   SDK_BYTE_LIMITS,
   createSimulationSession,
+  evaluateAssertions,
   parseExperimentJson,
   parseWorkspaceBundleJson,
   reproduceFromArtifactAsync,
@@ -9,6 +10,7 @@ import {
   type SdkWorkspaceBundleV2
 } from "@paradox/sdk";
 import { getBooleanFlag, getStringFlag, parseCommandArgs, parseEnumFlag, type FlagSpec } from "../args.js";
+import { computeSingleRunExitCode, loadRunAssertionsFromCli } from "../assertions.js";
 import {
   RUN_FLAG_SPECS,
   buildOutputPreflightEntries,
@@ -20,11 +22,10 @@ import {
 import {
   CliFailureError,
   EXIT_CODES,
-  exitCodeForRunStatus,
-  resolvePrecedentExitCode,
   type ExitCode
 } from "../exit-codes.js";
 import {
+  formatAssertionSummaryText,
   formatCommandHelpText,
   formatDiagnosticLine,
   formatJson,
@@ -76,7 +77,13 @@ export async function runReplayCommand(argv: readonly string[], io: CliIoStreams
     );
   }
 
-  const inputPaths = companionBundlePath !== undefined ? [source, companionBundlePath] : [source];
+  const loadedAssertions = await loadRunAssertionsFromCli({
+    parsedFlags: flags.assertionFlags,
+    existingStdinUsed: source === "-" || companionBundlePath === "-",
+    stdinStream: io.stdinStream
+  });
+  const baseInputs = companionBundlePath !== undefined ? [source, companionBundlePath] : [source];
+  const inputPaths = loadedAssertions ? [...baseInputs, loadedAssertions.assertPath] : baseInputs;
   preflightOutputPaths(inputPaths, buildOutputPreflightEntries(flags));
 
   const maxPrimaryBytes =
@@ -197,9 +204,15 @@ export async function runReplayCommand(argv: readonly string[], io: CliIoStreams
       sig.dispose();
     }
 
-    const codes: ExitCode[] = [exitCodeForRunStatus(result.termination.status)];
+    const assertionReport = loadedAssertions
+      ? evaluateAssertions(result, loadedAssertions.assertions, {
+          failOnNotApplicable: loadedAssertions.failOnNotApplicable
+        })
+      : undefined;
+
+    let verifyHashFailed = false;
     if (flags.verifyHash !== undefined && result.canonicalStateHash !== flags.verifyHash) {
-      codes.push(EXIT_CODES.ASSERTION_OR_VERIFICATION_FAILED);
+      verifyHashFailed = true;
       io.writeStderr(
         formatDiagnosticLine({
           ok: false,
@@ -211,15 +224,35 @@ export async function runReplayCommand(argv: readonly string[], io: CliIoStreams
       );
     }
 
+    if (assertionReport && !assertionReport.allPassed && !flags.quiet) {
+      io.writeStderr(
+        formatDiagnosticLine({
+          ok: false,
+          exitCode: EXIT_CODES.ASSERTION_OR_VERIFICATION_FAILED,
+          code: `ASSERTION_${assertionReport.rollupOutcome}`,
+          category: "VERIFICATION",
+          message: `${String(assertionReport.failCount + assertionReport.inconclusiveCount + assertionReport.errorCount + (assertionReport.failOnNotApplicable ? assertionReport.notApplicableCount : 0))} assertion(s) failed under rollup=${assertionReport.rollupOutcome}`
+        })
+      );
+    }
+
+    const outputPayload = assertionReport ? { ...result, assertions: assertionReport } : result;
+    const formatted =
+      flags.format === "json"
+        ? formatJson(outputPayload)
+        : `${formatRunResultText(result)}${assertionReport ? formatAssertionSummaryText(assertionReport) : ""}`;
     writePrimaryOutput({
-      formattedText: flags.format === "json" ? formatJson(result) : formatRunResultText(result),
+      formattedText: formatted,
       outPath: flags.outPath,
       format: flags.format,
       quiet: flags.quiet,
       io
     });
 
-    return resolvePrecedentExitCode(codes);
+    return computeSingleRunExitCode(result, {
+      verifyHashFailed,
+      assertionReport
+    });
   }
 
   if (detectedKind === "bundle") {
@@ -275,7 +308,8 @@ export async function runReplayCommand(argv: readonly string[], io: CliIoStreams
         session,
         flags,
         inputPaths,
-        io
+        io,
+        ...(loadedAssertions !== undefined ? { loadedAssertions } : {})
       });
     } finally {
       session.dispose();
@@ -308,7 +342,8 @@ export async function runReplayCommand(argv: readonly string[], io: CliIoStreams
       session,
       flags,
       inputPaths,
-      io
+      io,
+      ...(loadedAssertions !== undefined ? { loadedAssertions } : {})
     });
   } finally {
     session.dispose();

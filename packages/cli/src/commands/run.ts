@@ -1,5 +1,6 @@
 import { SDK_BYTE_LIMITS, parseExperimentJson } from "@paradox/sdk";
 import { getBooleanFlag, parseCommandArgs } from "../args.js";
+import { loadRunAssertionsFromCli } from "../assertions.js";
 import {
   RUN_FLAG_SPECS,
   buildOutputPreflightEntries,
@@ -27,7 +28,13 @@ export async function runRunCommand(argv: readonly string[], io: CliIoStreams): 
 
   const flags = extractCommonRunFlags(parsed.flags);
   const source = parsed.positionals[0]!;
-  preflightOutputPaths([source], buildOutputPreflightEntries(flags));
+  const loadedAssertions = await loadRunAssertionsFromCli({
+    parsedFlags: flags.assertionFlags,
+    existingStdinUsed: source === "-",
+    stdinStream: io.stdinStream
+  });
+  const inputPaths = loadedAssertions ? [source, loadedAssertions.assertPath] : [source];
+  preflightOutputPaths(inputPaths, buildOutputPreflightEntries(flags));
 
   const rawText = await readInputWithByteLimit({
     source,
@@ -58,7 +65,8 @@ export async function runRunCommand(argv: readonly string[], io: CliIoStreams): 
       session,
       flags,
       inputPaths: [source],
-      io
+      io,
+      ...(loadedAssertions !== undefined ? { loadedAssertions } : {})
     });
   } finally {
     session.dispose();

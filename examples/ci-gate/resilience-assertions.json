@@ -1,0 +1,22 @@
+{
+  "assertions": [
+    {
+      "id": "resilience-completed",
+      "description": "Simulation drains queue arrivals and reaches deterministic completion.",
+      "target": { "kind": "RUN_STATUS" },
+      "when": { "op": "eq", "value": "COMPLETED_BY_CONDITION" }
+    },
+    {
+      "id": "resilience-served-requests",
+      "description": "Bounded queue processes work upstream rather than dropping everything.",
+      "target": { "kind": "METRIC", "metric": "completedRequests" },
+      "when": { "op": "gt", "value": 0 }
+    },
+    {
+      "id": "resilience-no-dlq",
+      "description": "Finite drain completes without dead-letter queue spillover.",
+      "target": { "kind": "METRIC", "metric": "dlqMessages" },
+      "when": { "op": "eq", "value": 0 }
+    }
+  ]
+}

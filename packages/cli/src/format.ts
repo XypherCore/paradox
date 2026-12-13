@@ -2,6 +2,8 @@ import {
   ENGINE_VERSION,
   SDK_VERSION,
   SUPPORTED_EXPERIMENT_SCHEMA_VERSIONS,
+  type AssertionReport,
+  type BatchReportV1,
   type IndependentExperimentComparisonReport,
   type SdkBranchComparisonReport,
   type SdkExperimentValidationReport,
@@ -76,6 +78,7 @@ export function formatGlobalHelpText(): string {
     "  paradox compare <expA.json|-> <expB.json|-> [options]",
     "  paradox compare <bundle.json|-> --branch-a <id> --branch-b <id> [options]",
     "  paradox compare <bundle.json|-> --fork-from <ckptId> [--mutations <file.json>] [--name <branch>] [options]",
+    "  paradox batch <spec.json|-> [batch options]",
     "",
     "Exit Codes (precedence: 5 > 1 > 4 > 3 > 2 > 0):",
     "  0  Successful deterministic execution (simulated infra faults still exit 0)",
@@ -95,7 +98,7 @@ export function formatCommandHelpText(command: string): string | null {
       return [
         "Usage:",
         "  paradox labs list [--difficulty Baseline|Intermediate|\"Failure Analysis\"] [--schema 1.0.0|1.1.0|1.2.0|1.3.0] [--format text|json] [--json] [--out <file>] [--quiet]",
-        "  paradox labs run <id-or-slug> [--seed <seed>] [--max-time-ms <ms>] [--max-events <n>] [--wall-timeout-ms <ms>] [--trace-policy RING_BUFFER|HALT_ON_LIMIT] [--verify-hash <sha256>] [--out <file>] [--bundle-out <file>] [--artifact-out <file>] [--trace-out <file>] [--slice-events <n>] [--slice-wall-ms <ms>] [--format text|json] [--json] [--quiet]"
+        "  paradox labs run <id-or-slug> [--seed <seed>] [--max-time-ms <ms>] [--max-events <n>] [--wall-timeout-ms <ms>] [--trace-policy RING_BUFFER|HALT_ON_LIMIT] [--verify-hash <sha256>] [--assert <file>] [--fail-on-not-applicable true|false] [--out <file>] [--bundle-out <file>] [--artifact-out <file>] [--trace-out <file>] [--slice-events <n>] [--slice-wall-ms <ms>] [--format text|json] [--json] [--quiet]"
       ].join("\n") + "\n";
     case "validate":
       return [
@@ -108,12 +111,12 @@ export function formatCommandHelpText(command: string): string | null {
     case "run":
       return [
         "Usage:",
-        "  paradox run <file|-> [--seed <seed>] [--max-time-ms <ms>] [--max-events <n>] [--wall-timeout-ms <ms>] [--trace-policy RING_BUFFER|HALT_ON_LIMIT] [--verify-hash <sha256>] [--out <file>] [--bundle-out <file>] [--artifact-out <file>] [--trace-out <file>] [--slice-events <n>] [--slice-wall-ms <ms>] [--format text|json] [--json] [--quiet]"
+        "  paradox run <file|-> [--seed <seed>] [--max-time-ms <ms>] [--max-events <n>] [--wall-timeout-ms <ms>] [--trace-policy RING_BUFFER|HALT_ON_LIMIT] [--verify-hash <sha256>] [--assert <file>] [--fail-on-not-applicable true|false] [--out <file>] [--bundle-out <file>] [--artifact-out <file>] [--trace-out <file>] [--slice-events <n>] [--slice-wall-ms <ms>] [--format text|json] [--json] [--quiet]"
       ].join("\n") + "\n";
     case "replay":
       return [
         "Usage:",
-        "  paradox replay <file|-> [--kind auto|artifact|bundle|experiment] [--bundle <companion-bundle.json>] [--branch <id>] [--checkpoint <id>] [--verify-hash <sha256>] [--wall-timeout-ms <ms>] [--trace-policy RING_BUFFER|HALT_ON_LIMIT] [--out <file>] [--bundle-out <file>] [--artifact-out <file>] [--trace-out <file>] [--slice-events <n>] [--slice-wall-ms <ms>] [--format text|json] [--json] [--quiet]",
+        "  paradox replay <file|-> [--kind auto|artifact|bundle|experiment] [--bundle <companion-bundle.json>] [--branch <id>] [--checkpoint <id>] [--verify-hash <sha256>] [--assert <file>] [--fail-on-not-applicable true|false] [--wall-timeout-ms <ms>] [--trace-policy RING_BUFFER|HALT_ON_LIMIT] [--out <file>] [--bundle-out <file>] [--artifact-out <file>] [--trace-out <file>] [--slice-events <n>] [--slice-wall-ms <ms>] [--format text|json] [--json] [--quiet]",
         "",
         "Notes:",
         "  - Reproducibility artifacts with forkAfterSeq > 0 require --bundle <companion-bundle.json>.",
@@ -122,9 +125,18 @@ export function formatCommandHelpText(command: string): string | null {
     case "compare":
       return [
         "Usage:",
-        "  paradox compare <expA.json|-> <expB.json|-> [--seed <seed> | --seed-a <seed> --seed-b <seed>] [--max-time-ms <ms>] [--max-events <n>] [--wall-timeout-ms <ms>] [--trace-policy RING_BUFFER|HALT_ON_LIMIT] [--slice-events <n>] [--slice-wall-ms <ms>] [--out <file>] [--format text|json] [--json] [--quiet]",
-        "  paradox compare <bundle.json|-> --branch-a <id> --branch-b <id> [--window FULL_RUN|SHARED_HORIZON] [--wall-timeout-ms <ms>] [--slice-wall-ms <ms>] [--out <file>] [--format text|json] [--json] [--quiet]",
-        "  paradox compare <bundle.json|-> --fork-from <checkpointId> [--mutations <mutations.json>] [--name <branchName>] [--branch-a <id>] [--window FULL_RUN|SHARED_HORIZON] [--wall-timeout-ms <ms>] [--slice-events <n>] [--slice-wall-ms <ms>] [--bundle-out <file>] [--out <file>] [--format text|json] [--json] [--quiet]"
+        "  paradox compare <expA.json|-> <expB.json|-> [--seed <seed> | --seed-a <seed> --seed-b <seed>] [--max-time-ms <ms>] [--max-events <n>] [--wall-timeout-ms <ms>] [--trace-policy RING_BUFFER|HALT_ON_LIMIT] [--assert <file>] [--fail-on-not-applicable true|false] [--slice-events <n>] [--slice-wall-ms <ms>] [--out <file>] [--format text|json] [--json] [--quiet]",
+        "  paradox compare <bundle.json|-> --branch-a <id> --branch-b <id> [--window FULL_RUN|SHARED_HORIZON] [--wall-timeout-ms <ms>] [--assert <file>] [--fail-on-not-applicable true|false] [--slice-wall-ms <ms>] [--out <file>] [--format text|json] [--json] [--quiet]",
+        "  paradox compare <bundle.json|-> --fork-from <checkpointId> [--mutations <mutations.json>] [--name <branchName>] [--branch-a <id>] [--window FULL_RUN|SHARED_HORIZON] [--wall-timeout-ms <ms>] [--assert <file>] [--fail-on-not-applicable true|false] [--slice-events <n>] [--slice-wall-ms <ms>] [--bundle-out <file>] [--out <file>] [--format text|json] [--json] [--quiet]"
+      ].join("\n") + "\n";
+    case "batch":
+      return [
+        "Usage:",
+        "  paradox batch <spec.json|-> [--max-runs <n>] [--assert <file>] [--fail-on-not-applicable true|false] [--fail-fast] [--wall-timeout-ms <ms>] [--trace-policy RING_BUFFER|HALT_ON_LIMIT] [--slice-events <n>] [--slice-wall-ms <ms>] [--out <file>] [--format text|json] [--json] [--verbose] [--quiet]",
+        "",
+        "Notes:",
+        "  - Executes bounded sequential sweeps (<= 128 runs, <= 4 axes, <= 10M total events).",
+        "  - Enforces 1 MiB batch sweep spec limit and progressive 8 MiB / 16 MiB report serialization caps."
       ].join("\n") + "\n";
     default:
       return null;
@@ -212,6 +224,42 @@ export function formatBranchCompareText(report: SdkBranchComparisonReport): stri
   ];
   for (const warn of report.warnings) {
     lines.push(`Warning [${warn.code}]: ${warn.message}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function formatAssertionSummaryText(report: AssertionReport): string {
+  const passedCount = report.evaluations.filter((e) => e.passed).length;
+  const lines = [
+    `Assertions: ${String(passedCount)}/${String(report.total)} passed | rollup=${report.rollupOutcome} | allPassed=${String(report.allPassed)}`
+  ];
+  for (const ev of report.evaluations) {
+    const marker = ev.passed ? "PASS" : ev.outcome;
+    lines.push(`  [${marker}] ${ev.id} (${ev.reasonCode}): ${ev.message}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function formatBatchReportText(report: BatchReportV1): string {
+  const lines = [
+    `Batch: ${report.batchName} (schema ${report.batchSchemaVersion}, report ${report.reportFormatVersion})`,
+    `Status: ${report.status} | Deterministic: ${String(report.deterministic)} | Concurrency: ${String(report.concurrency)}`,
+    `Runs: executed=${String(report.executedRunCount)}/${String(report.scheduledRunCount)} completed=${String(report.completedRunCount)} skipped=${String(report.skippedRunCount)} events=${String(report.totalEventsExecuted)}`,
+    `Digest: ${report.batchDigest} (spec=${report.specDigest})`,
+    `Assertions: perRunPassed=${String(report.perRunAssertionsPassedCount)} perRunFailed=${String(report.perRunAssertionsFailedCount)} overallPassed=${String(report.overallAssertionsPassed)}`
+  ];
+  if (report.batchBudgetExhausted || report.reportByteLimitReached) {
+    lines.push(
+      `Limits: budgetExhausted=${String(report.batchBudgetExhausted)} reportByteLimitReached=${String(report.reportByteLimitReached)} retainedBytes=${String(report.retainedSerializedBytes)}`
+    );
+  }
+  if (report.aggregateAssertions) {
+    lines.push(
+      `Aggregate Assertions (${report.aggregateAssertions.rollupOutcome}): ${String(report.aggregateAssertions.passedCount)}/${String(report.aggregateAssertions.total)} passed`
+    );
+    for (const ev of report.aggregateAssertions.evaluations) {
+      lines.push(`  [${ev.outcome}] ${ev.id} (${ev.scope}): ${ev.message}`);
+    }
   }
   return `${lines.join("\n")}\n`;
 }

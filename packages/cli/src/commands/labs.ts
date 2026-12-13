@@ -7,6 +7,7 @@ import {
   resolveOutputFormat,
   type FlagSpec
 } from "../args.js";
+import { loadRunAssertionsFromCli } from "../assertions.js";
 import {
   RUN_FLAG_SPECS,
   buildOutputPreflightEntries,
@@ -120,13 +121,20 @@ export async function runLabsCommand(argv: readonly string[], io: CliIoStreams):
       );
     }
 
+    const loadedAssertions = await loadRunAssertionsFromCli({
+      parsedFlags: flags.assertionFlags,
+      existingStdinUsed: false,
+      stdinStream: io.stdinStream
+    });
+
     const session = createConfiguredSession(lab.definition, flags);
     try {
       return await runSessionAndFinalize({
         session,
         flags,
         inputPaths: [],
-        io
+        io,
+        ...(loadedAssertions !== undefined ? { loadedAssertions } : {})
       });
     } finally {
       session.dispose();

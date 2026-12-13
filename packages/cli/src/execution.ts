@@ -1,6 +1,8 @@
 import {
   createSimulationSession,
+  evaluateAssertions,
   validateExperimentSpec,
+  type AssertionReport,
   type CooperativeYieldScheduler,
   type SdkExperimentDefinitionV1,
   type SdkRunResultV1,
@@ -8,6 +10,13 @@ import {
   type SdkTraceOverflowPolicy,
   type SimulationSession
 } from "@paradox/sdk";
+import {
+  ASSERTION_FLAG_SPECS,
+  computeSingleRunExitCode,
+  extractAssertionFlags,
+  type LoadedSingleAssertions,
+  type ParsedAssertionFlags
+} from "./assertions.js";
 import {
   getBooleanFlag,
   getStringFlag,
@@ -23,10 +32,15 @@ import {
   CliFailureError,
   EXIT_CODES,
   exitCodeForRunStatus,
-  resolvePrecedentExitCode,
   type ExitCode
 } from "./exit-codes.js";
-import { formatDiagnosticLine, formatJson, formatRunResultText, type CliIoStreams } from "./format.js";
+import {
+  formatAssertionSummaryText,
+  formatDiagnosticLine,
+  formatJson,
+  formatRunResultText,
+  type CliIoStreams
+} from "./format.js";
 import {
   createNodeYieldScheduler,
   installSignalCancellation,
@@ -45,6 +59,7 @@ export const RUN_FLAG_SPECS: readonly FlagSpec[] = [
   { name: "slice-events", kind: "string" },
   { name: "slice-wall-ms", kind: "string" },
   { name: "verify-hash", kind: "string" },
+  ...ASSERTION_FLAG_SPECS,
   { name: "out", kind: "string" },
   { name: "bundle-out", kind: "string" },
   { name: "artifact-out", kind: "string" },
@@ -66,6 +81,7 @@ export interface CommonRunFlagValues {
   readonly sliceEvents?: number | undefined;
   readonly sliceWallMs?: number | undefined;
   readonly verifyHash?: string | undefined;
+  readonly assertionFlags: ParsedAssertionFlags;
   readonly outPath?: string | undefined;
   readonly bundleOutPath?: string | undefined;
   readonly artifactOutPath?: string | undefined;
@@ -145,6 +161,7 @@ export function extractCommonRunFlags(flags: ReadonlyMap<string, string | boolea
     sliceEvents,
     sliceWallMs,
     verifyHash,
+    assertionFlags: extractAssertionFlags(flags),
     outPath: getStringFlag(flags, "out"),
     bundleOutPath: getStringFlag(flags, "bundle-out"),
     artifactOutPath: artifactA ?? artifactB,
@@ -258,9 +275,13 @@ export async function runSessionAndFinalize(options: {
   readonly io: CliIoStreams;
   readonly scheduler?: CooperativeYieldScheduler | undefined;
   readonly beforeRun?: (() => void) | undefined;
+  readonly loadedAssertions?: LoadedSingleAssertions | undefined;
 }): Promise<ExitCode> {
   const { session, flags, io } = options;
-  preflightOutputPaths(options.inputPaths, buildOutputPreflightEntries(flags));
+  const allInputPaths = options.loadedAssertions
+    ? [...options.inputPaths, options.loadedAssertions.assertPath]
+    : options.inputPaths;
+  preflightOutputPaths(allInputPaths, buildOutputPreflightEntries(flags));
 
   const sig = installSignalCancellation((sigName) => {
     if (!flags.quiet) {
@@ -292,7 +313,13 @@ export async function runSessionAndFinalize(options: {
       scheduler: options.scheduler ?? createNodeYieldScheduler()
     });
 
-    return emitCompletedSessionArtifacts({ session, result, flags, io });
+    return emitCompletedSessionArtifacts({
+      session,
+      result,
+      flags,
+      io,
+      ...(options.loadedAssertions !== undefined ? { loadedAssertions: options.loadedAssertions } : {})
+    });
   } finally {
     sig.dispose();
   }
@@ -303,8 +330,9 @@ export function emitCompletedSessionArtifacts(options: {
   readonly result: SdkRunResultV1;
   readonly flags: CommonRunFlagValues;
   readonly io: CliIoStreams;
+  readonly loadedAssertions?: LoadedSingleAssertions | undefined;
 }): ExitCode {
-  const { session, result, flags, io } = options;
+  const { session, result, flags, io, loadedAssertions } = options;
 
   if (flags.traceOutPath !== undefined) {
     const events = collectAllTraceEvents(session);
@@ -350,7 +378,11 @@ export function emitCompletedSessionArtifacts(options: {
     }
   }
 
-  const codes: ExitCode[] = [exitCodeForRunStatus(result.termination.status)];
+  const assertionReport: AssertionReport | undefined = loadedAssertions
+    ? evaluateAssertions(result, loadedAssertions.assertions, {
+        failOnNotApplicable: loadedAssertions.failOnNotApplicable
+      })
+    : undefined;
 
   if (result.traceDigest.traceTruncated && !flags.quiet) {
     io.writeStderr(
@@ -358,9 +390,10 @@ export function emitCompletedSessionArtifacts(options: {
     );
   }
 
+  let verifyHashFailed = false;
   if (flags.verifyHash !== undefined) {
     if (result.canonicalStateHash !== flags.verifyHash) {
-      codes.push(EXIT_CODES.ASSERTION_OR_VERIFICATION_FAILED);
+      verifyHashFailed = true;
       io.writeStderr(
         formatDiagnosticLine({
           ok: false,
@@ -373,7 +406,23 @@ export function emitCompletedSessionArtifacts(options: {
     }
   }
 
-  const formatted = flags.format === "json" ? formatJson(result) : formatRunResultText(result);
+  if (assertionReport && !assertionReport.allPassed && !flags.quiet) {
+    io.writeStderr(
+      formatDiagnosticLine({
+        ok: false,
+        exitCode: EXIT_CODES.ASSERTION_OR_VERIFICATION_FAILED,
+        code: `ASSERTION_${assertionReport.rollupOutcome}`,
+        category: "VERIFICATION",
+        message: `${String(assertionReport.failCount + assertionReport.inconclusiveCount + assertionReport.errorCount + (assertionReport.failOnNotApplicable ? assertionReport.notApplicableCount : 0))} assertion(s) failed under rollup=${assertionReport.rollupOutcome}`
+      })
+    );
+  }
+
+  const outputPayload = assertionReport ? { ...result, assertions: assertionReport } : result;
+  const formatted =
+    flags.format === "json"
+      ? formatJson(outputPayload)
+      : `${formatRunResultText(result)}${assertionReport ? formatAssertionSummaryText(assertionReport) : ""}`;
   writePrimaryOutput({
     formattedText: formatted,
     outPath: flags.outPath,
@@ -398,7 +447,10 @@ export function emitCompletedSessionArtifacts(options: {
     );
   }
 
-  return resolvePrecedentExitCode(codes);
+  return computeSingleRunExitCode(result, {
+    verifyHashFailed,
+    assertionReport
+  });
 }
 
 export function createConfiguredSession(
