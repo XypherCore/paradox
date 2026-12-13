@@ -371,6 +371,40 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  packages/sdk:
+    dependencies:
+      '@paradox/branching':
+        specifier: workspace:*
+        version: link:../branching
+      '@paradox/core':
+        specifier: workspace:*
+        version: link:../core
+      '@paradox/faults':
+        specifier: workspace:*
+        version: link:../faults
+      '@paradox/labs':
+        specifier: workspace:*
+        version: link:../labs
+      '@paradox/protocols':
+        specifier: workspace:*
+        version: link:../protocols
+      '@paradox/schema':
+        specifier: workspace:*
+        version: link:../schema
+      '@paradox/trace':
+        specifier: workspace:*
+        version: link:../trace
+    devDependencies:
+      '@paradox/components':
+        specifier: workspace:*
+        version: link:../components
+      '@paradox/metrics':
+        specifier: workspace:*
+        version: link:../metrics
+      '@paradox/resilience':
+        specifier: workspace:*
+        version: link:../resilience
+
   packages/studio:
     dependencies:
       '@paradox/branching':

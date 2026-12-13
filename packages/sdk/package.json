@@ -1,0 +1,38 @@
+{
+  "name": "@paradox/sdk",
+  "version": "0.6.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./labs": {
+      "types": "./dist/labs.d.ts",
+      "import": "./dist/labs.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@paradox/branching": "workspace:*",
+    "@paradox/core": "workspace:*",
+    "@paradox/faults": "workspace:*",
+    "@paradox/labs": "workspace:*",
+    "@paradox/protocols": "workspace:*",
+    "@paradox/schema": "workspace:*",
+    "@paradox/trace": "workspace:*"
+  },
+  "devDependencies": {
+    "@paradox/components": "workspace:*",
+    "@paradox/metrics": "workspace:*",
+    "@paradox/resilience": "workspace:*"
+  }
+}

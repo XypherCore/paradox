@@ -14,7 +14,8 @@
     "build": "pnpm -r build",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "verify:p1": "pnpm build && pnpm typecheck && pnpm lint && pnpm test"
+    "verify:p1": "pnpm build && pnpm typecheck && pnpm lint && pnpm test",
+    "verify:sdk-dist": "node scripts/verify-sdk-dist.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
