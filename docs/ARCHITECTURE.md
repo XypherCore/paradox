@@ -1,7 +1,7 @@
 # PARADOX — System Architecture Specification
 
 **Last Updated:** 2026-12-13  
-**Baseline Status:** `v0.5.0` Merged & Tagged (`main` @ `f4e4885`) · Active `release/v0.6.0` (`P6.1` Complete — `@paradox/sdk` Layer 6)
+**Baseline Status:** `v0.5.0` Merged & Tagged (`main` @ `f4e4885`) · Active `release/v0.6.0` (`P6.2` Complete — `13` Workspace Packages)
 
 ---
 
@@ -70,9 +70,9 @@ flowchart TD
 
 ---
 
-## 2. Monorepo Package DAG (`12` Active Packages in `P6.1`, `13` Target — Acyclic)
+## 2. Monorepo Package DAG (`13` Active Packages in `P6.2` — Acyclic)
 
-### Active Workspace Packages (`12` Packages — `0.6.0` on `release/v0.6.0` `P6.1`)
+### Active Workspace Packages (`13` Packages — `0.6.0` on `release/v0.6.0` `P6.2`)
 | Package | Internal Dependencies | External Runtime Dependencies | Responsibility |
 | :--- | :--- | :--- | :--- |
 | **`@paradox/core`** | *(none)* | *(none)* | Virtual clock, indexed binary min-heap, SFC32 PRNG, `canonicalStringify`/`sha256Hex`/`IncrementalSha256`, engine loop, snapshots, error types |
@@ -86,6 +86,7 @@ flowchart TD
 | **`@paradox/branching`** *(v0.2.0+)* | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/resilience`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema` | `zod` | `CheckpointManager`, `BranchManager`, immutable trace segments, allowlisted mutations (`20` kinds incl. `UPDATE_CONSENSUS_CONFIG`), sliced `Branch*Comparison` |
 | **`@paradox/labs`** | `@paradox/core`, `@paradox/trace`, `@paradox/metrics`, `@paradox/faults`, `@paradox/resilience`, `@paradox/components`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching` | *(none)* | `29` deterministic reference experiments (`01`–`04` core, `05`–`11` replication, `12`–`19` resilience, `20`–`29` consensus) |
 | **`@paradox/sdk`** *(v0.6.0 `P6.1`)* | `@paradox/core`, `@paradox/trace`, `@paradox/faults`, `@paradox/protocols`, `@paradox/schema`, `@paradox/branching`, `@paradox/labs` *(subpath `./labs` only)* | *(none)* | Environment-neutral ES2022 programmatic facade (`Validation`, `ExperimentBuilder`, private-encapsulated `SimulationSession`, macrotask cooperative async execution, counterfactual & independent comparisons, `SdkReproducibilityArtifactV1`, `WorkspaceBundleV2` portability, lazy `./labs`, zero `@paradox/*` `.d.ts` imports) |
+| **`@paradox/cli`** *(v0.6.0 `P6.2`)* | `@paradox/sdk` *(incl. `./labs`)* | *(none)* | Node.js `>=22.12.0` CLI (`paradox` binary, `"types": ["node"]`), consuming `@paradox/sdk` exclusively (`labs`, `validate`, `run`, `replay`, `compare`), POSIX signal cancellation, streaming byte limits, atomic output writes, strict `5>1>4>3>2>0` exit precedence |
 | **`@paradox/studio`** | `@paradox/core`..`@paradox/labs` | `react`, `react-dom`, `@xyflow/react`, `zustand`, `@tanstack/react-virtual` | Web Worker runtime, IndexedDB `v3`, React Flow canvas, replication/resilience/consensus workbench UI & charts, branching workbench, Rolldown split bundles |
 
 ### Delivered `v0.5.0` Capabilities (`Merged & Tagged @ f4e4885`)

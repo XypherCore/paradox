@@ -1,17 +1,17 @@
 # PARADOX `v0.6.0` — SDK, CLI, Cooperative Async, Batch & Distribution Specification
 
-**Last Updated:** 2026-12-12  
+**Last Updated:** 2026-12-13  
 **Target Release Branch:** `release/v0.6.0` (branched off synchronized `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`)  
 **Engine & Package Baseline:** `0.6.0` (`PARADOX_CORE_VERSION = "0.6.0"`, `PARADOX_SNAPSHOT_FORMAT_VERSION = 2`)  
-**Governing Decisions:** `DEC-031` (`UQ-024`–`UQ-030`) & `v0.6.0` Mandatory Corrections `#1`–`#9`
+**Governing Decisions:** `DEC-031` (`UQ-024`–`UQ-030`), `DEC-032` (`P6.1`), `DEC-033` (`P6.2`) & Mandatory Corrections `#1`–`#9`
 
 ---
 
 ## 1. Architectural Scope & Decisions (`UQ-024`–`UQ-030`)
 
-1. **Workspace Package Topology (`UQ-024`):** PARADOX expands cleanly from `11` to **`13`** workspace packages while preserving an acyclic dependency DAG:
-   - **`@paradox/sdk`** (`packages/sdk`, Layer 6): Environment-neutral ES2022 SDK (`"types": []`, zero `node:*` imports, zero DOM/Worker globals, strict ESLint global-purity rules enforced). Runs identically in Node.js `>=22.12.0` and browser/Web Worker runtimes.
-   - **`@paradox/cli`** (`packages/cli`, Layer 7): Node.js `>=22.12.0` CLI binary (`paradox`, `"types": ["node"]`), consuming the public SDK contract exclusively without duplicating simulation, branching, or assertion semantics.
+1. **Workspace Package Topology (`UQ-024`):** PARADOX now contains all **`13`** workspace packages in an acyclic dependency DAG:
+   - **`@paradox/sdk`** (`packages/sdk`, Layer 6 — **Implemented in `P6.1`**): Environment-neutral ES2022 SDK (`"types": []`, zero `node:*` imports, zero DOM/Worker globals, strict ESLint global-purity rules enforced). Runs identically in Node.js `>=22.12.0` and browser/Web Worker runtimes.
+   - **`@paradox/cli`** (`packages/cli`, Layer 7 — **Implemented in `P6.2`**): Node.js `>=22.12.0` CLI binary (`paradox`, `"types": ["node"]`), consuming the public SDK contract exclusively (`--version`/`-V`, `--help`/`-h`, `labs list`, `labs run`, `validate`, `run`, `replay`, and `compare` modes; `paradox batch` and `--assert` remain staged for `P6.3`). Enforces incremental chunk byte limits during ingestion, pre-flight input/output path collision checks, atomic temp-sibling rename writes, and live `SIGINT`/`SIGTERM` cancellation.
    - **Bundled Distribution Candidates:** Staged external distribution targets **`@xyphercore/paradox`** (SDK) and **`@xyphercore/paradox-cli`** (CLI). Source repository manifests remain `"private": true` (`UQ-026`). Public `@xyphercore` npm namespace ownership remains unverified until explicitly provisioned and authorized by the maintainer; zero automatic publishing or registry edits are permitted.
 2. **Engine Version, Snapshot & Schema Compatibility (`UQ-025`):**
    - `PARADOX_CORE_VERSION`, package versions, and `*_PACKAGE_INFO.version` advance cleanly to `"0.6.0"`.

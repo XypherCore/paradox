@@ -249,12 +249,13 @@ All implementation phases are organized strictly under their parent **product ve
 1. **Objective:** Synchronize baseline, reconcile stale release docs + Lab 29 benchmark addendum, reproduce and fix `B1`–`B4` defects (`FAILED_INTERNAL`, restore/rollback guards, isolated consensus views, cloned getters, missing `nowMs` / comparison slice yield, exported `.d.ts` snapshot types), advance engine/workspace version to `"0.6.0"` (`<0.7.0`, `"v0.5.0"` rung), finalize `SDK_CLI_SPEC.md`, and run an isolated `.tgz` distribution feasibility probe.
 2. **Gate Status:** Verification & isolated `.tgz` probe passed (`5cbb09e`); P6.1 authorized.
 
-### Phase P6.1 — `@paradox/sdk` Core Contract, Cooperative Async & Comparison (`Complete — Pending Maintainer Review`)
+### Phase P6.1 — `@paradox/sdk` Core Contract, Cooperative Async & Comparison (`Complete — Reviewed & Approved`)
 1. **Objective:** Scaffold `@paradox/sdk` (Layer 6, `12th` workspace package, `"types": []`), self-contained public DTOs (`RESULT_FORMAT_VERSION = "1.0.0"`, `REPRODUCIBILITY_FORMAT_VERSION = "1.0.0"`), strict SemVer 2.0.0 compatibility parsing, defensive ingress/egress cloning, `ExperimentBuilder`, private-encapsulated `SimulationSession`, single-flight `CooperativeYieldScheduler` async execution & cancellation, `SdkReproducibilityArtifactV1` export/replay, `WorkspaceBundleV2` portability, `compareBranches` vs `compareIndependentExperiments`, lazy `@paradox/sdk/labs` entrypoint, and tracked offline packaging tooling (`scripts/verify-sdk-dist.mjs`).
-2. **Gate Status:** Verified across Vitest (`40` SDK tests including `29/29` lab parity), monorepo gates, Chromium E2E, and `pnpm verify:sdk-dist`; **STOPPED** awaiting maintainer review before `P6.2`.
+2. **Gate Status:** Approved (`P6.2` authorized).
 
-### Phase P6.2 — Headless Runtime & `@paradox/cli` (`Planned`)
-1. **Objective:** Scaffold `@paradox/cli` (Layer 7, `paradox` binary) consuming `@paradox/sdk` cleanly with `--version`, `labs list`, `labs run`, `validate`, `run`, `replay`, and `compare`, Node signal/timeout handling (`SIGINT`/`SIGTERM`), strict `5>1>4>3>2>0` exit precedence, JSON/human formatting, and stdout/stderr separation.
+### Phase P6.2 — Headless Runtime & `@paradox/cli` (`Complete — Pending Maintainer Review`)
+1. **Objective:** Scaffold `@paradox/cli` (Layer 7, `13th` workspace package, `paradox` binary) consuming `@paradox/sdk` exclusively across `--version`/`-V`, `--help`/`-h`, `labs list`, `labs run`, `validate`, `run`, `replay` (`artifact`/`bundle`/`experiment`), and `compare` (`expA`/`expB`, `--branch-a`/`--branch-b`, `--fork-from` + `--mutations`), with `SIGINT`/`SIGTERM` cancellation, `--wall-timeout-ms`, strict `5>1>4>3>2>0` exit precedence, strict JSON `stdout` isolation, streaming chunk byte limits, pre-flight collision guards, atomic writes, and async comparison hardening across `@paradox/sdk`.
+2. **Gate Status:** **STOP after `P6.2`** — await maintainer review before `P6.3`.
 
 ### Phase P6.3 — Bounded Batch Execution, Fail-Closed Assertions & Reports (`Planned`)
 1. **Objective:** Implement sequential `runBatch` / `runBatchAsync` with aggregate `BATCH_LIMIT_CEILINGS`, 5-state fail-closed declarative assertions (`PASS`/`FAIL`/`INCONCLUSIVE`/`NOT_APPLICABLE`/`ERROR`), `paradox batch`, and Node/Worker/SDK/CLI canonical parity tests.
