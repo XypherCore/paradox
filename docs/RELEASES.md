@@ -16,7 +16,7 @@ This document defines the authoritative release charters across PARADOX's planne
 | **`v0.3.1`** | `release/v0.3.1` | Maintenance Hotfix | Studio IndexedDB `v3` bijective scoped storage isolation, atomic migration & `schemaVersion` repair | Merged (`8174797`, PR #5) |
 | **`v0.4.0`** | `release/v0.4.0` | Feature Release | `@paradox/resilience`, `MessageQueue`, retries/budgets, circuit breakers, rate limiting, clock skew & disk faults | Merged & Tagged (`v0.4.0` @ `5652f7e`) |
 | **`v0.5.0`** | `release/v0.5.0` | Feature Release | Fixed-membership Figure 2 Raft consensus, Schema `"1.3.0"`, consensus invariants, Studio Workbench, labs `20`–`29` | Merged & Tagged (`v0.5.0` @ `f4e4885`) |
-| **`v0.6.0`** | `release/v0.6.0` | Extensibility Release | Environment-neutral `@paradox/sdk`, Node `@paradox/cli`, cooperative async, sequential sweeps, assertions, bundled dist candidates | **`P6.0` Complete** (`P6.1`–`P6.5` Planned) |
+| **`v0.6.0`** | `release/v0.6.0` | Extensibility Release | Environment-neutral `@paradox/sdk`, Node `@paradox/cli`, cooperative async, sequential sweeps, assertions, bundled dist candidates | **`P6.1` Complete** (`P6.2`–`P6.5` Planned) |
 
 ---
 
@@ -89,10 +89,10 @@ This document defines the authoritative release charters across PARADOX's planne
 
 ---
 
-## `v0.6.0` — Extensibility (`release/v0.6.0` — `P6.0` Complete)
+## `v0.6.0` — Extensibility (`release/v0.6.0` — `P6.1` Complete)
 
 - **Branch:** `release/v0.6.0` (branched off synchronized `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`)
-- **Dependencies:** `v0.5.0` merged on `main` + `P6.0` baseline defect remediation, `"0.6.0"` bump, normative [`docs/SDK_CLI_SPEC.md`](./SDK_CLI_SPEC.md), and isolated offline distribution probe (`DEC-031`).
+- **Dependencies:** `v0.5.0` merged on `main` + `P6.0` baseline remediation/bump/spec (`5cbb09e`) + `P6.1` `@paradox/sdk` (`12` packages, `DEC-032`).
 - **Scope (`P6.0`–`P6.5`):** 13 workspace packages (`@paradox/sdk` Layer 6, `@paradox/cli` Layer 7), environment-neutral cooperative async execution (`CooperativeYieldScheduler`), strict `FAILED_INTERNAL` classification + `5>1>4>3>2>0` CLI exit precedence, sequential bounded sweeps (`concurrency: 1`, `BATCH_LIMIT_CEILINGS`), 5-state fail-closed declarative assertions, versioned `SdkRunResultV1`/`BatchReportV1` provenance (`RESULT_FORMAT_VERSION = "1.0.0"`), counterfactual-vs-independent comparison separation, offline isolated `@xyphercore/paradox` + `@xyphercore/paradox-cli` staging artifacts, Studio interoperability verification, and runnable examples/docs.
 - **Explicit Non-Goals:** Publishing to npm or altering registry settings without explicit approval, modifying `"private": true` on source manifests, raw `SimulationEngine` hooks or arbitrary JS plugins, public Raft explorer APIs, schema `"1.4.0"`, IndexedDB `v4`, parallel batch execution, cloud services, or `$` spend.
 - **Release Gate Criteria (`P6.5` Target):** Preserved `v0.5.0` regression baseline + `P6.0` defect regression tests, SDK/CLI unit & Node/Worker/SDK/CLI canonical parity tests, empirical batch RSS/throughput measurements, isolated offline `.tgz` consumer verification, Chromium E2E passing under strict CSP, documentation sync, and maintainer approval.
