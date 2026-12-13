@@ -1,7 +1,25 @@
 export const SDK_VERSION = "0.6.0" as const;
 export const RESULT_FORMAT_VERSION = "1.0.0" as const;
 export const REPRODUCIBILITY_FORMAT_VERSION = "1.0.0" as const;
+export const BATCH_REPORT_VERSION = "1.0.0" as const;
+export const BATCH_SCHEMA_VERSION = "1.0.0" as const;
 export const SUPPORTED_EXPERIMENT_SCHEMA_VERSIONS = ["1.0.0", "1.1.0", "1.2.0", "1.3.0"] as const;
+
+export const BATCH_LIMIT_CEILINGS = {
+  maxBatchSweepSpecBytes: 1_048_576,
+  maxAxesPerBatch: 4,
+  defaultMaxRunsPerBatch: 32,
+  hardMaxRunsPerBatch: 128,
+  defaultMaxTotalEventsPerBatch: 2_000_000,
+  hardMaxTotalEventsPerBatch: 10_000_000,
+  maxAssertionsPerRun: 64,
+  maxAggregateAssertionsPerBatch: 64,
+  maxViolationsRetainedPerBatchRun: 16,
+  maxRetainedTraceEventsInBatchReport: 0,
+  progressiveReportAccumulationBytes: 8_388_608,
+  maxBatchReportSerializedBytes: 16_777_216,
+  concurrency: 1
+} as const;
 
 export interface SdkByteLimits {
   readonly maxExperimentJsonBytes: number;
@@ -1253,6 +1271,7 @@ export interface SdkRunResultV1 {
   };
   readonly metrics: SdkMetricsSnapshot;
   readonly replicationSummary: SdkReplicationConsistencySummary | null;
+  readonly replicationMaxLagEntries: number | null;
   readonly consensusReports: readonly SdkConsensusClusterReportView[];
   readonly reproducibility: SdkReproducibilityMetadata;
   readonly executionTelemetry: SdkExecutionTelemetry;
@@ -1321,4 +1340,383 @@ export interface SdkReferenceLabDescriptor {
   readonly summary: string;
   readonly learningObjectives: readonly string[];
   readonly expectedObservations: readonly string[];
+}
+
+export type AssertionOutcome = "PASS" | "FAIL" | "INCONCLUSIVE" | "NOT_APPLICABLE" | "ERROR";
+
+export type AssertionComparator =
+  | { readonly op: "eq"; readonly value: number | string | boolean }
+  | { readonly op: "neq"; readonly value: number | string | boolean }
+  | { readonly op: "gt"; readonly value: number }
+  | { readonly op: "gte"; readonly value: number }
+  | { readonly op: "lt"; readonly value: number }
+  | { readonly op: "lte"; readonly value: number }
+  | { readonly op: "between"; readonly min: number; readonly max: number }
+  | { readonly op: "in"; readonly values: readonly (number | string)[] };
+
+export type SdkAssertionMetricName =
+  | "generatedRequests"
+  | "completedRequests"
+  | "failedRequests"
+  | "pendingRequests"
+  | "droppedRequests"
+  | "timedOutRequests"
+  | "availabilityRatio"
+  | "latencyMeanMs"
+  | "latencyP50Ms"
+  | "latencyP95Ms"
+  | "latencyP99Ms"
+  | "latencyMaxMs"
+  | "throughputRps"
+  | "nodeQueueDepth"
+  | "nodeActiveSlots"
+  | "nodeUtilization"
+  | "nodeDowntimeMs"
+  | "nodeAvailabilityPct"
+  | "dlqMessages"
+  | "retriesAttempted"
+  | "retryBudgetExhausted"
+  | "retriesSuppressedForSafety"
+  | "circuitOpenTransitions"
+  | "circuitBreakerRejections"
+  | "rateLimitedRequests"
+  | "duplicateWritesPrevented"
+  | "clockSkewAnomalies"
+  | "diskIoErrors"
+  | "consensusElectionsStarted"
+  | "consensusElectionWins"
+  | "consensusCommittedEntries"
+  | "consensusAppliedClientOps"
+  | "consensusStaleReadsServed"
+  | "consensusDiskIoErrors"
+  | "consensusInvariantViolationsTotal";
+
+export type AssertionTarget =
+  | { readonly kind: "RUN_STATUS" }
+  | {
+      readonly kind: "METRIC";
+      readonly metric: SdkAssertionMetricName;
+      readonly nodeId?: string | undefined;
+    }
+  | {
+      readonly kind: "CONSENSUS_INVARIANT";
+      readonly clusterId: string;
+      readonly check: "ZERO_VIOLATIONS" | "HAS_ELECTED_LEADER" | "MIN_MAX_TERM";
+      readonly allowIncompleteEvidence?: boolean | undefined;
+    }
+  | {
+      readonly kind: "REPLICATION_INVARIANT";
+      readonly check:
+        | "ZERO_VIOLATIONS"
+        | "ZERO_ACKED_WRITES_LOST"
+        | "ZERO_SESSION_ANOMALIES"
+        | "MAX_OBSERVED_LAG_OPS";
+    }
+  | { readonly kind: "CANONICAL_HASH" }
+  | { readonly kind: "TRACE_TRUNCATED" };
+
+export interface DeclarativeAssertion {
+  readonly id: string;
+  readonly description?: string | undefined;
+  readonly target: AssertionTarget;
+  readonly when?: AssertionComparator | undefined;
+  readonly failOnAborted?: boolean | undefined;
+  readonly failOnNotApplicable?: boolean | undefined;
+}
+
+export interface AssertionEvaluation {
+  readonly id: string;
+  readonly description?: string | undefined;
+  readonly outcome: AssertionOutcome;
+  readonly passed: boolean;
+  readonly reasonCode: string;
+  readonly message: string;
+  readonly observedValue?: unknown;
+  readonly expectedSummary?: string | undefined;
+}
+
+export interface AssertionReport {
+  readonly total: number;
+  readonly passedCount: number;
+  readonly failCount: number;
+  readonly inconclusiveCount: number;
+  readonly notApplicableCount: number;
+  readonly errorCount: number;
+  readonly rollupOutcome: AssertionOutcome;
+  readonly allPassed: boolean;
+  readonly failOnNotApplicable: boolean;
+  readonly onlyRunStatusAssertions: boolean;
+  readonly evaluations: readonly AssertionEvaluation[];
+}
+
+export interface EvaluateAssertionsOptions {
+  readonly failOnNotApplicable?: boolean | undefined;
+}
+
+export type CompareAssertionMetricName =
+  | "completedRequestsDelta"
+  | "failedRequestsDelta"
+  | "availabilityRatioDelta"
+  | "throughputRpsDelta"
+  | "p95LatencyMsDelta"
+  | "meanLatencyMsDelta"
+  | "replicationWritesCommittedDelta"
+  | "resilienceRetryAttemptsDelta"
+  | "consensusViolationsDelta"
+  | "firstDivergencePresent"
+  | "durationsMatch"
+  | "tracesIdenticalPostFork";
+
+export interface DeclarativeCompareAssertion {
+  readonly id: string;
+  readonly description?: string | undefined;
+  readonly target: {
+    readonly kind: "COMPARE_DELTA";
+    readonly metric: CompareAssertionMetricName;
+  };
+  readonly when: AssertionComparator;
+  readonly failOnIncomplete?: boolean | undefined;
+  readonly failOnNotApplicable?: boolean | undefined;
+}
+
+export interface CompareAssertionReport extends AssertionReport {
+  readonly comparisonKind: "COUNTERFACTUAL_BRANCH" | "INDEPENDENT_EXPERIMENTS";
+}
+
+export type BatchSeedSpec =
+  | {
+      readonly mode: "LIST";
+      readonly seeds: readonly (number | string)[];
+    }
+  | {
+      readonly mode: "RANGE";
+      readonly startSeed: number;
+      readonly count: number;
+      readonly step?: number | undefined;
+    };
+
+export type BatchParameterTarget =
+  | {
+      readonly kind: "NODE_WORKLOAD_RPS";
+      readonly nodeId: string;
+      readonly values: readonly number[];
+    }
+  | {
+      readonly kind: "NODE_CAPACITY";
+      readonly nodeId: string;
+      readonly field: "maxConcurrency" | "maxQueueDepth" | "maxConnections";
+      readonly values: readonly number[];
+    }
+  | {
+      readonly kind: "LINK_LATENCY_MS";
+      readonly linkId: string;
+      readonly direction: SdkFaultDirection;
+      readonly values: readonly number[];
+    }
+  | {
+      readonly kind: "LINK_PACKET_LOSS";
+      readonly linkId: string;
+      readonly direction: SdkFaultDirection;
+      readonly values: readonly number[];
+    }
+  | {
+      readonly kind: "REPLICATION_MODE";
+      readonly nodeId: string;
+      readonly values: readonly ("ASYNC" | "SEMI_SYNC" | "SYNC_ALL")[];
+      readonly writeAckPolicy?: "LEADER_ONLY" | "SYNC_QUORUM" | "SYNC_ALL" | undefined;
+    }
+  | {
+      readonly kind: "CONSENSUS_ELECTION_TIMEOUT_MS";
+      readonly clusterId: string;
+      readonly minValues: readonly number[];
+      readonly maxValues: readonly number[];
+      readonly heartbeatIntervalMs?: number | undefined;
+    }
+  | {
+      readonly kind: "MUTATION_PRESET";
+      readonly label?: string | undefined;
+      readonly presets: readonly {
+        readonly label: string;
+        readonly mutations: readonly SdkBranchMutation[];
+      }[];
+    };
+
+export interface AggregateBatchAssertion {
+  readonly id: string;
+  readonly description?: string | undefined;
+  readonly scope: "ALL_RUNS" | "PASS_RATE" | "MEAN" | "MIN" | "MAX";
+  readonly target: AssertionTarget;
+  readonly comparator: AssertionComparator;
+  readonly perRunComparator?: AssertionComparator | undefined;
+  readonly minCompletedRunsFraction?: number | undefined;
+  readonly allowAbortedRuns?: boolean | undefined;
+  readonly failOnNotApplicable?: boolean | undefined;
+}
+
+export interface AggregateAssertionEvaluation {
+  readonly id: string;
+  readonly description?: string | undefined;
+  readonly scope: AggregateBatchAssertion["scope"];
+  readonly outcome: AssertionOutcome;
+  readonly passed: boolean;
+  readonly reasonCode: string;
+  readonly message: string;
+  readonly observedValue?: unknown;
+  readonly completedRunsEvaluated: number;
+  readonly totalScheduledRuns: number;
+}
+
+export interface AggregateBatchAssertionReport {
+  readonly total: number;
+  readonly passedCount: number;
+  readonly failCount: number;
+  readonly inconclusiveCount: number;
+  readonly notApplicableCount: number;
+  readonly errorCount: number;
+  readonly rollupOutcome: AssertionOutcome;
+  readonly allPassed: boolean;
+  readonly evaluations: readonly AggregateAssertionEvaluation[];
+}
+
+export interface BatchExperimentSpecV1 {
+  readonly batchSchemaVersion: typeof BATCH_SCHEMA_VERSION;
+  readonly name: string;
+  readonly description?: string | undefined;
+  readonly source:
+    | { readonly kind: "LAB"; readonly labId: string }
+    | { readonly kind: "EXPERIMENT"; readonly experiment: SdkExperimentDefinitionV1 }
+    | { readonly kind: "EXPERIMENT_FILE"; readonly path: string };
+  readonly seedSpec: BatchSeedSpec;
+  readonly sweepAxes?: readonly BatchParameterTarget[] | undefined;
+  readonly runLimits?: {
+    readonly maxVirtualTimeMs?: number | undefined;
+    readonly maxSimulationEvents?: number | undefined;
+    readonly maxRunsPerBatch?: number | undefined;
+    readonly maxTotalEventsPerBatch?: number | undefined;
+    readonly traceOverflowPolicy?: SdkTraceOverflowPolicy | undefined;
+  } | undefined;
+  readonly failFast?: boolean | undefined;
+  readonly failOnNotApplicable?: boolean | undefined;
+  readonly assertions?: readonly DeclarativeAssertion[] | undefined;
+  readonly aggregateAssertions?: readonly AggregateBatchAssertion[] | undefined;
+}
+
+export type BatchTrialOutcome =
+  | "COMPLETED"
+  | "RESOURCE_LIMIT"
+  | "CANCELLED"
+  | "FAILED_INTERNAL"
+  | "SKIPPED_BATCH_BUDGET"
+  | "SKIPPED_REPORT_SIZE_LIMIT"
+  | "SKIPPED_FAIL_FAST"
+  | "SKIPPED_CANCELLED";
+
+export interface BatchParameterAssignment {
+  readonly axisIndex: number;
+  readonly axisKind: BatchParameterTarget["kind"];
+  readonly label: string;
+  readonly value: string | number | Readonly<Record<string, unknown>>;
+}
+
+export interface BatchRunEntry {
+  readonly runIndex: number;
+  readonly runKey: string;
+  readonly trialOutcome: BatchTrialOutcome;
+  readonly effectiveSeed: string | number;
+  readonly parameterAssignments: readonly BatchParameterAssignment[];
+  readonly configDigest: string | null;
+  readonly recordedCommandsDigest: string | null;
+  readonly canonicalStateHash: string | null;
+  readonly traceDigest: SdkRunResultV1["traceDigest"] | null;
+  readonly termination: SdkRunResultV1["termination"] | null;
+  readonly metrics: SdkMetricsSnapshot | null;
+  readonly replicationSummary: SdkReplicationConsistencySummary | null;
+  readonly replicationMaxLagEntries: number | null;
+  readonly consensusViolationsRetained: readonly SdkRaftInvariantViolation[];
+  readonly consensusViolationsTotal: number;
+  readonly violationsSummaryTruncated: boolean;
+  readonly consensusClusterSummaries: readonly {
+    readonly clusterId: string;
+    readonly observationCount: number;
+    readonly violationCount: number;
+    readonly incompleteEvidence: boolean;
+    readonly maxTermObserved: number;
+    readonly observedLeaderCount: number;
+  }[];
+  readonly assertions: AssertionReport | null;
+  readonly executionTelemetry: SdkExecutionTelemetry | null;
+}
+
+export type BatchExecutionStatus =
+  | "COMPLETED"
+  | "PARTIAL_BUDGET_EXCEEDED"
+  | "PARTIAL_REPORT_LIMIT"
+  | "CANCELLED"
+  | "ABORTED_SAFETY_TIMEOUT"
+  | "FAIL_FAST_STOPPED"
+  | "FAILED_INTERNAL";
+
+export interface BatchReportV1 {
+  readonly reportFormatVersion: typeof BATCH_REPORT_VERSION;
+  readonly sdkVersion: string;
+  readonly engineVersion: string;
+  readonly batchName: string;
+  readonly batchSchemaVersion: typeof BATCH_SCHEMA_VERSION;
+  readonly status: BatchExecutionStatus;
+  readonly deterministic: boolean;
+  readonly concurrency: 1;
+  readonly specDigest: string;
+  readonly batchDigest: string;
+  readonly scheduledRunCount: number;
+  readonly executedRunCount: number;
+  readonly completedRunCount: number;
+  readonly skippedRunCount: number;
+  readonly totalEventsExecuted: number;
+  readonly batchBudgetExhausted: boolean;
+  readonly reportByteLimitReached: boolean;
+  readonly retainedSerializedBytes: number;
+  readonly limitsApplied: {
+    readonly maxRunsPerBatch: number;
+    readonly maxTotalEventsPerBatch: number;
+    readonly maxAxesPerBatch: number;
+    readonly maxAssertionsPerRun: number;
+    readonly maxViolationsRetainedPerBatchRun: number;
+    readonly maxRetainedTraceEventsInBatchReport: number;
+    readonly progressiveReportAccumulationBytes: number;
+    readonly maxBatchReportSerializedBytes: number;
+    readonly traceOverflowPolicy: SdkTraceOverflowPolicy;
+  };
+  readonly baseExperiment: SdkExperimentDefinitionV1;
+  readonly runs: readonly BatchRunEntry[];
+  readonly perRunAssertionsPassedCount: number;
+  readonly perRunAssertionsFailedCount: number;
+  readonly aggregateAssertions: AggregateBatchAssertionReport | null;
+  readonly overallAssertionsPassed: boolean;
+  readonly executionTelemetry: {
+    readonly deterministic: false;
+    readonly runtime: SdkExecutionTelemetry["runtime"];
+    readonly batchWallDurationMs: number;
+  };
+}
+
+export interface BatchProgressEvent {
+  readonly completedRuns: number;
+  readonly totalScheduledRuns: number;
+  readonly lastRunIndex: number;
+  readonly totalEventsExecuted: number;
+}
+
+export interface RunBatchOptions {
+  readonly maxRunsOverride?: number | undefined;
+  readonly extraAssertions?: readonly DeclarativeAssertion[] | undefined;
+  readonly failFast?: boolean | undefined;
+  readonly failOnNotApplicable?: boolean | undefined;
+  readonly resolveLab?: ((labId: string) => SdkExperimentDefinitionV1 | undefined) | undefined;
+  readonly signal?: CooperativeSignal | undefined;
+  readonly maxWallClockMs?: number | undefined;
+  readonly maxSliceWallMs?: number | undefined;
+  readonly maxSliceEvents?: number | undefined;
+  readonly scheduler?: CooperativeYieldScheduler | undefined;
+  readonly nowMs?: (() => number) | undefined;
+  readonly onProgress?: ((event: BatchProgressEvent) => void | Promise<void>) | undefined;
 }

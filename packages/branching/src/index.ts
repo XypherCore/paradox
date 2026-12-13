@@ -43,7 +43,8 @@ export {
 } from "./comparison.js";
 export {
   applyBranchMutationBatch,
-  exportBranchAsExperimentV1
+  exportBranchAsExperimentV1,
+  projectExperimentWithMutations
 } from "./mutations.js";
 export {
   captureSnapshotV2,

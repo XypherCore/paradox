@@ -1,5 +1,6 @@
 import { deepCloneJson } from "@paradox/core";
 import { REFERENCE_LABS, getReferenceLabById, type ReferenceLab } from "@paradox/labs";
+import { runBatch, runBatchAsync } from "./batch.js";
 import { ParadoxSdkError } from "./errors.js";
 import {
   runExperiment,
@@ -7,6 +8,9 @@ import {
   type CreateSimulationSessionOptions
 } from "./session.js";
 import type {
+  BatchExperimentSpecV1,
+  BatchReportV1,
+  RunBatchOptions,
   RunExecutionOptions,
   SdkExperimentDefinitionV1,
   SdkExperimentSchemaVersion,
@@ -85,6 +89,26 @@ export async function runLabAsync(
     throw new ParadoxSdkError("INVALID_ARGUMENT", `Unknown reference laboratory: "${idOrSlug}"`);
   }
   return runExperimentAsync(lab.definition, options);
+}
+
+export function runLabBatch(
+  spec: BatchExperimentSpecV1,
+  options: Omit<RunBatchOptions, "scheduler" | "maxSliceWallMs" | "maxSliceEvents" | "resolveLab"> = {}
+): BatchReportV1 {
+  return runBatch(spec, {
+    ...options,
+    resolveLab: (idOrSlug) => getLab(idOrSlug)?.definition
+  });
+}
+
+export async function runLabBatchAsync(
+  spec: BatchExperimentSpecV1,
+  options: Omit<RunBatchOptions, "resolveLab"> = {}
+): Promise<BatchReportV1> {
+  return runBatchAsync(spec, {
+    ...options,
+    resolveLab: (idOrSlug) => getLab(idOrSlug)?.definition
+  });
 }
 
 export type { SdkReferenceLabDescriptor };

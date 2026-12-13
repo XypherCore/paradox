@@ -5,6 +5,7 @@ import {
   TraceLineageStore,
   captureSnapshotV2,
   createBranchComparisonSession,
+  extractReplicationStats,
   verifyAndRestoreSnapshotV2,
   type AutoCheckpointPolicy,
   type BranchMutation,
@@ -1851,6 +1852,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
       traceDigest,
       metrics: this.getMetrics(),
       replicationSummary: this.getReplicationSummary(),
+      replicationMaxLagEntries: extractReplicationStats(sim)?.maxReplicaLagEntries ?? null,
       consensusReports: this.getConsensusReport(),
       reproducibility: {
         effectiveSeed: effective.seed,

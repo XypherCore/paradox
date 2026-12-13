@@ -1,8 +1,35 @@
 export {
+  BATCH_LIMIT_CEILINGS,
+  BATCH_REPORT_VERSION,
+  BATCH_SCHEMA_VERSION,
   REPRODUCIBILITY_FORMAT_VERSION,
   RESULT_FORMAT_VERSION,
   SDK_VERSION,
   SUPPORTED_EXPERIMENT_SCHEMA_VERSIONS,
+  type AggregateAssertionEvaluation,
+  type AggregateBatchAssertion,
+  type AggregateBatchAssertionReport,
+  type AssertionComparator,
+  type AssertionEvaluation,
+  type AssertionOutcome,
+  type AssertionReport,
+  type AssertionTarget,
+  type BatchExecutionStatus,
+  type BatchExperimentSpecV1,
+  type BatchParameterAssignment,
+  type BatchParameterTarget,
+  type BatchProgressEvent,
+  type BatchReportV1,
+  type BatchRunEntry,
+  type BatchSeedSpec,
+  type BatchTrialOutcome,
+  type CompareAssertionMetricName,
+  type CompareAssertionReport,
+  type DeclarativeAssertion,
+  type DeclarativeCompareAssertion,
+  type EvaluateAssertionsOptions,
+  type RunBatchOptions,
+  type SdkAssertionMetricName,
   type SdkByteLimits,
   type CooperativeSignal,
   type CooperativeYieldScheduler,
@@ -132,6 +159,22 @@ export {
   type CompareIndependentExperimentsAsyncInput,
   type CompareIndependentExperimentsInput
 } from "./comparison.js";
+export {
+  ALLOWED_ASSERTION_METRICS,
+  ALLOWED_COMPARE_METRICS,
+  evaluateAssertions,
+  evaluateCompareAssertions,
+  rollupAssertionOutcome,
+  validateAssertions,
+  validateCompareAssertions
+} from "./assertions.js";
+export {
+  parseBatchSpecJson,
+  runBatch,
+  runBatchAsync,
+  validateBatchSpec,
+  type ValidatedBatchPlan
+} from "./batch.js";
 
 export const SDK_PACKAGE_INFO = {
   packageName: "@paradox/sdk",
