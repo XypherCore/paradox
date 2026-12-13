@@ -3,7 +3,7 @@
 **Last Updated:** 2026-12-13  
 **Target Release Branch:** `release/v0.6.0` (branched off synchronized `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`)  
 **Engine & Package Baseline:** `0.6.0` (`PARADOX_CORE_VERSION = "0.6.0"`, `PARADOX_SNAPSHOT_FORMAT_VERSION = 2`)  
-**Governing Decisions:** `DEC-031` (`UQ-024`–`UQ-030`), `DEC-032` (`P6.1`), `DEC-033` (`P6.2`), `DEC-034` (`P6.3`) & Mandatory Corrections `#1`–`#9`
+**Governing Decisions:** `DEC-031` (`UQ-024`–`UQ-030`), `DEC-032` (`P6.1`), `DEC-033` (`P6.2`), `DEC-034` (`P6.3`), `DEC-035` (`P6.4`) & Mandatory Corrections `#1`–`#9`
 
 ---
 
@@ -109,10 +109,11 @@ Because public npm owns `@paradox` (`HTTP 200`) and unscoped `paradox` (`HTTP 20
 
 1. **Source Manifest Purity:** Every `packages/*/package.json` manifest retains `"private": true`, exact pinned versions, and `"license": "Apache-2.0"` in Git. Zero tracked manifests are weakened or mutated by build/test scripts.
 2. **Bundled SDK Architecture (`@xyphercore/paradox`):** Uses existing **`vite@8.4.0`** (Rolldown library mode, `0` new external devDependencies, `sourcemap: false`) to bundle private `@paradox/{core,trace,metrics,faults,resilience,components,protocols,schema,branching,labs}` modules into clean ES2022 entry bundles (`dist/index.js` without eager `labs`, plus `dist/labs.js`), marking **`zod`** external (`"zod": "4.6.7"`, `MIT`) paired with self-contained TypeScript declarations (`dist/index.d.ts`, `dist/labs.d.ts`) referencing zero `@paradox/*` workspace names.
-3. **Reproducible Isolated Staging Pipeline (`scripts/stage-dist.mjs` in `P6.4`):**
+3. **Reproducible Isolated Staging Pipeline (`scripts/lib/{dist-staging,isolated-consumer-check}.mjs`, `scripts/stage-dist.mjs`, `scripts/verify-{dist,sdk-dist,cli-dist}.mjs` — Implemented in `P6.4`):**
    - Outputs exclusively into gitignored `.dist-staging/` (never mutating `packages/*/package.json`).
-   - Copies compiled `dist/`, `LICENSE`, `NOTICE`, and `README.md` for `sdk` -> `.dist-staging/sdk/` and transforms `package.json` cleanly to `"name": "@xyphercore/paradox"`, omitting `"private"`, declaring `"dependencies": { "zod": "4.6.7" }`, valid `"exports"` (`.` and `./labs`), and `"files": ["dist", "LICENSE", "NOTICE", "README.md"]`.
-   - Generates `.dist-staging/cli/` -> `"name": "@xyphercore/paradox-cli"`, `"bin": { "paradox": "./dist/bin.js" }`, `"dependencies": { "@xyphercore/paradox": "0.6.0" }` (zero bundled duplicate simulation engine inside CLI!).
+   - Copies compiled `dist/`, `LICENSE`, `NOTICE`, and `README.md` for `sdk` -> `.dist-staging/.../sdk/` and writes a transient manifest cleanly for `"name": "@xyphercore/paradox"`, omitting `"private"`, declaring `"dependencies": { "zod": "4.6.7" }`, valid `"exports"` (`.` and `./labs`), and `"files": ["dist", "LICENSE", "NOTICE", "README.md"]`.
+   - Stages `cli` -> `.dist-staging/.../cli/` rewriting `"@paradox/sdk"` specifiers to `"@xyphercore/paradox"` cleanly in `.js`/`.d.ts` (`"name": "@xyphercore/paradox-cli"`, `"bin": { "paradox": "./dist/bin.js" }`, `"dependencies": { "@xyphercore/paradox": "0.6.0" }`, zero bundled duplicate simulation engine inside CLI!).
+   - Packs `zod-4.6.7.tgz`, `xyphercore-paradox-0.6.0.tgz`, and `xyphercore-paradox-cli-0.6.0.tgz` via `pnpm pack`, verifies tarball contents directly via `tar -tzf`, and executes offline external consumer verification (`tsconfig` strict + `declaration: true`, downstream `.d.ts` emission, ESM runtime + installed `.bin/paradox` execution).
    - Packs `xyphercore-paradox-0.6.0.tgz` and `xyphercore-paradox-cli-0.6.0.tgz` via `pnpm pack`.
 4. **Offline Isolated Consumer Gate:** Extracts/installs the packed `.tgz` tarballs into an isolated consumer directory **outside** the monorepo (`--offline`, resolving `zod` from local cached tarball/store without registry network calls), verifying:
    - Consumer `tsc --strict --noEmit` imports `@xyphercore/paradox` and `@xyphercore/paradox/labs` with **`0` unresolved `@paradox/*` specifiers**.

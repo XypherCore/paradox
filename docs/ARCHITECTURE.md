@@ -1,7 +1,7 @@
 # PARADOX — System Architecture Specification
 
 **Last Updated:** 2026-12-13  
-**Baseline Status:** `v0.5.0` Merged & Tagged (`main` @ `f4e4885`) · Active `release/v0.6.0` (`P6.3` Complete — `13` Workspace Packages)
+**Baseline Status:** `v0.5.0` Merged & Tagged (`main` @ `f4e4885`) · Active `release/v0.6.0` (`P6.4` Complete — `13` Workspace Packages + Distribution Staging)
 
 ---
 
@@ -70,9 +70,9 @@ flowchart TD
 
 ---
 
-## 2. Monorepo Package DAG (`13` Active Packages in `P6.3` — Acyclic)
+## 2. Monorepo Package DAG (`13` Active Packages in `P6.4` — Acyclic)
 
-### Active Workspace Packages (`13` Packages — `0.6.0` on `release/v0.6.0` `P6.3`)
+### Active Workspace Packages (`13` Packages — `0.6.0` on `release/v0.6.0` `P6.4`)
 | Package | Internal Dependencies | External Runtime Dependencies | Responsibility |
 | :--- | :--- | :--- | :--- |
 | **`@paradox/core`** | *(none)* | *(none)* | Virtual clock, indexed binary min-heap, SFC32 PRNG, `canonicalStringify`/`sha256Hex`/`IncrementalSha256`, engine loop, snapshots, error types |

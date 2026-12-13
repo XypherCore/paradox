@@ -1,6 +1,8 @@
-# `@paradox/cli`
+# `@paradox/cli` (Candidate Distribution Target: `@xyphercore/paradox-cli`)
 
-Headless Node.js `>=22.12.0` command-line interface (`paradox`) for PARADOX deterministic distributed-systems simulation, consuming `@paradox/sdk` exclusively.
+Headless Node.js `>=22.12.0` command-line interface (`paradox`) for PARADOX deterministic distributed-systems simulation, consuming `@paradox/sdk` exclusively (and rewritten cleanly to depend on external `@xyphercore/paradox` when staged offline via `pnpm stage:dist` / `pnpm verify:cli-dist` without duplicating simulation internals).
+
+> **Publication Status Notice (`v0.6.0`):** Tracked workspace manifests retain `"private": true` (`Apache-2.0`). Staged `.tgz` candidates have **NOT** been published to npm.
 
 ## Commands (`P6.2` + `P6.3`)
 

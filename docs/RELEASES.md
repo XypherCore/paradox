@@ -16,7 +16,7 @@ This document defines the authoritative release charters across PARADOX's planne
 | **`v0.3.1`** | `release/v0.3.1` | Maintenance Hotfix | Studio IndexedDB `v3` bijective scoped storage isolation, atomic migration & `schemaVersion` repair | Merged (`8174797`, PR #5) |
 | **`v0.4.0`** | `release/v0.4.0` | Feature Release | `@paradox/resilience`, `MessageQueue`, retries/budgets, circuit breakers, rate limiting, clock skew & disk faults | Merged & Tagged (`v0.4.0` @ `5652f7e`) |
 | **`v0.5.0`** | `release/v0.5.0` | Feature Release | Fixed-membership Figure 2 Raft consensus, Schema `"1.3.0"`, consensus invariants, Studio Workbench, labs `20`–`29` | Merged & Tagged (`v0.5.0` @ `f4e4885`) |
-| **`v0.6.0`** | `release/v0.6.0` | Extensibility Release | Environment-neutral `@paradox/sdk`, Node `@paradox/cli`, cooperative async, sequential sweeps, fail-closed assertions, bundled dist candidates | **`P6.3` Complete** (`P6.4`–`P6.5` Planned) |
+| **`v0.6.0`** | `release/v0.6.0` | Extensibility Release | Environment-neutral `@paradox/sdk`, Node `@paradox/cli`, cooperative async, sequential sweeps, fail-closed assertions, bundled dist candidates & Studio interop | **`P6.4` Complete** (`P6.5` Planned) |
 
 ---
 
