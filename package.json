@@ -18,7 +18,10 @@
     "stage:dist": "node scripts/stage-dist.mjs",
     "verify:sdk-dist": "node scripts/verify-sdk-dist.mjs",
     "verify:cli-dist": "node scripts/verify-cli-dist.mjs",
-    "verify:dist": "node scripts/verify-dist.mjs"
+    "verify:dist": "node scripts/verify-dist.mjs",
+    "verify:parity": "node scripts/verify-cross-runtime-parity.mjs",
+    "verify:examples": "node scripts/verify-examples.mjs",
+    "benchmark:v060": "node scripts/benchmark-v060.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
