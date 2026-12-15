@@ -10,7 +10,6 @@
   "include": ["src/**/*.ts"],
   "references": [
     { "path": "../core/tsconfig.build.json" },
-    { "path": "../trace/tsconfig.build.json" },
     { "path": "../faults/tsconfig.build.json" }
   ]
 }

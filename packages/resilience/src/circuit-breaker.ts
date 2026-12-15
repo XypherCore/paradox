@@ -88,19 +88,21 @@ export interface CircuitBreakerSnapshot {
   readonly staleOutcomesIgnored: number;
 }
 
-function validateCircuitBreakerConfig(cfg: CircuitBreakerConfig): {
-  enabled: boolean;
-  slidingWindowSize: number;
-  minimumNumberOfCalls: number;
-  failureRateThreshold: number;
-  consecutiveFailureThreshold: number | null;
-  openDurationMs: number;
-  halfOpenMaxCalls: number;
-  halfOpenSuccessThreshold: number;
-  resetOnCrash: boolean;
-  cooldownClockMode: CircuitCooldownClockMode;
-  countRateLimitAsFailure: boolean;
-} {
+export interface ValidatedCircuitBreakerConfig {
+  readonly enabled: boolean;
+  readonly slidingWindowSize: number;
+  readonly minimumNumberOfCalls: number;
+  readonly failureRateThreshold: number;
+  readonly consecutiveFailureThreshold: number | null;
+  readonly openDurationMs: number;
+  readonly halfOpenMaxCalls: number;
+  readonly halfOpenSuccessThreshold: number;
+  readonly resetOnCrash: boolean;
+  readonly cooldownClockMode: CircuitCooldownClockMode;
+  readonly countRateLimitAsFailure: boolean;
+}
+
+function validateCircuitBreakerConfig(cfg: CircuitBreakerConfig): ValidatedCircuitBreakerConfig {
   if (
     !Number.isInteger(cfg.slidingWindowSize) ||
     cfg.slidingWindowSize < 1 ||
@@ -173,7 +175,7 @@ function validateCircuitBreakerConfig(cfg: CircuitBreakerConfig): {
  * Every state transition increments generation so late responses from prior breaker states never corrupt new cycles.
  */
 export class CircuitBreaker {
-  private config: ReturnType<typeof validateCircuitBreakerConfig>;
+  private config: ValidatedCircuitBreakerConfig;
   private state: CircuitBreakerState = "CLOSED";
   private generation = 1;
   private openUntilClockUs = 0;
@@ -279,8 +281,8 @@ export class CircuitBreaker {
     return this.generation;
   }
 
-  public getConfig(): Readonly<ReturnType<typeof validateCircuitBreakerConfig>> {
-    return this.config;
+  public getConfig(): Readonly<ValidatedCircuitBreakerConfig> {
+    return { ...this.config };
   }
 
   public getFailureRate(): number {

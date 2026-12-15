@@ -115,12 +115,17 @@ function isTerminalStatus(status: RunStatus): boolean {
     status === "COMPLETED_BY_CONDITION" ||
     status === "ABORTED_LIMIT_EXCEEDED" ||
     status === "ABORTED_SAFETY_TIMEOUT" ||
-    status === "ABORTED_USER_CANCEL"
+    status === "ABORTED_USER_CANCEL" ||
+    status === "FAILED_INTERNAL"
   );
 }
 
 function isNondeterministicAbort(status: RunStatus): boolean {
-  return status === "ABORTED_SAFETY_TIMEOUT" || status === "ABORTED_USER_CANCEL";
+  return (
+    status === "ABORTED_SAFETY_TIMEOUT" ||
+    status === "ABORTED_USER_CANCEL" ||
+    status === "FAILED_INTERNAL"
+  );
 }
 
 function resetPaceAnchor(): void {

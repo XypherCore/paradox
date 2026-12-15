@@ -207,7 +207,7 @@ All implementation phases are organized strictly under their parent **product ve
 
 ---
 
-## Version `v0.5.0` — Distributed Coordination and Consensus (`release/v0.5.0`)
+## Version `v0.5.0` — Distributed Coordination and Consensus (`Merged & Tagged @ f4e4885`)
 
 *(Approved `2026-12-09` under `DEC-030`, Maintainer Decisions `UQ-017`–`UQ-023`, Mandatory Corrections `#1`–`#9`, and [`docs/CONSENSUS_SPEC.md`](./CONSENSUS_SPEC.md).)*
 
@@ -235,6 +235,38 @@ All implementation phases are organized strictly under their parent **product ve
 1. **Objective:** Add grounded Consensus Studio telemetry, term/role/quorum badges, log/`commitIndex`/`lastApplied` inspection, election/RPC causal timelines, invariant status panels, and counterfactual consensus comparison without fabricated state.
 2. **Delivered:** Bounded `RaftNodeComponent.getConsensusInspection` & `RaftInvariantMonitor` `electionHistory`, `"raft_node"`/`"raft_consensus"` `PROTOCOL_MODEL_DOCS`, worker `consensusSummary`/`consensusTimeSeries`/`consensusNodeDetails`/`consensusClusters` streaming, per-wave/engine Rolldown chunking (`< 315 kB` client chunks), `studio-store.ts` `"1.3.0"` IDLE auto-upgrade + `addRaftCluster(3 | 5)`, canvas/edge packet visualization, `NodeConfigForm` + `FaultInjectionPanel` disk/clock support, `RightInspector` Leaders Observed by Term + 7 invariant badges + counterexamples + bounded log/KV inspector, SVG consensus charts, `ForkMutateModal` `UPDATE_CONSENSUS_CONFIG`, `BranchCompareTab` `BranchConsensusComparison`, `ModelDocsModal`, and P5.5 unit/worker/E2E suites.
 
-### Phase P5.6 — Reference Labs (`20`–`29`), Bounded Search, Benchmarks & Release Readiness (`Complete — Awaiting Maintainer Merge/Tag Approval`)
+### Phase P5.6 — Reference Labs (`20`–`29`), Bounded Search, Benchmarks & Release Readiness (`Complete & Merged @ f4e4885`)
 1. **Objective:** Author curated Raft labs `20`–`29`, real-transition bounded state exploration with full search telemetry & honest truncation disclosure, adversarial multi-seed partition/crash matrix, benchmarks, Chromium E2E, and release-readiness audit.
 2. **Delivered:** `raft-explorer.ts` (real-transition `SimulationEngine` + `RaftNodeComponent` bounded BFS/DFS explorer & 1-minimal ddmin minimizer) + `raft-adversarial.test.ts` (`100`-seed `N ∈ {3,5,7}` fault matrix passing `0` safety violations with separate conditional liveness reporting), `RaftInvariantMonitor` `rec.log` post-completion memory release (`107,756` events / `4.74 s`), 10 curated Consensus Labs (`20`–`29`) in `@paradox/labs` (`29/29` Node vs `@vitest/web-worker` parity), `20/20` Playwright Chromium E2E specs, empirical benchmarks & license audit in [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md), and synchronized governance/release docs.
+
+---
+
+## Version `v0.6.0` — Extensibility (`release/v0.6.0`)
+
+**Branch:** `release/v0.6.0` (branched off `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`) | **Target Baseline:** `DEC-031` (`UQ-024`–`UQ-030`, Corrections `#1`–`#9`), [`SDK_CLI_SPEC.md`](./SDK_CLI_SPEC.md)
+
+### Phase P6.0 — Baseline Sync, Defect Remediation, Engine Bump, Spec & Dist Probe (`Complete`)
+1. **Objective:** Synchronize baseline, reconcile stale release docs + Lab 29 benchmark addendum, reproduce and fix `B1`–`B4` defects (`FAILED_INTERNAL`, restore/rollback guards, isolated consensus views, cloned getters, missing `nowMs` / comparison slice yield, exported `.d.ts` snapshot types), advance engine/workspace version to `"0.6.0"` (`<0.7.0`, `"v0.5.0"` rung), finalize `SDK_CLI_SPEC.md`, and run an isolated `.tgz` distribution feasibility probe.
+2. **Gate Status:** Verification & isolated `.tgz` probe passed (`5cbb09e`); P6.1 authorized.
+
+### Phase P6.1 — `@paradox/sdk` Core Contract, Cooperative Async & Comparison (`Complete — Reviewed & Approved`)
+1. **Objective:** Scaffold `@paradox/sdk` (Layer 6, `12th` workspace package, `"types": []`), self-contained public DTOs (`RESULT_FORMAT_VERSION = "1.0.0"`, `REPRODUCIBILITY_FORMAT_VERSION = "1.0.0"`), strict SemVer 2.0.0 compatibility parsing, defensive ingress/egress cloning, `ExperimentBuilder`, private-encapsulated `SimulationSession`, single-flight `CooperativeYieldScheduler` async execution & cancellation, `SdkReproducibilityArtifactV1` export/replay, `WorkspaceBundleV2` portability, `compareBranches` vs `compareIndependentExperiments`, lazy `@paradox/sdk/labs` entrypoint, and tracked offline packaging tooling (`scripts/verify-sdk-dist.mjs`).
+2. **Gate Status:** Approved (`P6.2` authorized).
+
+### Phase P6.2 — Headless Runtime & `@paradox/cli` (`Complete — Reviewed & Approved`)
+1. **Objective:** Scaffold `@paradox/cli` (Layer 7, `13th` workspace package, `paradox` binary) consuming `@paradox/sdk` exclusively across `--version`/`-V`, `--help`/`-h`, `labs list`, `labs run`, `validate`, `run`, `replay` (`artifact`/`bundle`/`experiment`), and `compare` (`expA`/`expB`, `--branch-a`/`--branch-b`, `--fork-from` + `--mutations`), with `SIGINT`/`SIGTERM` cancellation, `--wall-timeout-ms`, strict `5>1>4>3>2>0` exit precedence, strict JSON `stdout` isolation, streaming chunk byte limits, pre-flight collision guards, atomic writes, and async comparison hardening across `@paradox/sdk`.
+2. **Gate Status:** **STOP after `P6.2`** — await maintainer review before `P6.3`.
+
+### Phase P6.3 — Bounded Batch Execution, Fail-Closed Assertions & Reports (`Complete — Reviewed & Approved`)
+1. **Objective:** Implement sequential `runBatch` / `runBatchAsync` with aggregate `BATCH_LIMIT_CEILINGS`, 5-state fail-closed declarative assertions (`PASS`/`FAIL`/`INCONCLUSIVE`/`NOT_APPLICABLE`/`ERROR`), `paradox batch`, `--assert`, and CI gate verification suites.
+2. **Delivered:** `projectExperimentWithMutations` (`@paradox/branching`), `SdkRunResultV1.replicationMaxLagEntries`, zero-`eval` `evaluateAssertions`/`evaluateCompareAssertions`, bounded sequential `runBatch`/`runBatchAsync`/`runLabBatch`/`runLabBatchAsync` (`<= 128` runs, `<= 4` axes, `<= 10M` cumulative events, `<= 1 MiB` batch spec, `<= 16` retained violations/run, `0` retained traces, `8 MiB`/`16 MiB` progressive report cutoffs, separate `perRunComparator` on `PASS_RATE`, telemetry-free `batchDigest`), CLI `--assert`/`--fail-on-not-applicable` + `paradox batch`, [`examples/ci-gate/`](../examples/ci-gate/README.md), and Vitest/subprocess gates.
+3. **Gate Status:** **STOP after `P6.3`** — await maintainer code review before `P6.4`.
+
+### Phase P6.4 — Bundled Staging, Offline Consumer Tests & Studio Interoperability (`Complete — Pending Maintainer Review`)
+1. **Objective:** Add shared offline Vite/Rolldown SDK bundling + CLI specifier-rewriting staging (`.dist-staging/`, `@xyphercore/paradox` and `@xyphercore/paradox-cli`), offline `.tgz` external consumer smoke/type/`.d.ts`/CLI suites, and `WorkspaceBundleV2` SDK<->CLI<->Studio round-trip & bundle-size verification without rewriting Studio's worker architecture.
+2. **Delivered:** `scripts/lib/{dist-staging,isolated-consumer-check}.mjs`, `scripts/stage-dist.mjs`, `scripts/verify-{dist,sdk-dist,cli-dist}.mjs` (verifying `tar -tzf`, `LICENSE`/`NOTICE`, zero `.map`/`workspace:*`/internal `.d.ts` leaks, downstream `declaration: true`, and isolated installed `.bin/paradox` execution without duplicate bundled engine), bounded `paradox validate --kind bundle --json` metadata output, `exitCodeForComparedBranchStatus` handling on saved `PAUSED`/`IDLE` branches, `packages/cli/tests/studio-interop-contracts.test.ts` (schemas `"1.0.0"`–`"1.3.0"`), Playwright Chromium E2E Test `#21` (`WorkspaceBundleV2` round-trip + `"0.5.0"` IDB `v3` preservation under `connect-src 'none'`), and Studio Vite chunk size audit (`<= 316.02 kB` client JS chunks).
+3. **Gate Status:** **STOP after `P6.4`** — await maintainer code review before `P6.5`.
+
+### Phase P6.5 — Scale Benchmarks, Examples, Documentation & Release Readiness (`Complete — Pending Maintainer Release Approval`)
+1. **Objective:** Measure empirical batch RSS (`< 512 MiB` target) and throughput benchmarks, author runnable examples (`examples/01`–`09` + `ci-gate`) and developer guide (`SDK_GUIDE.md`), verify 6-path 29-lab cross-runtime parity, execute full regression/E2E/licensing gates, publish `VERIFICATION_REPORT_v0.6.0.md`, and prepare PR for maintainer release authorization.
+2. **Delivered:** Expanded `packages/sdk/tests/labs-parity.test.ts` & added `packages/cli/tests/cross-runtime-parity.test.ts` + `scripts/verify-cross-runtime-parity.mjs` (`29/29` labs across Direct Engine, SDK Sync, SDK Async slice=`7`/`2000`, Bundled SDK Chromium Web Worker CSP, Studio `simulation.worker` Chromium CSP, and CLI Subprocess + checkpoint/restore + live-command reproducibility); added reproducible `scripts/benchmark-v060.mjs` (`225.34 MiB` peak RSS on 32-run consensus batch, `8.12 ms` median Lab 29 comparison slicing, honest `+2.19%` step-loop vs `+35.9%–62.4%` full end-to-end overhead profiling); authored and executed `9`+`1` examples (`examples/README.md`, `verify:examples`); authored [`SDK_GUIDE.md`](./SDK_GUIDE.md) and [`VERIFICATION_REPORT_v0.6.0.md`](./VERIFICATION_REPORT_v0.6.0.md); and synchronized repository release documentation cleanly ahead of maintainer review.

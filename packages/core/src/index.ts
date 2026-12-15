@@ -20,6 +20,7 @@ export {
   type BatchResult,
   type RunOutcome,
   type SimulationEngineConfig,
+  type StepBatchOptions,
   type StepResult
 } from "./engine.js";
 export { ParadoxError, type ParadoxErrorCode } from "./errors.js";
@@ -54,7 +55,7 @@ export {
   type TraceRecorder
 } from "./types.js";
 
-export const PARADOX_CORE_VERSION = "0.5.0" as const;
+export const PARADOX_CORE_VERSION = "0.6.0" as const;
 export const PARADOX_SNAPSHOT_FORMAT_VERSION = 2 as const;
 
 export const CORE_BOUNDARY = {

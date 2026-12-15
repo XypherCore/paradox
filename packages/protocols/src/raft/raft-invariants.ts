@@ -602,6 +602,26 @@ export class RaftInvariantMonitor implements SimulationComponent {
     return this.buildClusterReport(ledger);
   }
 
+  public summarizeLedgers(
+    clusterBranches: ReadonlyArray<readonly [string, string]>
+  ): { readonly totalViolations: number; readonly anyIncompleteEvidence: boolean } {
+    let totalViolations = 0;
+    let anyIncompleteEvidence = false;
+    const seenKeys = new Set<string>();
+    for (const [clusterId, branchId] of clusterBranches) {
+      const key = encodeClusterBranchKey(clusterId, branchId);
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const ledger = this.ledgers.get(key);
+      if (!ledger) continue;
+      totalViolations += ledger.violations.length + ledger.violationsDroppedCount;
+      if (ledger.incompleteEvidence) {
+        anyIncompleteEvidence = true;
+      }
+    }
+    return { totalViolations, anyIncompleteEvidence };
+  }
+
   public getReport(): RaftInvariantReport {
     const counts = zeroInvariantCounts();
     const clusters: ClusterInvariantReport[] = [];
@@ -1209,7 +1229,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
       electionHistory: deepCloneJson(ledger.electionHistory),
       committedCount: ledger.committedEntries.size,
       appliedCount: ledger.appliedEntries.size,
-      violations: [...ledger.violations]
+      violations: deepCloneJson(ledger.violations)
     };
   }
 

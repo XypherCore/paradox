@@ -1,14 +1,18 @@
 export { PROTOCOL_MODEL_DOCS, type ProtocolModelDoc } from "./protocol-docs.js";
 export {
   REPLICATION_MONITOR_ID,
-  ReplicationConsistencyMonitor
+  ReplicationConsistencyMonitor,
+  type MonitorSerializedSnapshot,
+  type TrackedWriteRecord
 } from "./replication-monitor.js";
 export {
   ReplicatedPrimaryComponent,
+  type PrimarySerializedSnapshot,
   type ReplicatedPrimaryOptions
 } from "./replicated-primary.js";
 export {
   ReplicatedReplicaComponent,
+  type ReplicaSerializedSnapshot,
   type ReplicatedReplicaOptions
 } from "./replicated-replica.js";
 export {
@@ -74,11 +78,17 @@ export {
 export {
   RaftNodeComponent,
   extractConsensusSummaryView,
+  type DurableRaftState,
+  type PendingOutboundRpc,
+  type PendingRaftClientOp,
+  type PersistAction,
+  type PersistQueueItem,
   type RaftConsensusReconfigurePatch,
   type RaftKvEntryPreview,
   type RaftLogEntryPreview,
   type RaftNodeInspectionSnapshot,
   type RaftNodeOptions,
+  type RaftNodeSerializedSnapshot,
   type RaftPeerProgressView,
   type RaftPendingClientOpPreview
 } from "./raft/raft-node.js";
@@ -101,5 +111,5 @@ export {
 
 export const PROTOCOLS_PACKAGE_INFO = {
   packageName: "@paradox/protocols",
-  version: "0.5.0"
+  version: "0.6.0"
 } as const;

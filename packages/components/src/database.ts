@@ -57,7 +57,7 @@ export interface DatabaseOptions {
   readonly metricsSink?: SimulationMetricsSink | undefined;
 }
 
-interface ActiveDbOp {
+export interface ActiveDbOp {
   opKey?: string | undefined;
   requestId: string;
   generation: number;
@@ -67,7 +67,7 @@ interface ActiveDbOp {
   idempotencyFingerprint?: string | undefined;
 }
 
-interface DatabaseSerializedSnapshot {
+export interface DatabaseSerializedSnapshot {
   availability: "HEALTHY" | "CRASHED";
   generation: number;
   activeOps: ActiveDbOp[];

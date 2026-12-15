@@ -103,7 +103,7 @@ export interface DeadLetterRecord {
   readonly deliveryCount: number;
 }
 
-interface PendingDiskEnqueueOp {
+export interface PendingDiskEnqueueOp {
   readonly opId: string;
   readonly generation: number;
   readonly timerId: string;
@@ -111,12 +111,29 @@ interface PendingDiskEnqueueOp {
   readonly fingerprint: string;
 }
 
-interface PendingRedeliveryTimer {
+export interface PendingRedeliveryTimer {
   readonly queueItemId: string;
   readonly timerId: string;
 }
 
-interface MessageQueueSerializedSnapshot {
+export interface QueueInspectionItem {
+  readonly queueSeq: number;
+  readonly requestId: string;
+  readonly deliveryCount: number;
+}
+
+export interface QueueInspectionView {
+  readonly queueDepth: number;
+  readonly inFlightCount: number;
+  readonly dlqDepth: number;
+  readonly backpressureActive: boolean;
+  readonly dlqDroppedCount: number;
+  readonly messagesLostOnCrash: number;
+  readonly queuedPreview: readonly QueueInspectionItem[];
+  readonly dlqPreview: readonly DeadLetterRecord[];
+}
+
+export interface MessageQueueSerializedSnapshot {
   readonly availability: "HEALTHY" | "CRASHED";
   readonly generation: number;
   readonly consumerIds: readonly string[];
@@ -365,20 +382,7 @@ export class MessageQueueComponent implements SimulationComponent {
     return this.dlq.map((d) => ({ ...d }));
   }
 
-  public getQueueInspection(maxPreview = 24): {
-    readonly queueDepth: number;
-    readonly inFlightCount: number;
-    readonly dlqDepth: number;
-    readonly backpressureActive: boolean;
-    readonly dlqDroppedCount: number;
-    readonly messagesLostOnCrash: number;
-    readonly queuedPreview: readonly {
-      readonly queueSeq: number;
-      readonly requestId: string;
-      readonly deliveryCount: number;
-    }[];
-    readonly dlqPreview: readonly DeadLetterRecord[];
-  } {
+  public getQueueInspection(maxPreview = 24): QueueInspectionView {
     return {
       queueDepth: this.readyQueue.length,
       inFlightCount: this.inFlightDeliveries.size,
@@ -607,21 +611,44 @@ export class MessageQueueComponent implements SimulationComponent {
     this.messagesLostOnCrash = s.messagesLostOnCrash as number;
     this.rateDrainEventId = s.rateDrainEventId ?? null;
 
-    this.readyQueue = (s.readyQueue as readonly QueuedMessageItem[]).map((q) => ({
-      ...q,
-      producerEnvelope: cloneAndValidateEnvelope(q.producerEnvelope, this.id)
-    }));
+    this.readyQueue = (s.readyQueue as readonly QueuedMessageItem[]).map((q) => {
+      if (!q || typeof q !== "object" || typeof q.queueItemId !== "string" || !Number.isSafeInteger(q.queueSeq)) {
+        throw new ParadoxError("INVALID_STATE", `Malformed readyQueue item in snapshot for ${this.id}`);
+      }
+      return {
+        ...q,
+        producerEnvelope: cloneAndValidateEnvelope(q.producerEnvelope, this.id)
+      };
+    });
     this.inFlightDeliveries.clear();
     for (const d of s.inFlightDeliveries as readonly InFlightDeliveryEntry[]) {
+      if (
+        !d ||
+        typeof d !== "object" ||
+        !d.item ||
+        typeof d.consumerId !== "string" ||
+        typeof d.deliveryAttemptId !== "string" ||
+        typeof d.ackTimeoutEventId !== "string"
+      ) {
+        throw new ParadoxError("INVALID_STATE", `Malformed inFlightDelivery in snapshot for ${this.id}`);
+      }
       const item: QueuedMessageItem = {
         ...d.item,
         producerEnvelope: cloneAndValidateEnvelope(d.item.producerEnvelope, this.id)
       };
       this.inFlightDeliveries.set(item.queueItemId, { ...d, item });
     }
-    this.dlq = (s.dlq as readonly DeadLetterRecord[]).map((r) => ({ ...r }));
+    this.dlq = (s.dlq as readonly DeadLetterRecord[]).map((r) => {
+      if (!r || typeof r !== "object" || typeof r.queueItemId !== "string" || typeof r.requestId !== "string") {
+        throw new ParadoxError("INVALID_STATE", `Malformed DLQ record in snapshot for ${this.id}`);
+      }
+      return { ...r };
+    });
     this.pendingDiskOps.clear();
     for (const op of s.pendingDiskOps as readonly PendingDiskEnqueueOp[]) {
+      if (!op || typeof op !== "object" || typeof op.opId !== "string" || typeof op.timerId !== "string") {
+        throw new ParadoxError("INVALID_STATE", `Malformed pendingDiskOp in snapshot for ${this.id}`);
+      }
       this.pendingDiskOps.set(op.opId, {
         ...op,
         envelope: cloneAndValidateEnvelope(op.envelope, this.id)
@@ -629,8 +656,11 @@ export class MessageQueueComponent implements SimulationComponent {
     }
     this.redeliveryWaiters.clear();
     for (const pair of s.redeliveryWaiters as readonly (readonly [QueuedMessageItem, PendingRedeliveryTimer])[]) {
+      if (!Array.isArray(pair) || pair.length !== 2 || !pair[0] || !pair[1] || typeof pair[1].timerId !== "string") {
+        throw new ParadoxError("INVALID_STATE", `Malformed redeliveryWaiter tuple in snapshot for ${this.id}`);
+      }
       const item: QueuedMessageItem = {
-        ...pair[0].producerEnvelope ? pair[0] : pair[0],
+        ...pair[0],
         producerEnvelope: cloneAndValidateEnvelope(pair[0].producerEnvelope, this.id)
       };
       this.redeliveryWaiters.set(item.queueItemId, { item, timer: { ...pair[1] } });

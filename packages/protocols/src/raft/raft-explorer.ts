@@ -3,6 +3,7 @@ import {
   PARADOX_CORE_VERSION,
   SimulationEngine,
   addSimTimeUs,
+  assertSafeJsonStructure,
   canonicalStringify,
   deepCloneJson,
   msToUs,
@@ -198,6 +199,10 @@ class ExplorerClientComponent implements SimulationComponent {
   }
 
   public restore(state: unknown): void {
+    assertSafeJsonStructure(state);
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
+      throw new ParadoxError("INVALID_STATE", "Invalid ExplorerClientComponent snapshot");
+    }
     const data = state as { readonly sentCount?: number; readonly replies?: NetworkEnvelope[] };
     this.sentCount = typeof data.sentCount === "number" ? data.sentCount : 0;
     this.replies = Array.isArray(data.replies) ? deepCloneJson(data.replies) : [];

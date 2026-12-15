@@ -38,7 +38,8 @@ export default tseslint.config(
       "packages/protocols/src/**/*.ts",
       "packages/schema/src/**/*.ts",
       "packages/branching/src/**/*.ts",
-      "packages/labs/src/**/*.ts"
+      "packages/labs/src/**/*.ts",
+      "packages/sdk/src/**/*.ts"
     ],
     rules: {
       "no-restricted-globals": [
@@ -72,6 +73,37 @@ export default tseslint.config(
           object: "performance",
           property: "now",
           message: "Use deterministic SimTimeUs virtual clock instead of performance.now()."
+        },
+        {
+          object: "crypto",
+          property: "randomUUID",
+          message: "Use deterministic sequence IDs instead of crypto.randomUUID()."
+        }
+      ]
+    }
+  },
+  {
+    files: ["packages/sdk/src/scheduler.ts"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        "window",
+        "document",
+        "localStorage",
+        "sessionStorage",
+        "indexedDB",
+        "fetch",
+        "XMLHttpRequest",
+        "WebSocket",
+        "EventSource",
+        "navigator"
+      ],
+      "no-restricted-properties": [
+        "error",
+        {
+          object: "Math",
+          property: "random",
+          message: "Use deterministic SFC32 PRNG streams from @paradox/core instead of Math.random()."
         },
         {
           object: "crypto",

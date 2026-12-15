@@ -889,7 +889,12 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
       set({ workerBusy: true, workerError: null, lockNotice: null, comparisonReport: null });
       try {
         const state = get();
-        if (clientInitializedForCurrentDraft && state.runStatus !== "ABORTED_SAFETY_TIMEOUT" && state.runStatus !== "ABORTED_USER_CANCEL") {
+        if (
+          clientInitializedForCurrentDraft &&
+          state.runStatus !== "ABORTED_SAFETY_TIMEOUT" &&
+          state.runStatus !== "ABORTED_USER_CANCEL" &&
+          state.runStatus !== "FAILED_INTERNAL"
+        ) {
           await workerClient.reset();
         } else if (state.validation.valid && state.validation.experiment) {
           await workerClient.initExperiment(state.validation.experiment);
@@ -1014,7 +1019,11 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
 
     captureCheckpoint: async (label) => {
       const state = get();
-      if (state.runStatus === "ABORTED_SAFETY_TIMEOUT" || state.runStatus === "ABORTED_USER_CANCEL") {
+      if (
+        state.runStatus === "ABORTED_SAFETY_TIMEOUT" ||
+        state.runStatus === "ABORTED_USER_CANCEL" ||
+        state.runStatus === "FAILED_INTERNAL"
+      ) {
         set({
           workerError: {
             code: "INVALID_STATE",
@@ -1110,7 +1119,11 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
 
     forkAndMutateBranch: async ({ parentCheckpointId, name, mutations, runImmediately = false }) => {
       const state = get();
-      if (state.runStatus === "ABORTED_SAFETY_TIMEOUT" || state.runStatus === "ABORTED_USER_CANCEL") {
+      if (
+        state.runStatus === "ABORTED_SAFETY_TIMEOUT" ||
+        state.runStatus === "ABORTED_USER_CANCEL" ||
+        state.runStatus === "FAILED_INTERNAL"
+      ) {
         set({
           workerError: {
             code: "INVALID_STATE",

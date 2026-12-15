@@ -160,3 +160,6 @@ vite.config.ts.timestamp-*
 test-results/
 playwright-report/
 blob-report/
+
+# Isolated distribution staging artifacts
+.dist-staging/

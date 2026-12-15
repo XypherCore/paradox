@@ -2,6 +2,7 @@ import {
   MAX_VIRTUAL_TIME_US,
   ParadoxError,
   assertSafeJsonStructure,
+  deepCloneJson,
   type SimTimeUs
 } from "@paradox/core";
 import { RESILIENCE_LIMIT_CEILINGS } from "./resource-budgets.js";
@@ -201,7 +202,7 @@ export class TokenBucketRateLimiter<T = unknown> {
   }
 
   public peekQueue(): readonly QueuedRateLimitEntry<T>[] {
-    return this.waitQueue;
+    return this.waitQueue.map((entry) => deepCloneJson(entry));
   }
 
   /**

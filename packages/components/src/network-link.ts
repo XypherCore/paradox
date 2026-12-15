@@ -45,17 +45,17 @@ export interface BidirectionalNetworkLinkOptions {
   readonly reverse: LinkDirectionOptions;
 }
 
-interface LatencySpikeEntry {
+export interface LatencySpikeEntry {
   faultId: string;
   addedLatencyUs: number;
 }
 
-interface PacketLossOverrideEntry {
+export interface PacketLossOverrideEntry {
   faultId: string;
   rate: number;
 }
 
-interface InFlightPacket {
+export interface InFlightPacket {
   deliveryEventId: string;
   direction: "FORWARD" | "REVERSE";
   sentAtUs: SimTimeUs;
@@ -63,7 +63,7 @@ interface InFlightPacket {
   envelope: NetworkEnvelope;
 }
 
-interface DirectionRuntimeState {
+export interface DirectionRuntimeState {
   connectivity: "CONNECTED" | "DISCONNECTED";
   baseLatencyUs: number;
   jitterUs: number;
@@ -74,7 +74,7 @@ interface DirectionRuntimeState {
   packetLossOverrides: PacketLossOverrideEntry[];
 }
 
-interface LinkSerializedSnapshot {
+export interface LinkSerializedSnapshot {
   forward: DirectionRuntimeState;
   reverse: DirectionRuntimeState;
   inFlight: InFlightPacket[];

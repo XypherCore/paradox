@@ -1,4 +1,8 @@
-export { MetricsCollector, type MetricsCollectorOptions } from "./metrics-collector.js";
+export {
+  MetricsCollector,
+  type CollectorSerializedState,
+  type MetricsCollectorOptions
+} from "./metrics-collector.js";
 export {
   METRIC_DEFINITIONS,
   type ComponentMetricSummary,
@@ -13,5 +17,5 @@ export {
 
 export const METRICS_PACKAGE_INFO = {
   packageName: "@paradox/metrics",
-  version: "0.5.0"
+  version: "0.6.0"
 } as const;

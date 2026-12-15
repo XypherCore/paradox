@@ -265,11 +265,12 @@ export class BranchManager {
     }
     if (
       parentCkpt.snapshot.kernelSnapshot.runStatus === "ABORTED_SAFETY_TIMEOUT" ||
-      parentCkpt.snapshot.kernelSnapshot.runStatus === "ABORTED_USER_CANCEL"
+      parentCkpt.snapshot.kernelSnapshot.runStatus === "ABORTED_USER_CANCEL" ||
+      parentCkpt.snapshot.kernelSnapshot.runStatus === "FAILED_INTERNAL"
     ) {
       throw new ParadoxError(
         "INVALID_STATE",
-        `Cannot fork branch from nondeterministic aborted checkpoint "${parentCkpt.checkpointId}"`
+        `Cannot fork branch from aborted or failed checkpoint "${parentCkpt.checkpointId}"`
       );
     }
 

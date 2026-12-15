@@ -43,7 +43,8 @@ export {
 } from "./comparison.js";
 export {
   applyBranchMutationBatch,
-  exportBranchAsExperimentV1
+  exportBranchAsExperimentV1,
+  projectExperimentWithMutations
 } from "./mutations.js";
 export {
   captureSnapshotV2,
@@ -76,5 +77,5 @@ export {
 
 export const BRANCHING_PACKAGE_INFO = {
   packageName: "@paradox/branching",
-  version: "0.5.0"
+  version: "0.6.0"
 } as const;

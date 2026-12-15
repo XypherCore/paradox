@@ -929,6 +929,37 @@ function mutateEffectiveConfigOnly(
 }
 
 /**
+ * Projects allowlisted BranchMutation items onto an ExperimentDefinitionV1 from t=0 and re-validates cleanly.
+ */
+export function projectExperimentWithMutations(
+  experiment: ExperimentDefinitionV1,
+  mutations: readonly BranchMutation[]
+): ExperimentDefinitionV1 {
+  if (mutations.length > BRANCHING_LIMITS.maxMutationsPerBatch) {
+    throw new ParadoxError(
+      "INVALID_BRANCH_MUTATION",
+      `Mutation batch exceeds maxMutationsPerBatch (${String(BRANCHING_LIMITS.maxMutationsPerBatch)})`
+    );
+  }
+  const projectedRaw = mutateEffectiveConfigOnly(
+    deepCloneJson(experiment),
+    mutations,
+    0 as SimTimeUs,
+    undefined
+  );
+  const validation = validateExperiment(projectedRaw);
+  if (!validation.valid || !validation.experiment) {
+    const first = validation.issues.find((i) => i.severity === "error");
+    throw new ParadoxError(
+      "INVALID_BRANCH_MUTATION",
+      `Invalid post-mutation experiment topology: ${first?.message ?? "schema check failed"}`,
+      { issues: validation.issues }
+    );
+  }
+  return validation.experiment;
+}
+
+/**
  * Validates and applies an ordered allowlisted BranchMutation batch atomically onto a restored HydratedSimulation.
  * Mutates live simulation state only after full schema & topology validation succeeds cleanly.
  */

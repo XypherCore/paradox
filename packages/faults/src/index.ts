@@ -33,10 +33,11 @@ export {
 export {
   FAULT_SCHEDULER_ID,
   FaultSchedulerComponent,
-  scheduleCommandRestoreIfNeeded
+  scheduleCommandRestoreIfNeeded,
+  type FaultSchedulerSnapshot
 } from "./fault-scheduler.js";
 
 export const FAULTS_PACKAGE_INFO = {
   packageName: "@paradox/faults",
-  version: "0.5.0"
+  version: "0.6.0"
 } as const;

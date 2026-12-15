@@ -14,6 +14,7 @@ function statusBadgeClass(runStatus: string): string {
     case "ABORTED_LIMIT_EXCEEDED":
     case "ABORTED_SAFETY_TIMEOUT":
     case "ABORTED_USER_CANCEL":
+    case "FAILED_INTERNAL":
       return "badge badge-error";
     default:
       return "badge badge-idle";
@@ -75,7 +76,9 @@ export function TopToolbar() {
   const isTrunkEditable = isIdle && activeBranchId === "trunk";
   const isRunning = runStatus === "RUNNING";
   const isNondeterministicAbort =
-    runStatus === "ABORTED_SAFETY_TIMEOUT" || runStatus === "ABORTED_USER_CANCEL";
+    runStatus === "ABORTED_SAFETY_TIMEOUT" ||
+    runStatus === "ABORTED_USER_CANCEL" ||
+    runStatus === "FAILED_INTERNAL";
   const isTerminal =
     runStatus === "COMPLETED_BY_CONDITION" ||
     runStatus === "ABORTED_LIMIT_EXCEEDED" ||

@@ -1,0 +1,92 @@
+{
+  "batchSchemaVersion": "1.0.0",
+  "name": "Raft Consensus Multi-Seed Election Timing Gate",
+  "description": "CI verification gate sweeping fixed-membership Raft election timeout bounds across deterministic seeds.",
+  "source": {
+    "kind": "LAB",
+    "labId": "20-cons-healthy-consensus"
+  },
+  "seedSpec": {
+    "mode": "RANGE",
+    "startSeed": 101,
+    "count": 3,
+    "step": 1
+  },
+  "sweepAxes": [
+    {
+      "kind": "CONSENSUS_ELECTION_TIMEOUT_MS",
+      "clusterId": "raft-cluster-1",
+      "minValues": [90, 110],
+      "maxValues": [155, 190]
+    }
+  ],
+  "runLimits": {
+    "maxVirtualTimeMs": 2200,
+    "maxRunsPerBatch": 12,
+    "maxTotalEventsPerBatch": 500000,
+    "traceOverflowPolicy": "RING_BUFFER"
+  },
+  "failFast": true,
+  "failOnNotApplicable": true,
+  "assertions": [
+    {
+      "id": "run-completed-cleanly",
+      "description": "Every trial must finish deterministically at its virtual-time horizon.",
+      "target": { "kind": "RUN_STATUS" },
+      "when": { "op": "eq", "value": "COMPLETED_BY_CONDITION" }
+    },
+    {
+      "id": "raft-zero-safety-violations",
+      "description": "Bounded-run Raft monitor must observe zero protocol or persistence violations.",
+      "target": {
+        "kind": "CONSENSUS_INVARIANT",
+        "clusterId": "raft-cluster-1",
+        "check": "ZERO_VIOLATIONS"
+      }
+    },
+    {
+      "id": "raft-leader-elected",
+      "description": "At least one active leader must hold office before virtual-time horizon.",
+      "target": {
+        "kind": "CONSENSUS_INVARIANT",
+        "clusterId": "raft-cluster-1",
+        "check": "HAS_ELECTED_LEADER"
+      }
+    },
+    {
+      "id": "raft-committed-progress",
+      "description": "Cluster must commit client/no-op entries during the test horizon.",
+      "target": {
+        "kind": "METRIC",
+        "metric": "consensusCommittedEntries"
+      },
+      "when": { "op": "gt", "value": 0 }
+    }
+  ],
+  "aggregateAssertions": [
+    {
+      "id": "all-runs-raft-safe",
+      "description": "All 6 scheduled Raft trials must complete with zero safety violations.",
+      "scope": "ALL_RUNS",
+      "target": {
+        "kind": "CONSENSUS_INVARIANT",
+        "clusterId": "raft-cluster-1",
+        "check": "ZERO_VIOLATIONS"
+      },
+      "comparator": { "op": "eq", "value": true },
+      "minCompletedRunsFraction": 1
+    },
+    {
+      "id": "all-runs-commit-progress",
+      "description": "100% of completed trials must commit Raft log entries.",
+      "scope": "PASS_RATE",
+      "target": {
+        "kind": "METRIC",
+        "metric": "consensusCommittedEntries"
+      },
+      "perRunComparator": { "op": "gt", "value": 0 },
+      "comparator": { "op": "gte", "value": 1 },
+      "minCompletedRunsFraction": 1
+    }
+  ]
+}

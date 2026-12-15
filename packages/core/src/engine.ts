@@ -41,6 +41,12 @@ export interface StepResult {
   readonly event: SimulationEvent | null;
 }
 
+export interface StepBatchOptions {
+  readonly maxEvents?: number | undefined;
+  readonly maxWallClockMs?: number | undefined;
+  readonly nowMs?: (() => number) | undefined;
+}
+
 export interface BatchResult {
   readonly stepsExecuted: number;
   readonly status: RunStatus;
@@ -148,6 +154,7 @@ export class SimulationEngine {
   private currentCausalParentEventId: string | null = null;
   private currentSeq = 0;
   private lastError: ParadoxError | undefined;
+  private rollbackInProgress = false;
 
   private recordedCommands: RecordedCommand[] = [];
   private replayCursor = 0;
@@ -358,7 +365,7 @@ export class SimulationEngine {
   }
 
   public getRecordedCommands(): readonly RecordedCommand[] {
-    return this.recordedCommands;
+    return deepCloneJson(this.recordedCommands);
   }
 
   public getLastError(): ParadoxError | undefined {
@@ -380,14 +387,8 @@ export class SimulationEngine {
       this.flushReplayCommandsForCurrentSeq();
       this.evaluateTerminationPrePop();
     } catch (error) {
-      if (
-        error instanceof ParadoxError &&
-        (error.code === "RESOURCE_LIMIT_EXCEEDED" || error.code === "ZERO_TIME_CYCLE_LIMIT_EXCEEDED")
-      ) {
-        this.runStatus = "ABORTED_LIMIT_EXCEEDED";
-        this.lastError = error;
-      }
-      throw error;
+      const wrapped = this.recordFailureStatus(error);
+      throw wrapped === error ? error : error;
     }
   }
 
@@ -444,11 +445,50 @@ export class SimulationEngine {
     reason: "ABORTED_SAFETY_TIMEOUT" | "ABORTED_USER_CANCEL",
     message?: string
   ): void {
+    if (this.currentEventId !== null) {
+      throw new ParadoxError(
+        "INVALID_STATE",
+        "Cannot call abortNonDeterministic() while an event transition is in progress"
+      );
+    }
+    if (this.isTerminalStatus(this.runStatus)) {
+      return;
+    }
     this.runStatus = reason;
     this.lastError = new ParadoxError(
       "WORKER_SAFETY_ABORT",
       message ?? `Simulation aborted non-deterministically (${reason})`
     );
+  }
+
+  /**
+   * Transitions a non-terminal engine into FAILED_INTERNAL after an unexpected host/wrapper failure
+   * between steps, preventing limit-error misclassification or leaving RUNNING state active.
+   */
+  public markFailedInternal(error: unknown): ParadoxError {
+    if (this.currentEventId !== null) {
+      throw new ParadoxError(
+        "INVALID_STATE",
+        "Cannot call markFailedInternal() while an event transition is in progress"
+      );
+    }
+    if (this.isTerminalStatus(this.runStatus)) {
+      return (
+        this.lastError ??
+        (error instanceof ParadoxError
+          ? error
+          : new ParadoxError("INVALID_STATE", error instanceof Error ? error.message : String(error)))
+      );
+    }
+    const normalized =
+      error instanceof ParadoxError &&
+      error.code !== "RESOURCE_LIMIT_EXCEEDED" &&
+      error.code !== "ZERO_TIME_CYCLE_LIMIT_EXCEEDED"
+        ? error
+        : new ParadoxError("INVALID_STATE", error instanceof Error ? error.message : String(error));
+    this.runStatus = "FAILED_INTERNAL";
+    this.lastError = normalized;
+    return normalized;
   }
 
   public step(): StepResult {
@@ -540,13 +580,7 @@ export class SimulationEngine {
         target.onEvent(event, ctx);
       }
     } catch (error) {
-      if (
-        error instanceof ParadoxError &&
-        (error.code === "RESOURCE_LIMIT_EXCEEDED" || error.code === "ZERO_TIME_CYCLE_LIMIT_EXCEEDED")
-      ) {
-        this.runStatus = "ABORTED_LIMIT_EXCEEDED";
-        this.lastError = error;
-      }
+      this.recordFailureStatus(error);
       throw error;
     } finally {
       this.currentEventId = null;
@@ -559,13 +593,7 @@ export class SimulationEngine {
     try {
       this.flushReplayCommandsForCurrentSeq();
     } catch (error) {
-      if (
-        error instanceof ParadoxError &&
-        (error.code === "RESOURCE_LIMIT_EXCEEDED" || error.code === "ZERO_TIME_CYCLE_LIMIT_EXCEEDED")
-      ) {
-        this.runStatus = "ABORTED_LIMIT_EXCEEDED";
-        this.lastError = error;
-      }
+      this.recordFailureStatus(error);
       throw error;
     }
     this.evaluateTerminationPostStep();
@@ -580,11 +608,7 @@ export class SimulationEngine {
   /**
    * Executes discrete steps cooperatively within an optional wall-clock slice budget (only evaluated between steps).
    */
-  public stepBatch(options: {
-    readonly maxEvents?: number;
-    readonly maxWallClockMs?: number;
-    readonly nowMs?: () => number;
-  }): BatchResult {
+  public stepBatch(options: StepBatchOptions): BatchResult {
     if (!this.initialized) {
       this.initialize();
     }
@@ -634,16 +658,14 @@ export class SimulationEngine {
         }
       }
     } catch (error) {
-      if (error instanceof ParadoxError) {
-        return {
-          status: this.runStatus,
-          virtualTimeUs: this.virtualTimeUs,
-          eventsProcessed: this.eventsProcessed,
-          canonicalStateHash: this.getCanonicalStateHash(),
-          error
-        };
-      }
-      throw error;
+      const recorded = this.recordFailureStatus(error);
+      return {
+        status: this.runStatus,
+        virtualTimeUs: this.virtualTimeUs,
+        eventsProcessed: this.eventsProcessed,
+        canonicalStateHash: this.getCanonicalStateHash(),
+        error: recorded
+      };
     }
 
     return {
@@ -773,7 +795,8 @@ export class SimulationEngine {
       "COMPLETED_BY_CONDITION",
       "ABORTED_LIMIT_EXCEEDED",
       "ABORTED_SAFETY_TIMEOUT",
-      "ABORTED_USER_CANCEL"
+      "ABORTED_USER_CANCEL",
+      "FAILED_INTERNAL"
     ]);
     if (!validStatuses.has(snapshot.runStatus)) {
       throw new ParadoxError("INVALID_STATE", `Invalid snapshot runStatus: ${String(snapshot.runStatus)}`);
@@ -909,12 +932,26 @@ export class SimulationEngine {
           this.traceRecorder.restoreAnchor(deepCloneJson(snapshot.traceAnchor));
         }
       }
-      if (this.metricsHook && snapshot.metricsState !== null) {
-        this.metricsHook.restore(deepCloneJson(snapshot.metricsState));
+      if (this.metricsHook) {
+        if (snapshot.metricsState !== null) {
+          this.metricsHook.restore(deepCloneJson(snapshot.metricsState));
+        } else {
+          this.metricsHook.reset?.();
+        }
       }
     } catch (err) {
-      if (backup) {
-        this.restore(backup);
+      if (backup && !this.rollbackInProgress) {
+        this.rollbackInProgress = true;
+        try {
+          this.restore(backup);
+        } catch (rollbackErr) {
+          throw new ParadoxError(
+            "INVALID_STATE",
+            `Rollback failed after restore error (${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)})`
+          );
+        } finally {
+          this.rollbackInProgress = false;
+        }
       }
       throw err;
     }
@@ -1084,12 +1121,31 @@ export class SimulationEngine {
     return true;
   }
 
+  private recordFailureStatus(error: unknown): ParadoxError {
+    if (
+      error instanceof ParadoxError &&
+      (error.code === "RESOURCE_LIMIT_EXCEEDED" || error.code === "ZERO_TIME_CYCLE_LIMIT_EXCEEDED")
+    ) {
+      this.runStatus = "ABORTED_LIMIT_EXCEEDED";
+      this.lastError = error;
+      return error;
+    }
+    const normalized =
+      error instanceof ParadoxError
+        ? error
+        : new ParadoxError("INVALID_STATE", error instanceof Error ? error.message : String(error));
+    this.runStatus = "FAILED_INTERNAL";
+    this.lastError = normalized;
+    return normalized;
+  }
+
   private isTerminalStatus(status: RunStatus): boolean {
     return (
       status === "COMPLETED_BY_CONDITION" ||
       status === "ABORTED_LIMIT_EXCEEDED" ||
       status === "ABORTED_SAFETY_TIMEOUT" ||
-      status === "ABORTED_USER_CANCEL"
+      status === "ABORTED_USER_CANCEL" ||
+      status === "FAILED_INTERNAL"
     );
   }
 }

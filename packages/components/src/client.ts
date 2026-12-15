@@ -84,7 +84,7 @@ export interface SessionWatermarkEntry {
   highestCompletedReadLsn: number;
 }
 
-interface PendingSessionMeta {
+export interface PendingSessionMeta {
   operation: OperationKind;
   sessionId: string;
   key: string;
@@ -96,7 +96,7 @@ interface PendingSessionMeta {
   requiredMinReadLsn: number;
 }
 
-interface PendingRequestEntry {
+export interface PendingRequestEntry {
   requestId: string;
   sentAtUs: SimTimeUs;
   timeoutEventId: string;
@@ -116,7 +116,7 @@ interface PendingRequestEntry {
   redirectAttempts?: number | undefined;
 }
 
-interface ClientSerializedSnapshot {
+export interface ClientSerializedSnapshot {
   generated: number;
   completed: number;
   failed: number;

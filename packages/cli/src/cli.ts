@@ -1,0 +1,151 @@
+import { runBatchCommand } from "./commands/batch.js";
+import { runCompareCommand } from "./commands/compare.js";
+import { runLabsCommand } from "./commands/labs.js";
+import { runReplayCommand } from "./commands/replay.js";
+import { runRunCommand } from "./commands/run.js";
+import { runValidateCommand } from "./commands/validate.js";
+import { getBooleanFlag, getStringFlag, parseCommandArgs, resolveOutputFormat, type FlagSpec } from "./args.js";
+import { CliFailureError, EXIT_CODES, toCliErrorPayload, type ExitCode } from "./exit-codes.js";
+import {
+  createDefaultCliIo,
+  formatCommandHelpText,
+  formatDiagnosticLine,
+  formatGlobalHelpText,
+  formatJson,
+  formatVersionText,
+  getVersionJsonPayload,
+  type CliIoStreams
+} from "./format.js";
+
+const ROOT_FLAG_SPECS: readonly FlagSpec[] = [
+  { name: "version", kind: "boolean", short: "V" },
+  { name: "help", kind: "boolean", short: "h" },
+  { name: "format", kind: "string" },
+  { name: "json", kind: "boolean" }
+] as const;
+
+function detectRawJsonMode(argv: readonly string[]): boolean {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (arg === "--json" || arg === "--format=json") {
+      return true;
+    }
+    if (arg === "--format" && argv[i + 1] === "json") {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function runCli(argv: readonly string[], io: CliIoStreams = createDefaultCliIo()): Promise<ExitCode> {
+  const rawJsonMode = detectRawJsonMode(argv);
+
+  try {
+    if (argv.length === 0) {
+      io.writeStdout(formatGlobalHelpText());
+      return EXIT_CODES.SUCCESS;
+    }
+
+    const first = argv[0]!;
+    if (first === "-v") {
+      throw new CliFailureError(
+        EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+        "UNKNOWN_FLAG",
+        'Unknown short option: -v (use "--version" or "-V")'
+      );
+    }
+
+    if (first.startsWith("-")) {
+      const parsed = parseCommandArgs(argv, ROOT_FLAG_SPECS);
+      if (getBooleanFlag(parsed.flags, "version")) {
+        if (parsed.positionals.length > 0 || getBooleanFlag(parsed.flags, "help")) {
+          throw new CliFailureError(
+            EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+            "INVALID_ARGUMENT",
+            "Cannot combine --version with positional arguments or --help"
+          );
+        }
+        const fmt = resolveOutputFormat(parsed.flags);
+        io.writeStdout(fmt === "json" ? formatJson(getVersionJsonPayload()) : formatVersionText());
+        return EXIT_CODES.SUCCESS;
+      }
+
+      if (getBooleanFlag(parsed.flags, "help")) {
+        if (parsed.positionals.length === 0) {
+          io.writeStdout(formatGlobalHelpText());
+          return EXIT_CODES.SUCCESS;
+        }
+        if (parsed.positionals.length === 1) {
+          const cmdHelp = formatCommandHelpText(parsed.positionals[0]!);
+          if (cmdHelp) {
+            io.writeStdout(cmdHelp);
+            return EXIT_CODES.SUCCESS;
+          }
+          throw new CliFailureError(
+            EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+            "UNKNOWN_COMMAND",
+            `Unknown command: "${parsed.positionals[0]}"`
+          );
+        }
+      }
+
+      throw new CliFailureError(
+        EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+        "INVALID_ARGUMENT",
+        "Expected a command or --help / --version"
+      );
+    }
+
+    const subArgv = argv.slice(1);
+    switch (first) {
+      case "labs":
+        return await runLabsCommand(subArgv, io);
+      case "validate":
+        return await runValidateCommand(subArgv, io);
+      case "run":
+        return await runRunCommand(subArgv, io);
+      case "replay":
+        return await runReplayCommand(subArgv, io);
+      case "compare":
+        return await runCompareCommand(subArgv, io);
+      case "batch":
+        return await runBatchCommand(subArgv, io);
+      case "help": {
+        const parsedHelp = parseCommandArgs(subArgv, [{ name: "format", kind: "string" }]);
+        if (getStringFlag(parsedHelp.flags, "format") !== undefined) {
+          throw new CliFailureError(
+            EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+            "INVALID_ARGUMENT",
+            "help does not accept --format"
+          );
+        }
+        if (parsedHelp.positionals.length === 0) {
+          io.writeStdout(formatGlobalHelpText());
+          return EXIT_CODES.SUCCESS;
+        }
+        if (parsedHelp.positionals.length === 1) {
+          const cmdHelp = formatCommandHelpText(parsedHelp.positionals[0]!);
+          if (cmdHelp) {
+            io.writeStdout(cmdHelp);
+            return EXIT_CODES.SUCCESS;
+          }
+        }
+        throw new CliFailureError(
+          EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+          "UNKNOWN_COMMAND",
+          `Unknown help topic: "${parsedHelp.positionals[0] ?? ""}"`
+        );
+      }
+      default:
+        throw new CliFailureError(
+          EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+          "UNKNOWN_COMMAND",
+          `Unknown command: "${first}". Run \`paradox --help\` for supported commands.`
+        );
+    }
+  } catch (err) {
+    const { exitCode, payload } = toCliErrorPayload(err);
+    io.writeStderr(rawJsonMode ? `${JSON.stringify(payload)}\n` : formatDiagnosticLine(payload));
+    return exitCode;
+  }
+}

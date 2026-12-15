@@ -76,14 +76,17 @@ export {
 } from "./security.js";
 export {
   assessExperimentEngineCompatibility,
+  compareSemver,
   hasConsensusFeatures,
   hasReplicationFeatures,
   hasResilienceFeatures,
   migrateLegacyExperimentToCurrentEngine,
   parseAndValidateExperimentJson,
+  parseSemver,
   serializeExperiment,
   validateExperiment,
   type EngineCompatibilityAssessment,
+  type ParsedSemver,
   type ValidationIssue,
   type ValidationResult,
   type ValidationSeverity
@@ -91,5 +94,5 @@ export {
 
 export const SCHEMA_PACKAGE_INFO = {
   packageName: "@paradox/schema",
-  version: "0.5.0"
+  version: "0.6.0"
 } as const;

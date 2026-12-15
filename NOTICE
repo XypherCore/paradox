@@ -22,8 +22,9 @@ Third-Party Software Attributions & Preserved Notices
 
 PARADOX workspace packages (`@paradox/core`, `@paradox/trace`, `@paradox/metrics`,
 `@paradox/faults`, `@paradox/resilience`, `@paradox/components`,
-`@paradox/protocols`, and `@paradox/labs`) contain zero external runtime
-dependencies.
+`@paradox/protocols`, `@paradox/labs`, `@paradox/sdk`, and `@paradox/cli`) contain
+zero external runtime dependencies in source (`@xyphercore/paradox` release
+candidates bundle internal workspace packages and declare `zod` when staged).
 
 `@paradox/schema`, `@paradox/branching`, and `@paradox/studio` depend on the
 following permissive third-party open-source runtime packages (not vendored in

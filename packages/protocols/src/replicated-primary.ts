@@ -87,7 +87,7 @@ export interface ReplicatedPrimaryOptions {
   readonly monitor?: ReplicationConsistencyMonitor | undefined;
 }
 
-interface ActivePrimaryOp {
+export interface ActivePrimaryOp {
   opKey?: string | undefined;
   requestId: string;
   generation: number;
@@ -97,7 +97,7 @@ interface ActivePrimaryOp {
   idempotencyFingerprint?: string | undefined;
 }
 
-interface PendingWriteAckEntry {
+export interface PendingWriteAckEntry {
   requestId: string;
   epoch: number;
   lsn: number;
@@ -117,7 +117,7 @@ interface PendingWriteAckEntry {
   idempotencyFingerprint?: string | undefined;
 }
 
-interface PrimarySerializedSnapshot {
+export interface PrimarySerializedSnapshot {
   availability: "HEALTHY" | "CRASHED";
   generation: number;
   epoch: number;

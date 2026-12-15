@@ -67,7 +67,9 @@ export function RightInspector() {
   const isIdle = runStatus === "IDLE";
   const isEditable = isIdle && activeBranchId === "trunk";
   const isNondeterministicAbort =
-    runStatus === "ABORTED_SAFETY_TIMEOUT" || runStatus === "ABORTED_USER_CANCEL";
+    runStatus === "ABORTED_SAFETY_TIMEOUT" ||
+    runStatus === "ABORTED_USER_CANCEL" ||
+    runStatus === "FAILED_INTERNAL";
   const selectedNode = selectedNodeId
     ? effectiveExperiment.nodes.find((n) => n.id === selectedNodeId) ?? null
     : null;
