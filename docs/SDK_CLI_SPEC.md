@@ -1,9 +1,9 @@
 # PARADOX `v0.6.0` — SDK, CLI, Cooperative Async, Batch & Distribution Specification
 
-**Last Updated:** 2026-12-13  
+**Last Updated:** 2026-12-15  
 **Target Release Branch:** `release/v0.6.0` (branched off synchronized `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`)  
 **Engine & Package Baseline:** `0.6.0` (`PARADOX_CORE_VERSION = "0.6.0"`, `PARADOX_SNAPSHOT_FORMAT_VERSION = 2`)  
-**Governing Decisions:** `DEC-031` (`UQ-024`–`UQ-030`), `DEC-032` (`P6.1`), `DEC-033` (`P6.2`), `DEC-034` (`P6.3`), `DEC-035` (`P6.4`) & Mandatory Corrections `#1`–`#9`
+**Governing Decisions:** `DEC-031` (`UQ-024`–`UQ-030`), `DEC-032` (`P6.1`), `DEC-033` (`P6.2`), `DEC-034` (`P6.3`), `DEC-035` (`P6.4`), `DEC-036` (`P6.5`) & Mandatory Corrections `#1`–`#9`
 
 ---
 
@@ -137,7 +137,7 @@ Because public npm owns `@paradox` (`HTTP 200`) and unscoped `paradox` (`HTTP 20
 | **`maxViolationsRetainedPerBatchRun`** | `16` violation records per run summary | Bounded slice + explicit `violationsSummaryTruncated: boolean`. |
 | **`maxRetainedTraceEventsInBatchReport`** | `0` (`traceDigest` & counts only) | Full trace arrays MUST NOT accumulate across batch runs (`--trace-out` forbidden in batch mode). |
 | **`maxBatchReportSerializedBytes`** | `16 MiB` (`16_777_216` B) | Measured progressively across serialized per-run entries with 2x cloning headroom reserve (`>= 8 MiB` report stops accumulating & halts with exit `3` before exceeding `16 MiB` serialization spike!). |
-| **`< 512 MiB` Peak RSS Target** | **Empirical verification target (`P6.5`)** | Measured cleanly under 32-run consensus sweep in `P6.5`; NOT claimed prior to measurement. |
+| **`< 512 MiB` Peak RSS Target** | **Empirically verified (`225.34 MiB` peak RSS / `225.49 MiB` OS maxRSS)** | Verified in `P6.5` (`scripts/benchmark-v060.mjs`) under isolated 32-run consensus batch (`16` seeds x `2` timeout profiles, `30,670` total events). |
 
 ---
 
@@ -186,7 +186,7 @@ Every result contains:
 ### 8.2 Reproducibility Artifact Export & Equivalence Boundaries
 - **Explicit Reproducibility Export Contract (`REPRODUCIBILITY_FORMAT_VERSION = "1.0.0"`):** `session.exportReproducibilityArtifact()` produces `SdkReproducibilityArtifactV1` capturing normalized `experiment` (including live `recordedCommands`), `configDigest`, `recordedCommandsDigest`, `traceOverflowPolicy`, `branchAncestry`, `status`, `complete`, `expectedCanonicalStateHash` (`null` on non-deterministic aborts/failures), and `expectedTraceDigest`. `reproduceFromArtifact()` and `reproduceFromArtifactAsync()` re-verify digests and deterministically re-execute standalone artifacts or branched artifacts (requiring the companion `SdkWorkspaceBundleV2` whenever `branchAncestry.forkAfterSeq > 0`).
 - **No Reconstruction From Hashes Alone:** `configDigest`, `canonicalStateHash`, and `traceDigest` are cryptographic verification commitments — users CANNOT reconstruct topology, logs, or snapshots from digests alone; full normalized JSON (plus `WorkspaceBundleV2` for branched lineage) is required to replay.
-- **Same-Engine Equivalence Only:** Deterministic equality holds **strictly** between executions running matching `engineVersion` (`"0.6.0"` across Node SDK, Node CLI JSON, `@vitest/web-worker`, and Studio Chromium Worker). Minor engine upgrades (`0.5.0 -> 0.6.0`) intentionally may alter internal snapshot/hash outputs and are NEVER claimed cross-version digest-equivalent.
+- **Same-Engine Equivalence Only:** Deterministic equality holds **strictly** between executions running matching `engineVersion` (`"0.6.0"` verified across all `29` reference labs in `P6.5` across Direct Node Engine, SDK Sync, SDK Async `maxSliceEvents=7`/`2000`, Bundled SDK Chromium Web Worker under `connect-src 'none'`, Studio `simulation.worker` Chromium CSP, and CLI subprocess execution). Minor engine upgrades (`0.5.0 -> 0.6.0`) intentionally may alter internal snapshot/hash outputs and are NEVER claimed cross-version digest-equivalent.
 
 ---
 

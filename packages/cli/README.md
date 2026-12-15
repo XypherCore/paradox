@@ -26,3 +26,5 @@ Headless Node.js `>=22.12.0` command-line interface (`paradox`) for PARADOX dete
 - `3`: Deterministic resource-limit termination (`ABORTED_LIMIT_EXCEEDED` or `PARTIAL_BUDGET_EXCEEDED` / `PARTIAL_REPORT_LIMIT`).
 - `4`: User cancellation (`SIGINT`/`SIGTERM`) or nondeterministic timeout (`--wall-timeout-ms` -> `ABORTED_SAFETY_TIMEOUT`).
 - `5`: Invalid CLI flags/syntax, oversized/malformed input (`> 1 MiB` batch spec, `> 2 MiB` experiment, `> 16 MiB` bundle), missing companion bundle, or schema/snapshot incompatibility.
+
+See [docs/SDK_GUIDE.md](../../docs/SDK_GUIDE.md) and [examples/07-cli-workflow.sh](../../examples/07-cli-workflow.sh) for runnable CLI and GitHub Actions examples.

@@ -1,6 +1,6 @@
 # Versioning, Branching & Release Policy
 
-**Last Updated:** 2026-12-12  
+**Last Updated:** 2026-12-15  
 PARADOX follows **Semantic Versioning (`MAJOR.MINOR.PATCH`)** combined with a strict **version-driven branch workflow**.
 
 ---
@@ -21,7 +21,7 @@ PARADOX distinguishes **three** separate version numbers so experiment definitio
 
 | Identifier | Example | Compatibility Contract |
 | :--- | :--- | :--- |
-| **Product / Package Version** (`productVersion`) | `0.5.0` (`main` @ `f4e4885`) / `0.6.0` (`release/v0.6.0`) | Tracks overall workspace release milestone (`release/v0.3.0` -> `v0.4.0` -> `v0.5.0` -> `release/v0.6.0`; `v0.3.1` incorporated into `v0.4.0`). |
+| **Product / Package Version** (`productVersion`) | `0.5.0` (`main` @ `f4e4885`) / `0.6.0` (`release/v0.6.0` complete) | Tracks overall workspace release milestone (`release/v0.3.0` -> `v0.4.0` -> `v0.5.0` -> `release/v0.6.0`; `v0.3.1` incorporated into `v0.4.0`). Staged `.tgz` candidates use `"0.6.0"` (`0` published npm artifacts). |
 | **Experiment Schema Version** (`schemaVersion`) | `"1.0.0"` / `"1.1.0"` / `"1.2.0"` / `"1.3.0"` | Versioned declarative JSON contract (`"1.0.0"` Genesis/Divergence, `"1.1.0"` replication, `"1.2.0"` resilience, `"1.3.0"` consensus; unchanged in `v0.6.0`). |
 | **Workspace Bundle Version** (`bundleVersion`) | `"2.0.0"` | Portable multi-branch checkpoint + trace segment JSON bundle introduced in `v0.2.0` (`<= 16 MiB`, SHA-256 verified). |
 | **Engine & Snapshot Version** (`engineVersion`, `snapshotFormatVersion`) | `"0.5.0"` (`main`) / `"0.6.0"` (`release/v0.6.0`) / `2` | Tracks simulation core semantics and serialized checkpoint format (`PARADOX_CORE_VERSION === "0.5.0"` on `v0.5.0`, `"0.6.0"` on `release/v0.6.0`). **Cross-version `SimulationSnapshot` compatibility is explicitly NOT guaranteed**: restoring a checkpoint created under an older engine version is rejected cleanly (`INCOMPATIBLE_SNAPSHOT_VERSION`). |
