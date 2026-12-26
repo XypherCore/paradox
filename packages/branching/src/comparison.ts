@@ -1128,7 +1128,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
   prepareHorizonTask("A", termA);
   prepareHorizonTask("B", termB);
 
-  const finalizeTask = (task: PendingHorizonReplayTask): void => {
+  const finalizeTask = (task: PendingHorizonReplayTask, reachedHorizon: boolean): void => {
     const { replaySim, baseAnchorCheckpoint, horizonUs } = task;
     const prefixEvents: TraceEvent[] = [];
     let prefixTruncated = false;
@@ -1138,7 +1138,11 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       for (const segId of baseAnchorCheckpoint.traceSegmentIds) {
         const seg = input.traceLineage.getSegment(segId);
         if (seg) {
-          prefixEvents.push(...seg.events);
+          for (const ev of seg.events) {
+            if (ev.traceSeq <= baseAnchorCheckpoint.traceCutoffSeq) {
+              prefixEvents.push(ev);
+            }
+          }
           prefixTruncated = prefixTruncated || seg.traceTruncated;
           prefixTruncCount = Math.max(prefixTruncCount, seg.truncatedCount);
         }
@@ -1152,7 +1156,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
           const seg = input.traceLineage.getSegment(segId);
           if (seg) {
             for (const ev of seg.events) {
-              if (!prefixSet.has(ev.traceSeq)) {
+              if (ev.traceSeq <= anchorBranch.forkTraceSeq && !prefixSet.has(ev.traceSeq)) {
                 ancEvents.push(ev);
               }
             }
@@ -1177,13 +1181,17 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
     const anchor = replaySim.trace.getAnchor();
     const traceTruncated = prefixTruncated || anchor.traceTruncated;
     const truncatedCount = Math.max(prefixTruncCount, anchor.evictedCount);
+    const status = replaySim.engine.getRunStatus();
+    const isEarlyAbort = status.startsWith("ABORTED_") || status === "FAILED_INTERNAL";
+    const actualEndTimeUs =
+      reachedHorizon && !isEarlyAbort ? horizonUs : replaySim.engine.getVirtualTimeUs();
 
     task.result = {
-      status: replaySim.engine.getRunStatus(),
-      endTimeUs: horizonUs,
+      status,
+      endTimeUs: actualEndTimeUs,
       eventsProcessed: replaySim.engine.getEventsProcessed(),
       canonicalStateHash: replaySim.engine.getCanonicalStateHash(),
-      metrics: deepCloneJson(replaySim.metrics.getSummary(horizonUs)),
+      metrics: deepCloneJson(replaySim.metrics.getSummary(actualEndTimeUs)),
       replicationStats: extractReplicationStats(replaySim),
       resilienceSummary: extractResilienceStats(replaySim),
       consensusSummary: extractConsensusStats(replaySim),
@@ -1487,7 +1495,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       timeSeriesOverlay: buildTimeSeriesOverlay(snapA.timeSeries, snapB.timeSeries, maxOverlayMs),
       firstDivergence,
       firstOperationalDivergence,
-      tracesIdenticalPostFork: firstDivergence === null,
+      tracesIdenticalPostFork: firstDivergence === null && entryA.traceDigest === entryB.traceDigest,
       warnings
     };
   };
@@ -1535,7 +1543,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
 
             const nextTs = task.replaySim.engine.peekNextEventTimestampUs();
             if (nextTs === undefined || nextTs > task.horizonUs) {
-              finalizeTask(task);
+              finalizeTask(task, true);
               stepsInSlice += 1;
               break;
             }
@@ -1547,7 +1555,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
               task.replaySim.engine.getRunStatus().startsWith("ABORTED_") ||
               task.replaySim.engine.getRunStatus() === "FAILED_INTERNAL"
             ) {
-              finalizeTask(task);
+              finalizeTask(task, false);
               break;
             }
           }

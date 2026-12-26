@@ -1,13 +1,16 @@
 import { ParadoxError, deepCloneJson, MIN_VIRTUAL_TIME_US } from "@paradox/core";
 import { RaftNodeComponent } from "@paradox/protocols";
+import { RESILIENCE_MONITOR_ID, ResilienceMonitor } from "@paradox/resilience";
 import {
+  EXPERIMENT_SCHEMA_VERSION_1_2,
+  EXPERIMENT_SCHEMA_VERSION_1_3,
   hydrateExperiment,
   validateExperiment,
   type ExperimentDefinitionV1,
   type HydrateOptions,
   type HydratedSimulation
 } from "@paradox/schema";
-import type { CheckpointManager } from "./checkpoint-manager.js";
+import { CheckpointManager } from "./checkpoint-manager.js";
 import { applyBranchMutationBatch } from "./mutations.js";
 import {
   extractConsensusStats,
@@ -15,7 +18,7 @@ import {
   extractResilienceStats,
   verifyAndRestoreSnapshotV2
 } from "./snapshot-v2.js";
-import { buildForkBoundary, type TraceLineageStore } from "./trace-lineage.js";
+import { TraceLineageStore, buildForkBoundary } from "./trace-lineage.js";
 import {
   BRANCHING_LIMITS,
   type BranchMutation,
@@ -147,6 +150,29 @@ export class BranchManager {
     return ids;
   }
 
+  /**
+   * Collects cumulative applied mutations from the root ancestor down to branchId (cycle-guarded).
+   */
+  public collectAncestryMutations(branchId: string): readonly BranchMutationRecord[] {
+    const chain: ExperimentBranch[] = [];
+    const seen = new Set<string>();
+    let cursor: ExperimentBranch | undefined = this.requireBranch(branchId);
+    while (cursor) {
+      if (seen.has(cursor.branchId)) {
+        throw new ParadoxError("INVALID_STATE", `Cyclic branch ancestry detected at "${cursor.branchId}"`);
+      }
+      seen.add(cursor.branchId);
+      chain.push(cursor);
+      cursor = cursor.parentBranchId ? this.branches.get(cursor.parentBranchId) : undefined;
+    }
+    chain.reverse();
+    const out: BranchMutationRecord[] = [];
+    for (const node of chain) {
+      out.push(...node.appliedMutations);
+    }
+    return out;
+  }
+
   public recordCheckpointOnBranch(input: {
     readonly sim: HydratedSimulation;
     readonly effectiveConfig: ExperimentDefinitionV1;
@@ -157,7 +183,6 @@ export class BranchManager {
     readonly createdAtIso?: string;
   }): CheckpointRecord {
     const branch = this.requireBranch(input.branchId);
-    const parentBranch = branch.parentBranchId ? this.branches.get(branch.parentBranchId) : undefined;
     const parentCkptId = branch.headCheckpointId ?? branch.forkCheckpointId ?? null;
     const result = this.checkpointManager.captureCheckpoint({
       sim: input.sim,
@@ -165,10 +190,7 @@ export class BranchManager {
       experimentId: branch.experimentId,
       branchId: branch.branchId,
       parentCheckpointId: parentCkptId,
-      branchMutationsApplied: [
-        ...(parentBranch ? parentBranch.appliedMutations : []),
-        ...branch.appliedMutations
-      ],
+      branchMutationsApplied: this.collectAncestryMutations(branch.branchId),
       kind: input.kind,
       ...(input.label !== undefined ? { label: input.label } : {}),
       ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
@@ -322,6 +344,18 @@ export class BranchManager {
       });
       effectiveConfig = applied.effectiveConfig;
       appliedRecords = applied.appliedRecords;
+      if (effectiveConfig.schemaVersion !== sim.engine.experimentSchemaVersion) {
+        sim.engine.upgradeExperimentSchemaVersion(effectiveConfig.schemaVersion);
+      }
+      if (
+        (effectiveConfig.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_2 ||
+          effectiveConfig.schemaVersion === EXPERIMENT_SCHEMA_VERSION_1_3) &&
+        !sim.engine.getComponent(RESILIENCE_MONITOR_ID)
+      ) {
+        const resilienceMonitor = new ResilienceMonitor();
+        sim.engine.registerUpgradeSystemComponent(resilienceMonitor);
+        sim.metrics.setResilienceProvider(() => resilienceMonitor.getSummary());
+      }
     }
 
     let branchId = input.branchId ?? `branch-${String(this.nextBranchSeq++)}`;
@@ -566,6 +600,16 @@ export class BranchManager {
   }
 
   public loadWorkspaceBundle(bundle: ExperimentWorkspaceBundleV2): void {
+    // D-10: Stage and validate in temporary managers before clearing live state.
+    const stagingLineage = new TraceLineageStore();
+    const stagingCheckpoints = new CheckpointManager(stagingLineage);
+    const stagingBranches = new BranchManager(stagingCheckpoints, stagingLineage, {
+      maxBranchesPerExperiment: this.maxBranchesPerExperiment
+    });
+    stagingLineage.loadSegments(bundle.traceSegments);
+    stagingCheckpoints.loadCheckpoints(bundle.checkpoints);
+    stagingBranches.loadBranches(bundle.branches);
+
     this.clear();
     this.traceLineage.loadSegments(bundle.traceSegments);
     this.checkpointManager.loadCheckpoints(bundle.checkpoints);

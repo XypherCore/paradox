@@ -964,17 +964,22 @@ function buildCombinedTraceStore(): TraceStore | null {
   }
 
   const stitched = collectStitchedEventsForActiveBranch();
+  const rawTrace = traceLineage.collectRawBranchTrace({
+    branch,
+    ancestryForkMarkers: branchManager.getAncestryForkMarkers(activeBranchId),
+    liveTailTraceStore: hydrated.trace
+  });
   const anchor = hydrated.trace.getAnchor();
   const transient = new TraceStore({
     maxTraceEvents: Math.max(hydrated.trace.maxTraceEvents, stitched.length + 1),
-    overflowPolicy: hydrated.trace.overflowPolicy
+    overflowPolicy: rawTrace.overflowPolicy
   });
   transient.restore({
     maxTraceEvents: Math.max(hydrated.trace.maxTraceEvents, stitched.length + 1),
-    overflowPolicy: hydrated.trace.overflowPolicy,
+    overflowPolicy: rawTrace.overflowPolicy,
     nextTraceSeq: anchor.nextTraceSeq,
-    traceTruncated: hydrated.trace.isTruncated,
-    truncatedCount: hydrated.trace.evictedCount,
+    traceTruncated: rawTrace.traceTruncated || hydrated.trace.isTruncated,
+    truncatedCount: Math.max(rawTrace.truncatedCount, hydrated.trace.evictedCount),
     events: stitched
   });
   return transient;
@@ -1045,10 +1050,7 @@ function saveOutgoingBranchState(): void {
   branchManager.syncBranchProgress(activeBranchId, hydrated);
   if (!isNondeterministicAbort(hydrated.engine.getRunStatus())) {
     const updatedBranch = branchManager.getBranch(activeBranchId)!;
-    const parentBranch = updatedBranch.parentBranchId
-      ? branchManager.getBranch(updatedBranch.parentBranchId)
-      : undefined;
-    const allMutations = [...(parentBranch ? parentBranch.appliedMutations : []), ...updatedBranch.appliedMutations];
+    const allMutations = branchManager.collectAncestryMutations(activeBranchId);
     const cap = captureSnapshotV2({
       sim: hydrated,
       effectiveConfig: activeEffectiveConfig,
@@ -1373,20 +1375,48 @@ function handleLoadWorkspaceBundle(
   requestId: string,
   cmd: Extract<WorkerCommand, { type: "LOAD_WORKSPACE_BUNDLE" }>
 ): void {
+  const prevLineage = traceLineage;
+  const prevCheckpoints = checkpointManager;
+  const prevBranchManager = branchManager;
+  const prevBaseExperiment = baseExperiment;
+  const prevActiveBranchId = activeBranchId;
+  const prevSnapshots = new Map(branchLatestSnapshots);
+
+  // D-10: Stage and validate in isolated managers before mutating active worker state.
+  const nextLineage = new TraceLineageStore();
+  const nextCheckpoints = new CheckpointManager(nextLineage);
+  const nextBranchManager = new BranchManager(nextCheckpoints, nextLineage);
+  nextBranchManager.loadWorkspaceBundle(cmd.bundle);
+
+  const requestedId = cmd.activeBranchId ?? "trunk";
+  if (!nextBranchManager.getBranch(requestedId)) {
+    throw new ParadoxError("INVALID_STATE", `Branch "${requestedId}" does not exist in workspace bundle`);
+  }
+
   clearRunTimer();
   clearComparisonTask();
   branchLatestSnapshots.clear();
   lastSentTraceSeq = 0;
 
-  traceLineage = new TraceLineageStore();
-  checkpointManager = new CheckpointManager(traceLineage);
-  branchManager = new BranchManager(checkpointManager, traceLineage);
-  branchManager.loadWorkspaceBundle(cmd.bundle);
-
+  traceLineage = nextLineage;
+  checkpointManager = nextCheckpoints;
+  branchManager = nextBranchManager;
   baseExperiment = cmd.bundle.baseExperiment;
-  const requestedId = cmd.activeBranchId ?? "trunk";
-  const targetId = branchManager.getBranch(requestedId) ? requestedId : "trunk";
-  restoreBranchIntoWorker(targetId);
+
+  try {
+    restoreBranchIntoWorker(requestedId);
+  } catch (err) {
+    traceLineage = prevLineage;
+    checkpointManager = prevCheckpoints;
+    branchManager = prevBranchManager;
+    baseExperiment = prevBaseExperiment;
+    activeBranchId = prevActiveBranchId;
+    branchLatestSnapshots.clear();
+    for (const [k, v] of prevSnapshots) {
+      branchLatestSnapshots.set(k, v);
+    }
+    throw err;
+  }
 
   emitTelemetry({ immediate: true, traceReset: true });
   postOutbound({ type: "ACK", requestId });

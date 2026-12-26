@@ -128,10 +128,42 @@ export function computeCanonicalStateHashFromSnapshot(snap: SimulationSnapshot):
  */
 export class SimulationEngine {
   public readonly engineVersion: string;
-  public readonly experimentSchemaVersion: string;
+  private _experimentSchemaVersion: string;
   public readonly masterSeed: string | number;
   public readonly limits: ResourceLimits;
   public readonly termination: TerminationCondition;
+
+  public get experimentSchemaVersion(): string {
+    return this._experimentSchemaVersion;
+  }
+
+  /**
+   * Advances the engine's recorded declarative schema version after an explicit branch mutation upgrade.
+   */
+  public upgradeExperimentSchemaVersion(nextSchemaVersion: string): void {
+    if (typeof nextSchemaVersion !== "string" || nextSchemaVersion.trim().length === 0) {
+      throw new ParadoxError("INVALID_EXPERIMENT_SCHEMA", "nextSchemaVersion must be a non-empty string");
+    }
+    this._experimentSchemaVersion = nextSchemaVersion;
+  }
+
+  /**
+   * Registers an internal monitor system component after initialization during an explicit branch schema upgrade.
+   */
+  public registerUpgradeSystemComponent(component: SimulationComponent): void {
+    if (this.components.has(component.id)) {
+      throw new ParadoxError("INVALID_STATE", `Duplicate component id "${component.id}"`);
+    }
+    if (this.systemComponentIds.size >= MAX_SYSTEM_COMPONENTS) {
+      throw new ParadoxError(
+        "RESOURCE_LIMIT_EXCEEDED",
+        `Exceeded maximum registered system component count (${String(MAX_SYSTEM_COMPONENTS)})`
+      );
+    }
+    this.systemComponentIds.add(component.id);
+    this.components.set(component.id, component);
+    this.componentOrder.push(component.id);
+  }
 
   private readonly components = new Map<string, SimulationComponent>();
   private readonly componentOrder: string[] = [];
@@ -161,7 +193,7 @@ export class SimulationEngine {
 
   public constructor(config: SimulationEngineConfig) {
     this.engineVersion = config.engineVersion;
-    this.experimentSchemaVersion = config.experimentSchemaVersion;
+    this._experimentSchemaVersion = config.experimentSchemaVersion;
     this.masterSeed = config.masterSeed;
     this.limits = resolveLimits(config.limits);
     this.termination = config.termination ?? {};

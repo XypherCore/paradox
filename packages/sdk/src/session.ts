@@ -1644,8 +1644,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
     this.#branchManager.syncBranchProgress(this.#activeBranchId, this.#hydrated);
     if (!isNondeterministicAbortOrFail(this.#hydrated.engine.getRunStatus())) {
       const updated = this.#branchManager.getBranch(this.#activeBranchId)!;
-      const parent = updated.parentBranchId ? this.#branchManager.getBranch(updated.parentBranchId) : undefined;
-      const allMutations = [...(parent ? parent.appliedMutations : []), ...updated.appliedMutations];
+      const allMutations = this.#branchManager.collectAncestryMutations(this.#activeBranchId);
       const cap = captureSnapshotV2({
         sim: this.#hydrated,
         effectiveConfig: this.#activeEffectiveConfig,

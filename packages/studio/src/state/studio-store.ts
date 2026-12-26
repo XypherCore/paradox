@@ -1312,15 +1312,13 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
       set({ workerBusy: true, workerError: null, lockNotice: null, comparisonReport: null });
       try {
         const activeTarget = bundle.branches.find((b) => b.branchId !== "trunk")?.branchId ?? "trunk";
+        await workerClient.loadWorkspaceBundle(bundle, activeTarget);
+        clientInitializedForCurrentDraft = true;
         set({
           draftExperiment: checked.experiment,
           validation: checked,
           experimentDirty: false,
-          activeLabId: null
-        });
-        await workerClient.loadWorkspaceBundle(bundle, activeTarget);
-        clientInitializedForCurrentDraft = true;
-        set({
+          activeLabId: null,
           leftSidebarTab: bundle.checkpoints.length > 0 || bundle.branches.length > 1 ? "tree" : get().leftSidebarTab
         });
         return true;
