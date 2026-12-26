@@ -26,7 +26,9 @@
     "validation:p1": "node validation/run-p71.mjs",
     "validation:p2": "node validation/run-p72.mjs",
     "validation:p3": "node validation/run-p73.mjs",
-    "validation:p3:deep": "node validation/run-p73.mjs --deep"
+    "validation:p3:deep": "node validation/run-p73.mjs --deep",
+    "validation:all": "node validation/run-all.mjs",
+    "validation:deep": "node validation/run-all.mjs --deep"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
