@@ -163,3 +163,6 @@ blob-report/
 
 # Isolated distribution staging artifacts
 .dist-staging/
+
+# macOS Finder metadata
+.DS_Store

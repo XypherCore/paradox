@@ -1,4 +1,4 @@
-# PARADOX v0.6.0 Developer Examples
+# PARADOX Developer Examples (`v0.6.1`)
 
 Runnable examples demonstrating programmatic SDK usage (`@paradox/sdk`, `@paradox/sdk/labs`), headless `@paradox/cli` commands, fail-closed assertions, sequential batch sweeps, GitHub Actions gates, and `WorkspaceBundleV2` portability with PARADOX Studio.
 
