@@ -21,6 +21,11 @@ const ROOT_FLAG_SPECS: readonly FlagSpec[] = [
 const STRING_VALUE_FLAGS = new Set([
   "--format",
   "--seed",
+  "--seed-a",
+  "--seed-b",
+  "--difficulty",
+  "--schema",
+  "--max-runs",
   "--max-time-ms",
   "--max-events",
   "--wall-timeout-ms",

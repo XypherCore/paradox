@@ -108,7 +108,7 @@ export async function readInputWithByteLimit(options: {
   return Buffer.concat(chunks, totalBytes).toString("utf8");
 }
 
-function resolveCanonicalTargetPath(rawPath: string): {
+export function resolveCanonicalTargetPath(rawPath: string): {
   readonly canonicalPath: string;
   readonly parentRealPath: string;
   readonly targetName: string;
@@ -157,9 +157,33 @@ function resolveCanonicalTargetPath(rawPath: string): {
     if (existingLstat.isSymbolicLink()) {
       try {
         const real = realpathSync(abs);
+        const targetStat = statSync(real);
+        if (targetStat.isDirectory()) {
+          throw new CliFailureError(
+            EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+            "OUTPUT_IS_DIRECTORY",
+            `Output symlink "${rawPath}" resolves to a directory`,
+            { category: "VALIDATION", path: rawPath }
+          );
+        }
+        if (!targetStat.isFile()) {
+          throw new CliFailureError(
+            EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+            "OUTPUT_NOT_REGULAR_FILE",
+            `Output symlink "${rawPath}" resolves to a non-regular file`,
+            { category: "VALIDATION", path: rawPath }
+          );
+        }
         return { canonicalPath: real, parentRealPath: dirname(real), targetName: basename(real) };
-      } catch {
-        return { canonicalPath: join(parentReal, name), parentRealPath: parentReal, targetName: name };
+      } catch (innerErr) {
+        if (innerErr instanceof CliFailureError) {
+          throw innerErr;
+        }
+        const code = (innerErr as { readonly code?: string })?.code;
+        if (code === "ENOENT") {
+          return { canonicalPath: join(parentReal, name), parentRealPath: parentReal, targetName: name };
+        }
+        throw mapFsError(innerErr, rawPath, "Inspecting symlink output target");
       }
     }
   } catch (err) {

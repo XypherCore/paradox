@@ -62,6 +62,11 @@ type SdkTypeParityChecks = [
   AssertExtends<IdempotencyCacheConfig, SdkIdempotencyCacheConfig>,
   AssertExtends<SdkExperimentDefinitionV1, ExperimentDefinitionV1>,
   AssertExtends<SdkMetricsSnapshot, MetricsSnapshot>,
+  AssertExtends<
+    Omit<MetricsSnapshot, "atTimeUs" | "windowUs" | "timeSeries" | "completedLatency">,
+    Omit<SdkMetricsSnapshot, "atTimeUs" | "windowUs" | "timeSeries" | "completedLatency">
+  >,
+  AssertExtends<MetricsSnapshot["completedLatency"], SdkMetricsSnapshot["completedLatency"]>,
   AssertExtends<SdkReplicationConsistencySummary, ReplicationConsistencySummary>,
   AssertExtends<ReplicationConsistencySummary, SdkReplicationConsistencySummary>,
   AssertExtends<SdkTraceEvent, TraceEvent>,
