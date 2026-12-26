@@ -112,16 +112,11 @@ export function computeTraceEventsDigest(
 }
 
 /**
- * Computes a deterministic SHA-256 canonical digest over all recorded trace events and truncation metadata.
+ * Computes (or reuses cached) deterministic SHA-256 canonical digest over recorded trace events
+ * and truncation metadata without deep-cloning the full buffer.
  */
 export function computeTraceDigest(traceStore: TraceStore): string {
-  const snap = traceStore.snapshot();
-  return computeTraceEventsDigest(
-    snap.events,
-    snap.overflowPolicy,
-    snap.traceTruncated,
-    snap.truncatedCount
-  );
+  return traceStore.getCachedDigest(computeTraceEventsDigest);
 }
 
 /**

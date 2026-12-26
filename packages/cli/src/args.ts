@@ -1,4 +1,4 @@
-import { CliFailureError, EXIT_CODES } from "./exit-codes.js";
+import { CliFailureError, EXIT_CODES } from "./exit-codes-core.js";
 
 export type FlagKind = "boolean" | "string";
 

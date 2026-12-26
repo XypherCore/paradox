@@ -1,19 +1,25 @@
-import {
-  ENGINE_VERSION,
-  SDK_VERSION,
-  SUPPORTED_EXPERIMENT_SCHEMA_VERSIONS,
-  type AssertionReport,
-  type BatchReportV1,
-  type IndependentExperimentComparisonReport,
-  type SdkBranchComparisonReport,
-  type SdkExperimentValidationReport,
-  type SdkRunResultV1,
-  type SdkWorkspaceBundleValidationReport
+import type {
+  AssertionReport,
+  BatchReportV1,
+  IndependentExperimentComparisonReport,
+  SdkBranchComparisonReport,
+  SdkExperimentValidationReport,
+  SdkRunResultV1,
+  SdkWorkspaceBundleValidationReport
 } from "@paradox/sdk";
 import type { SdkReferenceLabDescriptor } from "@paradox/sdk/labs";
-import type { CliStructuredErrorPayload } from "./exit-codes.js";
+import type { CliStructuredErrorPayload } from "./exit-codes-core.js";
+import {
+  CLI_VERSION_META,
+  ENGINE_VERSION_META,
+  SDK_VERSION_META,
+  SUPPORTED_EXPERIMENT_SCHEMA_VERSIONS_META
+} from "./version-meta.js";
 
-export const CLI_VERSION = "0.7.0" as const;
+export const CLI_VERSION = CLI_VERSION_META;
+const SDK_VERSION = SDK_VERSION_META;
+const ENGINE_VERSION = ENGINE_VERSION_META;
+const SUPPORTED_EXPERIMENT_SCHEMA_VERSIONS = SUPPORTED_EXPERIMENT_SCHEMA_VERSIONS_META;
 
 export interface CliIoStreams {
   writeStdout(text: string): void;

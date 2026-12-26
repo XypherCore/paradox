@@ -35,6 +35,9 @@ export class TraceStore implements TraceRecorder {
   private mixW1 = 0x9e3779b9;
   private mixW2 = 0x85ebca6b;
   private mixW3 = 0xc2b2ae35;
+  private revision = 0;
+  private cachedDigestRevision = -1;
+  private cachedDigestValue = "";
 
   private readonly byTraceId = new Map<string, TraceEvent>();
   private readonly bySimEventId = new Map<string, TraceEvent[]>();
@@ -86,6 +89,7 @@ export class TraceStore implements TraceRecorder {
     this.indexRecord(record);
     this.mixRecordIntoAnchor(record);
     this.hasMixedSinceRestore = true;
+    this.revision += 1;
     return record;
   }
 
@@ -258,6 +262,29 @@ export class TraceStore implements TraceRecorder {
     this.inheritedPrefixDigest = anchor.tracePrefixDigest;
     this.hasRestoredAnchor = true;
     this.hasMixedSinceRestore = false;
+    this.revision += 1;
+  }
+
+  /**
+   * Computes and caches the canonical trace digest strictly against internal revision state
+   * without deep-cloning the full event buffer. Never conflates with snapshotDigest or canonicalStateHash.
+   */
+  public getCachedDigest(
+    compute: (
+      events: readonly TraceEvent[],
+      overflowPolicy: TraceOverflowPolicy,
+      traceTruncated: boolean,
+      truncatedCount: number
+    ) => string
+  ): string {
+    if (this.cachedDigestRevision === this.revision) {
+      return this.cachedDigestValue;
+    }
+    const eventsView = this.head === 0 ? this.buffer : this.buffer.slice(this.head);
+    const digest = compute(eventsView, this.overflowPolicy, this.traceTruncated, this.truncatedCount);
+    this.cachedDigestRevision = this.revision;
+    this.cachedDigestValue = digest;
+    return digest;
   }
 
   public exportEvents(fromSeqInclusive = 1, toSeqInclusive = Number.MAX_SAFE_INTEGER): readonly TraceEvent[] {
@@ -393,6 +420,9 @@ export class TraceStore implements TraceRecorder {
     this.bySimEventId.clear();
     this.childrenByParentSimEventId.clear();
     this.byRequestId.clear();
+    this.revision += 1;
+    this.cachedDigestRevision = -1;
+    this.cachedDigestValue = "";
   }
 
   private mixRecordIntoAnchor(record: TraceEvent): void {
@@ -430,6 +460,7 @@ export class TraceStore implements TraceRecorder {
     this.head += 1;
     this.traceTruncated = true;
     this.truncatedCount += 1;
+    this.revision += 1;
 
     this.byTraceId.delete(oldest.traceId);
     this.removeFromListMap(this.bySimEventId, oldest.eventId, oldest.traceId);

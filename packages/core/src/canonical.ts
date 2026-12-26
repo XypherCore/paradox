@@ -56,27 +56,73 @@ export function assertSafeJsonStructure(
   seen.delete(value);
 }
 
-/**
- * Produces a deep, non-aliased structural copy of JSON-compatible values while rejecting prototype keys/cycles.
- */
-export function deepCloneJson<T>(value: T, maxDepth = 32): T {
-  assertSafeJsonStructure(value, maxDepth);
-  if (value === null || typeof value !== "object") {
+function cloneValidatedJson<T>(
+  value: T,
+  maxDepth: number,
+  seen: Set<object>,
+  depth: number
+): T {
+  if (depth > maxDepth) {
+    throw new ParadoxError(
+      "INVALID_STATE",
+      `Snapshot structure exceeded max nesting depth (${String(maxDepth)})`
+    );
+  }
+  if (value === null || value === undefined) {
     return value;
   }
-  if (Array.isArray(value)) {
-    const items = value as readonly unknown[];
-    return items.map((item) => deepCloneJson(item, maxDepth)) as unknown as T;
+  if (typeof value === "string" || typeof value === "boolean") {
+    return value;
   }
-  const src = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(src)) {
-    const v = src[key];
-    if (v !== undefined) {
-      out[key] = deepCloneJson(v, maxDepth);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new ParadoxError("INVALID_STATE", `Non-finite numeric value in snapshot: ${String(value)}`);
     }
+    return value;
   }
-  return out as T;
+  if (typeof value !== "object") {
+    throw new ParadoxError("INVALID_STATE", `Unsupported non-JSON type "${typeof value}" in snapshot`);
+  }
+
+  if (seen.has(value)) {
+    throw new ParadoxError("INVALID_STATE", "Circular reference detected in snapshot structure");
+  }
+  seen.add(value);
+
+  try {
+    if (Array.isArray(value)) {
+      const items = value as readonly unknown[];
+      const outArr = new Array<unknown>(items.length);
+      for (let i = 0; i < items.length; i += 1) {
+        outArr[i] = cloneValidatedJson(items[i], maxDepth, seen, depth + 1);
+      }
+      return outArr as unknown as T;
+    }
+    const src = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    const keys = Object.keys(src);
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i]!;
+      if (FORBIDDEN_KEYS.has(key)) {
+        throw new ParadoxError("INVALID_STATE", `Forbidden prototype key "${key}" in snapshot`);
+      }
+      const v = src[key];
+      if (v !== undefined) {
+        out[key] = cloneValidatedJson(v, maxDepth, seen, depth + 1);
+      }
+    }
+    return out as T;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+/**
+ * Produces a deep, non-aliased structural copy of JSON-compatible values in a single pass
+ * while rejecting prototype keys, non-finite numbers, unsupported types, depth overflows, and cycles.
+ */
+export function deepCloneJson<T>(value: T, maxDepth = 32): T {
+  return cloneValidatedJson(value, maxDepth, new Set<object>(), 0);
 }
 
 /**
