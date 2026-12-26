@@ -6,7 +6,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ---
 
-## [Unreleased — `release/v0.6.1` (`Integrity`)]
+## [Unreleased — `release/v0.7.0` (`Validation`)]
+
+### Added / Changed (`v0.7.0` — Phase P7.0 Baseline Synchronization, Audit Reconciliation, Versioning & Specifications)
+- **Baseline Sync & Fresh `v0.6.1` Performance Baseline:** Synchronized local `main` via fast-forward-only merge to `origin/main` / tag `v0.6.1` (`f1b0d2a56ba2b024bffa1dd027ec28e5713e7c7d`), pruned deleted `origin/release/v0.6.1`, created `release/v0.7.0`, and recorded a fresh pre-optimization `v0.6.1` benchmark snapshot (`scripts/benchmark-v060.mjs`) inside [`docs/BENCHMARK_METHODOLOGY.md`](./docs/BENCHMARK_METHODOLOGY.md).
+- **Version `"0.7.0"` & Compatibility Ceilings (`<0.8.0`):** Bumped root and all `13` workspace manifests (`"private": true`, `Apache-2.0`), `PARADOX_CORE_VERSION`, `*_PACKAGE_INFO`, `SDK_VERSION`, and `CLI_VERSION` to `"0.7.0"`; extended compatibility constants to `<0.8.0` while preserving declarative schemas `"1.0.0"`–`"1.3.0"`; and added the `"v0.6.0"` legacy compatibility rung (`>=0.6.0 <0.7.0`) in `packages/schema/src/validator.ts` so `v0.6.0`/`v0.6.1` definitions remain importable with an honest non-cross-version-digest advisory.
+- **Normative Validation Specs & Reconciled Defect Ledger:** Created [`docs/VALIDATION_SPEC.md`](./docs/VALIDATION_SPEC.md) (reconciling `D-01`–`D-14` incl. `D-01b/c/d`, confirming remaining `D-05b`, `D-06b`, `D-11a/b/c/d`, `D-12e` durable MQ ACK under `DISK_SLOW_IO`, `D-14c` unpaired surrogate UTF-8 hashing, `D-14d` symlink target check, and `M-01`–`M-08`), [`docs/BENCHMARK_METHODOLOGY.md`](./docs/BENCHMARK_METHODOLOGY.md), and initial [`docs/MODEL_VALIDITY_MATRIX.md`](./docs/MODEL_VALIDITY_MATRIX.md); updated `DECISIONS.md` (`DEC-038`), `PROGRESS.md`, `RELEASES.md`, and `ROADMAP.md`.
+
+---
+
+## [0.6.1] — 2026-12-26 (Integrity Patch — Merged & Tagged @ `f1b0d2a`)
 
 ### Fixed / Changed (`v0.6.1` — Pre-`v0.7.0` Integrity Patch)
 - **Raft Consensus Safety, Liveness, Checker & Explorer (`dd11864`, `D-01`, `D-05`, `D-06`, `D-12d`):** Guarded follower `TERM_FENCE` rollback and `executeDurableAction()` against ACKing `matchIndex > durableState.log.length`; added leader heartbeat-tick retry for failed current-term election `NOOP`; removed circular `computeSafeFollowerCommitIndex()` reuse inside `RaftInvariantMonitor` while adding `DOUBLE_VOTE_IN_TERM`, `UNCOMMITTED_ENTRY_APPLIED`, applied `term` checks, scalar `logLength` durable-ACK tracking, and `indirectViaIndex` anchor checks; expanded `raft-explorer.ts` `protocolSignature`, fixed full-prefix Log Matching checks across explorer and adversarial matrix, capped frontier pushes at `depth < maxDepth`, and reported `epochEventsTruncated`/`epochEventsTruncatedCount`.

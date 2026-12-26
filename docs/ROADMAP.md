@@ -273,8 +273,22 @@ All implementation phases are organized strictly under their parent **product ve
 
 ---
 
-## Version `v0.6.1` — Integrity Patch (`release/v0.6.1` — Complete, Pending Maintainer Review)
+## Version `v0.6.1` — Integrity Patch (`Merged & Tagged @ f1b0d2a`)
 
 1. **Objective:** Remediate reproduced `P0`/`P1` correctness defects (`D-01`–`D-10`, `D-12a/b/c/d`, `D-13`, confirmed `D-14`) on a minimal patch baseline ahead of `v0.7.0 — Validation`, add non-destructive IndexedDB `v3` recovery controls, and close mandatory CI verification gaps.
-2. **Delivered (`dd11864`, `992ca86`, `adc0363`, `97a472e`, `074b2d5`):** Failing-first regression suites across `protocols`, `branching`, `components`, `resilience`, `schema`, `sdk`, `studio`; `"0.6.1"` version sync; `exportRawWorkspaceJson` / `loadExperimentDefinitionOnly` / `saveExperiment` guard / invalid-row visibility; fixed `examples/08-github-actions/paradox-gate.yml` + dynamic `zod` staging; `.github/workflows/ci.yml` closure (`verify:dist`, `verify:examples`, `verify:parity`, 10-package zero-ext-dep check, broader secret scan); and [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md).
+2. **Delivered (`dd11864`, `992ca86`, `adc0363`, `97a472e`, `074b2d5`, `6c74881`, `9851b31`, `e78a0ce`):** Failing-first regression suites across `protocols` (incl. `D-01b/c/d`), `branching`, `components`, `resilience`, `schema`, `sdk`, `studio`; `"0.6.1"` version sync; `exportRawWorkspaceJson` / `loadExperimentDefinitionOnly` / `saveExperiment` guard / invalid-row visibility; fixed `examples/08-github-actions/paradox-gate.yml` + dynamic `zod` staging; `.github/workflows/ci.yml` closure (`verify:dist`, `verify:examples`, `verify:parity`, 10-package zero-ext-dep check, broader secret scan); and [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md).
 3. **Explicit Non-Goals:** New protocols/features, approximate percentile algorithms (`D-11` deferred to `v0.7.0`), schema `"1.4.0"`, IndexedDB `v4`, speculative performance rewrites, full `v0.7.0` oracle harness, or npm publication.
+
+---
+
+## Version `v0.7.0` — Validation (`release/v0.7.0` — In Progress)
+
+**Branch:** `release/v0.7.0` (branched off `main` / tag `v0.6.1` @ `f1b0d2a56ba2b024bffa1dd027ec28e5713e7c7d`) | **Normative Specs:** [`VALIDATION_SPEC.md`](./VALIDATION_SPEC.md), [`BENCHMARK_METHODOLOGY.md`](./BENCHMARK_METHODOLOGY.md), [`MODEL_VALIDITY_MATRIX.md`](./MODEL_VALIDITY_MATRIX.md)
+
+- **P7.0 — Baseline Sync, Reconciliation, Versioning & Spec (`Complete — Pending Human Code Review`):** Sync `main`/`v0.6.1`, capture fresh `v0.6.1` benchmark baseline, reconcile defect ledger (`D-01`–`D-14`, `M-01`–`M-08`), bump versions to `"0.7.0"` / `<0.8.0` + `"v0.6.0"` legacy rung, author validation/benchmark/validity specs.
+- **P7.1 — Independent Validation Harness (`Pending`):** Repository-local `validation/` oracles, dependency audit script, `D-14c` standard Unicode SHA-256 fix, 5-state outcomes, defective synthetic fixtures.
+- **P7.2 — Infrastructure, Replication & Resilience Validation (`Pending`):** Conservation/queueing/network/replication/resilience oracles, `D-11a/b/c/d` metrics honesty, `D-12e` durable MQ ACK under slow disk I/O, pre-registered tolerances.
+- **P7.3 — Consensus & Adversarial Validation (`Pending`):** Raw-evidence Raft safety verification (`D-05b`), explorer signature/coverage upgrades (`D-06b`), `100`-seed regression + `300`-seed deep campaign, corrupted oracle fixtures & minimization.
+- **P7.4 — Performance & Resource Optimization (`Pending`):** Single-pass validated clone, lazy trace sealing, digest reuse, redundant extraction removal, cooperative comparison, CLI lazy subcommand/labs imports, chunk budget review, before/after benchmarks.
+- **P7.5 — Compatibility & Reliability (`Pending`):** `0.6.1 -> 0.7.0` non-destructive recovery verification, `D-14d`/`M-01`/`M-02`/`M-05` edge fixes, DTO compatibility review, `docs/STABILITY_POLICY.md` (`Draft — Pre-1.0.0`), installed artifact checks.
+- **P7.6 — Final Verification & Release Readiness (`Pending`):** Deep CI workflow gates, fresh-checkout Actions workflow run, full verification suite, machine-readable evidence, updated `MODEL_VALIDITY_MATRIX.md`, `VERIFICATION_REPORT_v0.7.0.md`.

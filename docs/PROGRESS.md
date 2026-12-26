@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-26  
-**Active Version:** `v0.6.1` — Integrity Patch (Complete — Pending Maintainer Merge/Tag Review)  
-**Active Branch:** `release/v0.6.1` (branched off synchronized `main` / tag `v0.6.0` @ `0a93f2a3f9e14019e08a1fceb34d26dc56b52cd0`)  
-**Repository Baseline:** `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
+**Active Version:** `v0.7.0` — Validation (`P7.0` Complete — Pending Human Code Review)  
+**Active Branch:** `release/v0.7.0` (branched off synchronized `main` / tag `v0.6.1` @ `f1b0d2a56ba2b024bffa1dd027ec28e5713e7c7d`)  
+**Repository Baseline:** `v0.6.1` — Integrity (`f1b0d2a`) + `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
 ---
 
@@ -19,11 +19,24 @@
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Merged & Tagged (`v0.4.0` @ `5652f7e`)** | `P4.1`–`P4.5` merged to `main` (`5652f7e`, incorporating `v0.3.1`): `@paradox/resilience`, `MessageQueueComponent`, disk/clock faults, Schema `"1.2.0"`, Studio workbench, and `19` labs (`01`–`19`); see [`VERIFICATION_REPORT_v0.4.0.md`](./VERIFICATION_REPORT_v0.4.0.md). |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **Merged & Tagged (`v0.5.0` @ `f4e4885`)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: Figure 2 Raft (`@paradox/protocols`), Schema `"1.3.0"`, consensus branching, Studio Consensus Workbench, labs `20`–`29`, `raft-explorer` + `100`-seed matrix, and [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md). |
 | **`v0.6.0`** | `release/v0.6.0` | Extensibility (SDK, CLI, Batch, Dist Staging) | **Merged & Tagged (`v0.6.0` @ `0a93f2a`)** | PR #8 merged cleanly; see [`VERIFICATION_REPORT_v0.6.0.md`](./VERIFICATION_REPORT_v0.6.0.md) (with `v0.6.1` addendum). |
-| **`v0.6.1`** | `release/v0.6.1` | Integrity Correctness & CI Patch | **Complete — Release Candidate Ready** | Remediated `D-01`–`D-10`, `D-12a/b/c/d`, `D-13`, confirmed `D-14` (`duplicate replicaIds` false positive; `D-11` documented/deferred); added non-destructive IDB `v3` recovery UX; closed mandatory CI gaps (`verify:dist`, `verify:examples`, `verify:parity`); `74/74` Vitest (`332/332`), `21/21` E2E, `29/29×6` parity; see [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md). |
+| **`v0.6.1`** | `release/v0.6.1` | Integrity Correctness & CI Patch | **Merged & Tagged (`v0.6.1` @ `f1b0d2a`)** | Remediated `D-01`–`D-10` (incl. `D-01b/c/d`), `D-12a/b/c/d`, `D-13`, confirmed `D-14` (`duplicate replicaIds` disproven); non-destructive IDB `v3` recovery; closed mandatory CI gaps; `74/74` Vitest (`335/335`), `21/21` E2E, `29/29×6` parity; see [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md). |
+| **`v0.7.0`** | `release/v0.7.0` | Validation, Oracles, Optimization & Reliability | **`P7.0` Complete — Pending Human Code Review** | `P7.0` baseline sync, fresh `v0.6.1` perf baseline, reconciled defect ledger, `"0.7.0"`/`<0.8.0` bump + `"v0.6.0"` rung, and [`VALIDATION_SPEC.md`](./VALIDATION_SPEC.md) / [`BENCHMARK_METHODOLOGY.md`](./BENCHMARK_METHODOLOGY.md) / [`MODEL_VALIDITY_MATRIX.md`](./MODEL_VALIDITY_MATRIX.md). |
 
 ---
 
-## Active Milestone Log: `v0.6.1` (`release/v0.6.1` — Integrity Patch)
+## Active Milestone Log: `v0.7.0` (`release/v0.7.0` — Validation)
+
+### Phase P7.0 — Baseline Synchronization, Audit Reconciliation, Versioning & Specification (`Complete — Pending Human Code Review`)
+- [x] Fetched origin, pruned deleted `origin/release/v0.6.1`, fetched tags, fast-forwarded local `main` to `f1b0d2a56ba2b024bffa1dd027ec28e5713e7c7d` (`origin/main` === `v0.6.1`), and created `release/v0.7.0`. (Note: `gh` CLI unavailable offline in shell, recorded honestly.)
+- [x] Captured fresh `v0.6.1` performance baseline prior to version bump/optimization (`scripts/benchmark-v060.mjs` after clean `pnpm build` on `f1b0d2a`): Core `100k+` `+43.84%` SDK E2E (`+0.44%` loop-only, `1,089.17 ms` eager `syncBranchProgress`), bundled CLI cold-start `163.93 ms` median, 32-run consensus batch peak RSS `221.11 MiB` (`221.41 MiB` OS `maxRSS`), Studio `paradox-protocols` `322,824 B` (`322.82 kB` SI / `315.26 KiB`), Lab 29 `5` slices (`8.14 ms` median, `8.30 ms` max).
+- [x] Reconciled defect audit against `v0.6.1` preserving all `v061-integrity` / `v061-recovery` suites (specifically `D-01b`, `D-01c`, `D-01d`) and identified remaining confirmed findings for `P7.1`–`P7.5`: `D-05b`, `D-06b`, `D-11a/b/c/d`, **`D-12e`** (`MessageQueueComponent.handleConsumerAckOrNack` ignores `DISK_SLOW_IO` delay under `DURABLE_LOG`), **`D-14c`** (`IncrementalSha256` unpaired UTF-16 surrogates emit WTF-8 instead of `U+FFFD`), **`D-14d`** (`cli/src/io.ts` symlink target non-regular/dir guard), and medium items `M-01`–`M-07`.
+- [x] Bumped root + all `13` workspace manifests, `PARADOX_CORE_VERSION`, `*_PACKAGE_INFO`, `SDK_VERSION`, `CLI_VERSION` to `"0.7.0"` (`"private": true`, `Apache-2.0`); extended schema compatibility ceilings to `<0.8.0` and added `"v0.6.0"` legacy compatibility rung (`>=0.6.0 <0.7.0`) in `packages/schema/src/validator.ts`.
+- [x] Authored [`docs/VALIDATION_SPEC.md`](./VALIDATION_SPEC.md), [`docs/BENCHMARK_METHODOLOGY.md`](./BENCHMARK_METHODOLOGY.md), and initial [`docs/MODEL_VALIDITY_MATRIX.md`](./MODEL_VALIDITY_MATRIX.md); updated `DECISIONS.md` (`DEC-038`), `RELEASES.md`, `ROADMAP.md`, `CHANGELOG.md`, and `PROGRESS.md`.
+- **Next Gate:** **STOP after `P7.0`** — awaiting human Code Review before proceeding to `P7.1` (`validation/` independent oracle harness + `D-14c` surrogate fix).
+
+---
+
+## Completed Milestone Log: `v0.6.1` (`Merged & Tagged @ f1b0d2a` — Integrity Patch)
 
 - [x] Synchronized `main` to `origin/main` / tag `v0.6.0` (`0a93f2a3f9e14019e08a1fceb34d26dc56b52cd0`) and created `release/v0.6.1`.
 - [x] Reproduced defects with failing-first regression tests and fixed `D-01`, `D-05`, `D-06`, `D-12d` (`dd11864`), `D-02`, `D-03`, `D-04`, `D-08`, `D-09`, `D-10` (`992ca86`), `D-12a/b/c` (`adc0363`), and `D-07`, confirmed `D-14` + non-destructive IDB `v3` recovery (`97a472e`).
