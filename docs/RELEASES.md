@@ -1,6 +1,6 @@
 # PARADOX — Product Release Charters
 
-**Last Updated:** 2026-12-26  
+**Last Updated:** 2026-12-27  
 This document defines the authoritative release charters across PARADOX's planned version sequence. No version begins implementation until the preceding release gate is approved and its explicit scope, non-goals, dependencies, phases, and release criteria are locked.
 
 ---
@@ -18,7 +18,7 @@ This document defines the authoritative release charters across PARADOX's planne
 | **`v0.5.0`** | `release/v0.5.0` | Feature Release | Fixed-membership Figure 2 Raft consensus, Schema `"1.3.0"`, consensus invariants, Studio Workbench, labs `20`–`29` | Merged & Tagged (`v0.5.0` @ `f4e4885`) |
 | **`v0.6.0`** | `release/v0.6.0` | Extensibility Release | Environment-neutral `@paradox/sdk`, Node `@paradox/cli`, cooperative async, sequential sweeps, fail-closed assertions, bundled dist candidates & Studio interop | Merged & Tagged (`v0.6.0` @ `0a93f2a`) |
 | **`v0.6.1`** | `release/v0.6.1` | Maintenance / Integrity Patch | Remediate reproduced `D-01`–`D-10`, `D-12a/b/c/d`, `D-13`, confirmed `D-14` defects; non-destructive IDB `v3` recovery; close mandatory CI gaps | Merged & Tagged (`v0.6.1` @ `f1b0d2a`) |
-| **`v0.7.0`** | `release/v0.7.0` | Validation & Reliability Release | Independent `validation/` oracles, exact analytics (`D-11`), `D-12e`/`D-14c/d` fixes, 300-seed Raft campaign, profiling & optimization (`P7.4`), compatibility & `STABILITY_POLICY.md` | **In Progress (`P7.0` Complete — Pending Review)** |
+| **`v0.7.0`** | `release/v0.7.0` | Validation & Reliability Release | Independent `validation/` oracles, exact analytics (`D-11`), `D-12e`/`D-14c/d`/`D-15` fixes, `400`-seed Raft campaign, profiling & optimization (`P7.4`), compatibility & `STABILITY_POLICY.md`, deep CI gates | **Release Candidate Ready (`release/v0.7.0` — Pending Maintainer Merge Approval)** |
 
 ---
 
@@ -101,12 +101,12 @@ This document defines the authoritative release charters across PARADOX's planne
 
 ---
 
-## `v0.7.0` — Validation (`release/v0.7.0` — `P7.0` Complete)
+## `v0.7.0` — Validation (`release/v0.7.0` — `P7.0`–`P7.6` Complete, Pending Maintainer Approval)
 
 - **Branch:** `release/v0.7.0` (branched off synchronized `main` / tag `v0.6.1` @ `f1b0d2a56ba2b024bffa1dd027ec28e5713e7c7d`)
-- **Scope (`P7.0`–`P7.6`):** Independent repository-local `validation/` oracle harness (no 14th package), `D-14c` standard Unicode SHA-256, `D-11` exact percentile/historical/truncation remediation, `D-12e` durable MQ ACK under slow disk I/O, Raft raw-evidence verification + enriched explorer + `300`-seed deep campaign, empirical optimization vs fresh `v0.6.1` baseline, `docs/STABILITY_POLICY.md` (`Draft — Pre-1.0.0`), `0.6.1 -> 0.7.0` non-destructive recovery checks, deep CI gates, fresh-checkout Actions workflow verification, and [`VERIFICATION_REPORT_v0.7.0.md`](./VERIFICATION_REPORT_v0.7.0.md).
+- **Scope (`P7.0`–`P7.6`):** Independent repository-local `validation/` oracle harness (no 14th package), `D-14c` standard Unicode SHA-256, `D-11` exact percentile/historical/truncation remediation, `D-12e` durable MQ ACK under slow disk I/O, Raft raw-evidence verification + `D-15` fix + enriched explorer + `400`-seed campaign, empirical optimization vs fresh `v0.6.1` baseline, `docs/STABILITY_POLICY.md` (`Draft — Pre-1.0.0`), `0.6.1 -> 0.7.0` non-destructive recovery checks, deep CI gates, fresh-checkout Actions workflow verification, and [`VERIFICATION_REPORT_v0.7.0.md`](./VERIFICATION_REPORT_v0.7.0.md).
 - **Explicit Non-Goals:** New protocols, schema `"1.4.0"`, IndexedDB `v4`, approximate histograms/reservoir sampling, 14th workspace package, external dependencies, npm publication, `$` spend, or `v0.8.0`.
-- **Gate Status (`P7.0`):** Baseline synced, fresh `v0.6.1` benchmark recorded, defect ledger reconciled, versions bumped to `"0.7.0"` / `<0.8.0` (`"v0.6.0"` rung), and `VALIDATION_SPEC.md` / `BENCHMARK_METHODOLOGY.md` / `MODEL_VALIDITY_MATRIX.md` created. **STOP after `P7.0` for human Code Review.**
+- **Gate Status (`P7.6`):** **Release Candidate Ready (`GO`)** — all verification gates, deep validation (`validation/evidence/v0.7.0-validation-evidence.json`), and fresh-checkout `paradox-gate.yml` passed cleanly. **STOP on `release/v0.7.0` awaiting maintainer merge/tag approval.**
 
 ---
 

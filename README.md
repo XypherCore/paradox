@@ -1,11 +1,11 @@
 # PARADOX
 
-**Last Updated:** 2026-12-26  
+**Last Updated:** 2026-12-27  
 **PARADOX — Engineered by XypherCore**
 
 A deterministic, local-first distributed systems simulation laboratory for modeling infrastructure topologies, injecting directional faults, inspecting causal execution traces, checkpointing and forking counterfactual timelines, studying replication and consistency, modeling resilience patterns, verifying fixed-membership Raft consensus, and running reproducible CI experiments via TypeScript SDK and CLI.
 
-> **Release Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), `v0.3.0` (`97a42c0`), Apache-2.0 adoption (`7e1168f`), `v0.3.1` IndexedDB `v3` persistence patch (`8174797`), `v0.4.0` — Resilience (`5652f7e`), `v0.5.0` — Consensus (`f4e4885`), and `v0.6.0` — Extensibility (`0a93f2a`) are merged on `main`. **`release/v0.6.1`** (**Integrity** patch) is complete locally and awaiting maintainer review before merge, tagging, and release. All tracked source manifests keep `"private": true`, and provisional `@xyphercore/paradox` / `@xyphercore/paradox-cli` tarballs are verified strictly offline (`0` packages published to npm).
+> **Release Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), `v0.3.0` (`97a42c0`), Apache-2.0 adoption (`7e1168f`), `v0.3.1` IndexedDB `v3` persistence patch (`8174797`), `v0.4.0` — Resilience (`5652f7e`), `v0.5.0` — Consensus (`f4e4885`), `v0.6.0` — Extensibility (`0a93f2a`), and `v0.6.1` — Integrity (`f1b0d2a`) are merged on `main`. **`release/v0.7.0`** (**Validation**) is complete locally and awaiting maintainer review before merge, tagging, and release. All tracked source manifests keep `"private": true`, and provisional `@xyphercore/paradox` / `@xyphercore/paradox-cli` tarballs are verified strictly offline (`0` packages published to npm).
 >
 > **License:** Copyright 2026 XypherCore. Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
 
@@ -26,7 +26,8 @@ PARADOX is an **engineering simulation instrument** — not a diagramming tool, 
 | **`v0.4.0`** | Resilience | Bounded `MessageQueue` (`ON_ENQUEUE` default), retries/backoff/budgets, generation-aware `CircuitBreaker`, `BigInt` token-bucket rate limiting, idempotency caches, `LocalClockModel` skew, and disk I/O faults |
 | **`v0.5.0`** | Consensus | Fixed-membership Ongaro/Ousterhout Raft (`{3,5,7}` nodes, `DURABLE_ATOMIC_FSYNC`, `READ_AS_LOG_ENTRY` / `STALE_LOCAL_READ`), independent 5-safety invariant checkers, and bounded state exploration |
 | **`v0.6.0`** | Extensibility | `@paradox/sdk` (cooperative async execution, `SdkReproducibilityArtifactV1`), `@paradox/cli` (`5>1>4>3>2>0` exit codes), sequential batch sweeps, fail-closed 5-state assertions, `29` reference labs, and offline bundle staging |
-| **`v0.6.1`** | Integrity *(RC)* | Confirmed `P0`/`P1` correctness fixes (`D-01`–`D-10`, `D-12a/b/c/d`, `D-13`, confirmed `D-14` items), non-destructive workspace recovery UX, closed CI verification gaps, and updated docs |
+| **`v0.6.1`** | Integrity | Confirmed `P0`/`P1` correctness fixes (`D-01`–`D-10`, `D-12a/b/c/d`, `D-13`, confirmed `D-14` items), non-destructive workspace recovery UX, and closed CI verification gaps (`f1b0d2a`) |
+| **`v0.7.0`** | Validation *(RC)* | Independent non-circular `validation/` oracles (`59/59` mutation fixtures), `D-11` exact analytics, `D-12e`/`D-14c/d`/`D-15` fixes, `400`-seed Raft deep campaign, optimization (`< 5%` SDK E2E overhead, `58 ms` CLI cold start), deep CI gates, and `STABILITY_POLICY.md` Draft |
 
 ### What PARADOX Is Not
 
@@ -176,8 +177,14 @@ pnpm verify:parity
 # Studio Playwright Chromium end-to-end suite
 pnpm test:e2e
 
-# Reproducible v0.6.0 performance & batch RSS benchmark harness
+# Reproducible performance & batch RSS benchmark harness
 pnpm benchmark:v060
+
+# Standard independent validation suite (dependency audit + P7.1–P7.3 + 100-seed Raft campaign)
+pnpm validation:all
+
+# Deep independent validation suite (adds 300-seed deep Raft campaign -> 400 seeds total)
+pnpm validation:deep
 ```
 
 ---
@@ -222,15 +229,20 @@ pnpm benchmark:v060
 
 ### Governance, Toolchain & Roadmap
 - [docs/VERSIONING.md](./docs/VERSIONING.md) — Semantic Versioning, branch/merge policy, schema vs engine compatibility, and tagging workflow.
-- [docs/RELEASES.md](./docs/RELEASES.md) — Version charters (`v0.0.1` through `v0.6.1` and planned `v0.7.0`) with scope and gates.
+- [docs/STABILITY_POLICY.md](./docs/STABILITY_POLICY.md) — Pre-`1.0.0` stability & compatibility policy (**Draft — Pre-1.0.0**).
+- [docs/VALIDATION_SPEC.md](./docs/VALIDATION_SPEC.md) — `v0.7.0` independent validation spec, reconciled defect ledger (`D-01`–`D-15`, `M-01`–`M-08`), and pre-registered tolerances.
+- [docs/BENCHMARK_METHODOLOGY.md](./docs/BENCHMARK_METHODOLOGY.md) — Fresh `v0.6.1` baseline vs `v0.7.0` empirical before/after benchmarks and deferred-work disclosure.
+- [docs/MODEL_VALIDITY_MATRIX.md](./docs/MODEL_VALIDITY_MATRIX.md) — Model-by-model assumptions, abstractions, and independent oracle status.
+- [docs/RELEASES.md](./docs/RELEASES.md) — Version charters (`v0.0.1` through `v0.7.0`) with scope and gates.
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Multi-phase roadmap across product milestones.
 - [docs/INFRASTRUCTURE.md](./docs/INFRASTRUCTURE.md) — Pinned dependencies, license audit, and Cloudflare Pages Free hosting posture.
-- [docs/DECISIONS.md](./docs/DECISIONS.md) — Architecture Decision Records (`DEC-001`–`DEC-037`).
+- [docs/DECISIONS.md](./docs/DECISIONS.md) — Architecture Decision Records (`DEC-001`–`DEC-038`).
 - [docs/PROGRESS.md](./docs/PROGRESS.md) — Cross-session milestone and phase tracking ledger.
-- [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md) — Intentional abstractions, safety bounds, deferred `v0.7.0` items (`D-11` metrics percentile bias, SDK overhead), and recovery caveats.
+- [docs/KNOWN_LIMITATIONS.md](./docs/KNOWN_LIMITATIONS.md) — Intentional abstractions, safety bounds, resolved `v0.7.0` items, and ongoing disclosures.
 
 ### Verification Reports
-- [docs/VERIFICATION_REPORT_v0.6.1.md](./docs/VERIFICATION_REPORT_v0.6.1.md) — **`v0.6.1` Integrity** defect ledger (`D-01`–`D-14`), recovery UX, CI gap closure, and release readiness report.
+- [docs/VERIFICATION_REPORT_v0.7.0.md](./docs/VERIFICATION_REPORT_v0.7.0.md) — **`v0.7.0` Validation** release-readiness report, oracle & `400`-seed Raft results, benchmarks, deep CI gates, and verdict.
+- [docs/VERIFICATION_REPORT_v0.6.1.md](./docs/VERIFICATION_REPORT_v0.6.1.md) — `v0.6.1` Integrity defect ledger (`D-01`–`D-14`), recovery UX, CI gap closure, and addendum.
 - [docs/VERIFICATION_REPORT_v0.6.0.md](./docs/VERIFICATION_REPORT_v0.6.0.md) — `v0.6.0` Extensibility report (with `2026-12-26` dated addendum).
 - [docs/VERIFICATION_REPORT_v0.5.0.md](./docs/VERIFICATION_REPORT_v0.5.0.md) — `v0.5.0` Consensus report (with Lab 29 slicing & `2026-12-26` dated addenda).
 - [docs/VERIFICATION_REPORT_v0.4.0.md](./docs/VERIFICATION_REPORT_v0.4.0.md) — `v0.4.0` Resilience verification report.

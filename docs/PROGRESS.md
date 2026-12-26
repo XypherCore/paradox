@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-12-26  
-**Active Version:** `v0.7.0` — Validation (`P7.5` Complete — Pending Human Code Review)  
+**Last Updated:** 2026-12-27  
+**Active Version:** `v0.7.0` — Validation (`P7.0`–`P7.6` Complete — Release Candidate Ready on `release/v0.7.0`)  
 **Active Branch:** `release/v0.7.0` (branched off synchronized `main` / tag `v0.6.1` @ `f1b0d2a56ba2b024bffa1dd027ec28e5713e7c7d`)  
 **Repository Baseline:** `v0.6.1` — Integrity (`f1b0d2a`) + `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
@@ -20,20 +20,27 @@
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **Merged & Tagged (`v0.5.0` @ `f4e4885`)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: Figure 2 Raft (`@paradox/protocols`), Schema `"1.3.0"`, consensus branching, Studio Consensus Workbench, labs `20`–`29`, `raft-explorer` + `100`-seed matrix, and [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md). |
 | **`v0.6.0`** | `release/v0.6.0` | Extensibility (SDK, CLI, Batch, Dist Staging) | **Merged & Tagged (`v0.6.0` @ `0a93f2a`)** | PR #8 merged cleanly; see [`VERIFICATION_REPORT_v0.6.0.md`](./VERIFICATION_REPORT_v0.6.0.md) (with `v0.6.1` addendum). |
 | **`v0.6.1`** | `release/v0.6.1` | Integrity Correctness & CI Patch | **Merged & Tagged (`v0.6.1` @ `f1b0d2a`)** | Remediated `D-01`–`D-10` (incl. `D-01b/c/d`), `D-12a/b/c/d`, `D-13`, confirmed `D-14` (`duplicate replicaIds` disproven); non-destructive IDB `v3` recovery; closed mandatory CI gaps; `74/74` Vitest (`335/335`), `21/21` E2E, `29/29×6` parity; see [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md). |
-| **`v0.7.0`** | `release/v0.7.0` | Validation, Oracles, Optimization & Reliability | **`P7.5` Complete — Pending Human Code Review** | `P7.0`–`P7.4` + `P7.5`: fixed `D-14d`, `M-01`, `M-02`, `M-05`; verified `0.6.1 -> 0.7.0` non-destructive recovery (`M-07`), reverse `MetricsSnapshot` DTO parity, `docs/STABILITY_POLICY.md` (`Draft — Pre-1.0.0`), and offline installed SDK/CLI artifacts (`verify:dist`). |
+| **`v0.7.0`** | `release/v0.7.0` | Validation, Oracles, Optimization & Reliability | **`P7.0`–`P7.6` Complete — Release Candidate Ready** | Independent `validation/` oracles (`59/59` fixtures, `0` audit violations), `D-11`/`D-12e`/`D-14c/d`/`D-15` + `M-01`–`M-07` fixes, `400/400` Raft seeds safe, `< 5%` SDK E2E overhead, `58.01 ms` CLI cold start, deep CI gates, fresh-checkout `paradox-gate.yml`, `STABILITY_POLICY.md`, and [`VERIFICATION_REPORT_v0.7.0.md`](./VERIFICATION_REPORT_v0.7.0.md). |
 
 ---
 
 ## Active Milestone Log: `v0.7.0` (`release/v0.7.0` — Validation)
 
-### Phase P7.5 — Compatibility & Reliability (`Complete — Pending Human Code Review`)
+### Phase P7.6 — Final Verification & Release Readiness (`Complete — Release Candidate Ready`)
+- [x] Added unified [`validation/run-all.mjs`](../validation/run-all.mjs) + `validation:all` / `validation:deep` root scripts, generating machine-readable [`validation/evidence/v0.7.0-validation-evidence.json`](../validation/evidence/v0.7.0-validation-evidence.json).
+- [x] Updated [`.github/workflows/ci.yml`](../.github/workflows/ci.yml): preserved all `v0.6.1` checks, added `schedule` (`cron: "17 3 * * 0"`) + `workflow_dispatch`, added `pnpm validation:all` in `verify`, extended secret scan to `validation/`, and added `deep-validation` job (`pnpm validation:deep`) reusing the exact 3 existing pinned SHAs (`permissions: contents: read`).
+- [x] Passed all verification gates: `pnpm install --frozen-lockfile --offline`, `pnpm build` (`0` `.js.map`), `pnpm typecheck`, `pnpm lint` (`0`/`0`), `pnpm test` (`81/81` files, `355/355` tests), `pnpm validation:deep` (`11` files / `15` edges / `0` violations, `59/59` mutation fixtures, `400/400` Raft seeds `0` safety fails), `pnpm verify:dist` (`sdk` `251,276 B`, `cli` `34,637 B`), `pnpm verify:examples` (`10/10`), `pnpm verify:parity` (`29/29×6`), `pnpm test:e2e` (`21/21`), fresh-checkout `examples/08-github-actions/paradox-gate.yml` (`FRESH_CHECKOUT_GATE_PASS`), and byte-identical `LICENSE`/`NOTICE`/`pnpm-lock.yaml` + secret audit.
+- [x] Authored [`docs/VERIFICATION_REPORT_v0.7.0.md`](./VERIFICATION_REPORT_v0.7.0.md) and synchronized `README.md`, `CHANGELOG.md`, `PROGRESS.md`, `ROADMAP.md`, `RELEASES.md`, `KNOWN_LIMITATIONS.md`, and `MODEL_VALIDITY_MATRIX.md` while keeping historical verification reports verbatim.
+- **Final Release Gate:** **STOP on `release/v0.7.0`** — awaiting explicit maintainer review and approval before merging to `main`, tagging, or publishing.
+
+### Phase P7.5 — Compatibility & Reliability (`Complete — Reviewed & Approved`)
 - [x] Fixed **`D-14d`** in [`packages/cli/src/io.ts`](../packages/cli/src/io.ts): `resolveCanonicalTargetPath()` (exported for testing) now calls `statSync(real)` on existing symlinks and rejects directory (`OUTPUT_IS_DIRECTORY`) and non-regular (`OUTPUT_NOT_REGULAR_FILE`) targets while permitting dangling symlinks.
 - [x] Fixed **`M-01`** in [`packages/cli/src/cli.ts`](../packages/cli/src/cli.ts): added missing `--max-runs`, `--seed-a`, `--seed-b`, `--difficulty`, and `--schema` flags to `STRING_VALUE_FLAGS` after auditing all `commands/*.ts`.
 - [x] Fixed **`M-02`** in [`packages/branching/src/branch-manager.ts`](../packages/branching/src/branch-manager.ts): `loadWorkspaceBundle()` verifies `experimentId`, `parentBranchId`, `forkCheckpointId`, `headCheckpointId`, `ancestorTraceSegmentIds`, `branchTraceSegmentIds`, and `parentBranchId` acyclicity inside staging managers before mutating live state.
 - [x] Fixed **`M-05`** in [`packages/sdk/src/reproducibility.ts`](../packages/sdk/src/reproducibility.ts) and [`batch.ts`](../packages/sdk/src/batch.ts): extracted shared [`utf8.ts`](../packages/sdk/src/utf8.ts) and validated via single-pass `deepCloneJson(rawArtifact)` prior to `JSON.stringify()`.
 - [x] Verified **`M-07`** (`0.6.1 -> 0.7.0` non-destructive recovery) in [`v070-p75-compat-recovery.test.ts`](../packages/sdk/tests/v070-p75-compat-recovery.test.ts) (`3/3`), [`v070-p75-cli-safety.test.ts`](../packages/cli/tests/v070-p75-cli-safety.test.ts) (`2/2`), and reverse `MetricsSnapshot -> SdkMetricsSnapshot` parity in [`type-parity.test.ts`](../packages/sdk/tests/type-parity.test.ts).
 - [x] Authored [`docs/STABILITY_POLICY.md`](./STABILITY_POLICY.md) explicitly marked **`Draft — Pre-1.0.0`**.
-- **Next Gate:** **STOP after `P7.5`** — awaiting human Code Review before proceeding to `P7.6` (Final Verification, Deep CI Gates, Fresh-Checkout GitHub Actions Run, Machine-Readable Evidence, `VERIFICATION_REPORT_v0.7.0.md` & Consolidated Final Report A–P).
+- **Gate:** Reviewed & Approved (advanced to `P7.6`).
 
 ### Phase P7.4 — Performance & Resource Optimization (`Complete — Reviewed & Approved`)
 - [x] Replaced `O(depth * N)` recursive re-validation in [`packages/core/src/canonical.ts`](../packages/core/src/canonical.ts) `deepCloneJson()` with single-pass `cloneValidatedJson()` without weakening prototype/cycle/depth/finiteness checks.
