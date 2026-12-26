@@ -1,7 +1,6 @@
 import { ParadoxError, assertSafeJsonStructure, deepCloneJson, type SimTimeUs, type SimulationComponent } from "@paradox/core";
 import {
   RAFT_RESOURCE_CEILINGS,
-  computeSafeFollowerCommitIndex,
   type RaftInvariantId,
   type RaftInvariantObservation,
   type RaftInvariantViolation,
@@ -47,6 +46,7 @@ export interface PersistenceOpRecord {
   readonly crashGeneration: number;
   readonly votedFor: string | null | undefined;
   readonly log: readonly RaftLogEntry[] | undefined;
+  readonly logLength?: number | undefined;
   readonly startedEventSeq: number;
   readonly completed: boolean;
   readonly success: boolean | undefined;
@@ -92,6 +92,7 @@ interface SerializedNodeRuntimeTracker {
   readonly crashGeneration: number;
   readonly lastAppliedIndex: number;
   readonly durable: DurableNodeBaseline;
+  readonly votedForByTerm?: ReadonlyArray<readonly [number, string]> | undefined;
   readonly persistenceOps: readonly PersistenceOpRecord[];
 }
 
@@ -146,6 +147,7 @@ interface MutableNodeRuntimeTracker {
     hasVoteRecord: boolean;
     hasLogRecord: boolean;
   };
+  votedForByTerm: Map<number, string>;
   persistenceOps: Map<string, {
     readonly persistId: string;
     readonly nodeId: string;
@@ -154,6 +156,7 @@ interface MutableNodeRuntimeTracker {
     readonly crashGeneration: number;
     readonly votedFor: string | null | undefined;
     log: RaftLogEntry[] | undefined;
+    logLength: number | undefined;
     readonly startedEventSeq: number;
     completed: boolean;
     success: boolean | undefined;
@@ -375,6 +378,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
           crashGeneration: obs.crashGeneration,
           votedFor: obs.votedFor,
           log: obs.log ? [...obs.log] : undefined,
+          logLength: obs.log ? obs.log.length : undefined,
           startedEventSeq: obs.eventSeq,
           completed: false,
           success: undefined
@@ -406,6 +410,25 @@ export class RaftInvariantMonitor implements SimulationComponent {
             tracker.durable.hasTermRecord = true;
             tracker.durable.hasVoteRecord = true;
           } else if (rec.persistKind === "VOTE") {
+            if (rec.votedFor !== null && rec.votedFor !== undefined) {
+              const priorVote = tracker.votedForByTerm.get(rec.term);
+              if (priorVote !== undefined && priorVote !== rec.votedFor) {
+                this.pushViolation(ledger, stepViolations, {
+                  invariant: "PERSISTENCE_BOUNDARY",
+                  code: "DOUBLE_VOTE_IN_TERM",
+                  clusterId: obs.clusterId,
+                  branchId: obs.branchId,
+                  nodeId: obs.nodeId,
+                  term: rec.term,
+                  peerNodeId: rec.votedFor,
+                  message: `Node "${obs.nodeId}" durably voted for both "${priorVote}" and "${rec.votedFor}" in term ${String(rec.term)}`,
+                  timestampUs: obs.timestampUs,
+                  eventSeq: obs.eventSeq
+                });
+              } else {
+                tracker.votedForByTerm.set(rec.term, rec.votedFor);
+              }
+            }
             tracker.durable.currentTerm = rec.term;
             tracker.durable.votedFor = rec.votedFor ?? null;
             tracker.durable.hasTermRecord = true;
@@ -415,7 +438,9 @@ export class RaftInvariantMonitor implements SimulationComponent {
             tracker.durable.hasLogRecord = true;
           }
         }
-        // Release full historical log buffer once completion is processed; durableBaseline holds latest log.
+        if (rec.log !== undefined && rec.logLength === undefined) {
+          rec.logLength = rec.log.length;
+        }
         rec.log = undefined;
         break;
       }
@@ -472,6 +497,43 @@ export class RaftInvariantMonitor implements SimulationComponent {
             eventSeq: obs.eventSeq
           });
         }
+        if (
+          obs.actionKind === "APPEND_ENTRIES_ACK" &&
+          obs.logIndex !== undefined &&
+          obs.logIndex > (rec.logLength ?? tracker.durable.log.length)
+        ) {
+          this.pushViolation(ledger, stepViolations, {
+            invariant: "PERSISTENCE_BOUNDARY",
+            code: "PERSISTENCE_BEFORE_DURABLE_COMPLETION",
+            clusterId: obs.clusterId,
+            branchId: obs.branchId,
+            nodeId: obs.nodeId,
+            term: obs.term,
+            index: obs.logIndex,
+            message: `Node "${obs.nodeId}" ACKed logIndex=${String(obs.logIndex)} beyond persisted durable log length=${String(rec.logLength ?? tracker.durable.log.length)}`,
+            timestampUs: obs.timestampUs,
+            eventSeq: obs.eventSeq
+          });
+        }
+        if (
+          obs.actionKind === "GRANT_VOTE" &&
+          obs.targetPeerId !== undefined &&
+          rec.votedFor !== undefined &&
+          rec.votedFor !== obs.targetPeerId
+        ) {
+          this.pushViolation(ledger, stepViolations, {
+            invariant: "PERSISTENCE_BOUNDARY",
+            code: "PERSISTENCE_STALE_ACTION_EMITTED",
+            clusterId: obs.clusterId,
+            branchId: obs.branchId,
+            nodeId: obs.nodeId,
+            term: obs.term,
+            peerNodeId: obs.targetPeerId,
+            message: `Node "${obs.nodeId}" granted vote to "${obs.targetPeerId}" using persistence record for "${String(rec.votedFor)}"`,
+            timestampUs: obs.timestampUs,
+            eventSeq: obs.eventSeq
+          });
+        }
         break;
       }
 
@@ -514,12 +576,8 @@ export class RaftInvariantMonitor implements SimulationComponent {
       }
 
       case "FOLLOWER_COMMIT_UPDATED": {
-        const safeMax = computeSafeFollowerCommitIndex(
-          obs.prevCommitIndex,
-          obs.rpcLeaderCommit,
-          obs.rpcPrevLogIndex,
-          obs.rpcEntriesLength
-        );
+        const matchedThrough = obs.rpcPrevLogIndex + obs.rpcEntriesLength;
+        const safeMax = Math.max(obs.prevCommitIndex, Math.min(obs.rpcLeaderCommit, matchedThrough));
         if (obs.newCommitIndex < obs.prevCommitIndex) {
           this.pushViolation(ledger, stepViolations, {
             invariant: "FOLLOWER_COMMIT_SAFETY",
@@ -893,6 +951,22 @@ export class RaftInvariantMonitor implements SimulationComponent {
           timestampUs: obs.timestampUs,
           eventSeq: obs.eventSeq
         });
+      } else {
+        const anchor = ledger.committedEntries.get(obs.indirectViaIndex);
+        if (anchor === undefined || anchor.entryTerm !== obs.commitTerm) {
+          this.pushViolation(ledger, stepViolations, {
+            invariant: "LEADER_COMPLETENESS",
+            code: "INVALID_INDIRECT_COMMIT_ANCHOR",
+            clusterId: obs.clusterId,
+            branchId: obs.branchId,
+            nodeId: obs.nodeId,
+            index: obs.index,
+            term: obs.commitTerm,
+            message: `Indirect commit of index ${String(obs.index)} lacks a committed term-${String(obs.commitTerm)} anchor at index ${String(obs.indirectViaIndex)}`,
+            timestampUs: obs.timestampUs,
+            eventSeq: obs.eventSeq
+          });
+        }
       }
     } else if (obs.matchedNodeIds !== undefined) {
       if (obs.entryTerm !== obs.commitTerm) {
@@ -1001,7 +1075,20 @@ export class RaftInvariantMonitor implements SimulationComponent {
     tracker.lastAppliedIndex = obs.index;
 
     const committed = ledger.committedEntries.get(obs.index);
-    if (committed !== undefined && committed.commandDigest !== obs.commandDigest) {
+    if (committed === undefined) {
+      this.pushViolation(ledger, stepViolations, {
+        invariant: "STATE_MACHINE_SAFETY",
+        code: "UNCOMMITTED_ENTRY_APPLIED",
+        clusterId: obs.clusterId,
+        branchId: obs.branchId,
+        nodeId: obs.nodeId,
+        index: obs.index,
+        term: obs.term,
+        message: `Node "${obs.nodeId}" applied uncommitted index ${String(obs.index)} (term=${String(obs.term)})`,
+        timestampUs: obs.timestampUs,
+        eventSeq: obs.eventSeq
+      });
+    } else if (committed.commandDigest !== obs.commandDigest) {
       this.pushViolation(ledger, stepViolations, {
         invariant: "STATE_MACHINE_SAFETY",
         code: "APPLIED_COMMAND_DIFFERS_FROM_COMMITTED",
@@ -1019,6 +1106,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
     const existingApplied = ledger.appliedEntries.get(obs.index);
     if (existingApplied !== undefined) {
       if (
+        existingApplied.term !== obs.term ||
         existingApplied.commandDigest !== obs.commandDigest ||
         existingApplied.resultDigest !== obs.resultDigest
       ) {
@@ -1196,6 +1284,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
         hasVoteRecord: false,
         hasLogRecord: false
       },
+      votedForByTerm: new Map(),
       persistenceOps: new Map()
     };
     ledger.nodeTrackers.set(nodeId, created);
@@ -1260,9 +1349,19 @@ export class RaftInvariantMonitor implements SimulationComponent {
           hasVoteRecord: tracker.durable.hasVoteRecord,
           hasLogRecord: tracker.durable.hasLogRecord
         },
+        votedForByTerm: [...tracker.votedForByTerm.entries()].sort((a, b) => a[0] - b[0]),
         persistenceOps: [...tracker.persistenceOps.values()].map((p) => ({
-          ...p,
-          log: p.log !== undefined ? p.log.map((e) => ({ ...e })) : undefined
+          persistId: p.persistId,
+          nodeId: p.nodeId,
+          persistKind: p.persistKind,
+          term: p.term,
+          crashGeneration: p.crashGeneration,
+          votedFor: p.votedFor,
+          log: p.log !== undefined ? p.log.map((e) => ({ ...e })) : undefined,
+          logLength: p.logLength,
+          startedEventSeq: p.startedEventSeq,
+          completed: p.completed,
+          success: p.success
         }))
       });
     }
@@ -1320,6 +1419,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
         readonly crashGeneration: number;
         readonly votedFor: string | null | undefined;
         log: RaftLogEntry[] | undefined;
+        logLength: number | undefined;
         readonly startedEventSeq: number;
         completed: boolean;
         success: boolean | undefined;
@@ -1327,7 +1427,8 @@ export class RaftInvariantMonitor implements SimulationComponent {
       for (const p of nt.persistenceOps) {
         ops.set(p.persistId, {
           ...p,
-          log: p.log ? deepCloneJson([...p.log]) : undefined
+          log: p.log ? deepCloneJson([...p.log]) : undefined,
+          logLength: p.logLength ?? (p.log ? p.log.length : undefined)
         });
       }
       ledger.nodeTrackers.set(nt.nodeId, {
@@ -1344,6 +1445,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
           hasVoteRecord: nt.durable.hasVoteRecord,
           hasLogRecord: nt.durable.hasLogRecord
         },
+        votedForByTerm: new Map(nt.votedForByTerm ?? []),
         persistenceOps: ops
       });
     }

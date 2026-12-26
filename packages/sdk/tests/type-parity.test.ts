@@ -83,9 +83,9 @@ describe("@paradox/sdk public package metadata & type parity", () => {
     expect(_parityWitness).toBeNull();
     expect(SDK_PACKAGE_INFO).toEqual({
       packageName: "@paradox/sdk",
-      version: "0.6.0"
+      version: "0.6.1"
     });
-    expect(SDK_VERSION).toBe("0.6.0");
+    expect(SDK_VERSION).toBe("0.6.1");
     expect(RESULT_FORMAT_VERSION).toBe("1.0.0");
     expect(REPRODUCIBILITY_FORMAT_VERSION).toBe("1.0.0");
   });

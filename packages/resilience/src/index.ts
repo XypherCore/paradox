@@ -89,6 +89,6 @@ export {
 
 export const RESILIENCE_PACKAGE_INFO = {
   packageName: "@paradox/resilience",
-  version: "0.6.0",
+  version: "0.6.1",
   zeroExternalDependencies: true
 } as const;

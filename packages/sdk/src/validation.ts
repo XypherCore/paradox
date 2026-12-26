@@ -39,7 +39,7 @@ function mapIssues(
 ): readonly SdkValidationIssue[] {
   return issues.map((issue) => ({
     severity: issue.severity,
-    code: issue.code,
+    code: issue.code === "UNSUPPORTED_SCHEMA_VERSION" ? "INCOMPATIBLE_SCHEMA" : issue.code,
     message: issue.message,
     ...(issue.entityId !== undefined ? { entityId: issue.entityId } : {}),
     ...(issue.fieldPath !== undefined ? { fieldPath: issue.fieldPath } : {})

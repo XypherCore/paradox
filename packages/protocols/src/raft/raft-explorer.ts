@@ -114,6 +114,8 @@ export interface BoundedExplorationReport {
   readonly budgetExhausted: boolean;
   readonly exhaustionReason: "MAX_EXPLORED_STATES" | "FRONTIER_COMPLETE" | "COUNTEREXAMPLE_FOUND";
   readonly unexploredFrontierCount: number;
+  readonly epochEventsTruncated: boolean;
+  readonly epochEventsTruncatedCount: number;
   readonly invariantViolations: readonly RaftInvariantViolation[];
   readonly counterexampleActions: readonly ExplorerActionStep[] | null;
   readonly counterexampleCanonicalHash: string | null;
@@ -387,17 +389,22 @@ function createClusterExplorerHarness(
   return { engine, nodes, nodeMap, peerLinks, peerLinkMap, monitor, client };
 }
 
-function advanceHarnessEpoch(engine: SimulationEngine, epochUs: SimTimeUs, maxEventsPerStep = 80): number {
+function advanceHarnessEpoch(
+  engine: SimulationEngine,
+  epochUs: SimTimeUs,
+  maxEventsPerStep = 80
+): { readonly processed: number; readonly truncated: boolean } {
   const stopAtUs = addSimTimeUs(engine.getVirtualTimeUs(), epochUs);
   let processed = 0;
   while (processed < maxEventsPerStep) {
     const nextTs = engine.peekNextEventTimestampUs();
-    if (nextTs === undefined || nextTs > stopAtUs) break;
+    if (nextTs === undefined || nextTs > stopAtUs) return { processed, truncated: false };
     const res = engine.step();
-    if (!res.executed) break;
+    if (!res.executed) return { processed, truncated: false };
     processed += 1;
   }
-  return processed;
+  const trailingTs = engine.peekNextEventTimestampUs();
+  return { processed, truncated: trailingTs !== undefined && trailingTs <= stopAtUs };
 }
 
 function observeHarnessState(harness: ClusterExplorerHarness): ExplorerProtocolObservation {
@@ -427,9 +434,25 @@ function observeHarnessState(harness: ClusterExplorerHarness): ExplorerProtocolO
       durableLogLength: durableLog.length,
       diskFailureMode: diskMode
     });
-    const logSig = durableLog.map((e) => `${String(e.term)}:${e.entryKind}`).join(",");
+    const logSig = durableLog.map((e) => `${String(e.term)}:${e.entryKind}:${e.commandDigest}`).join(",");
+    const nodeSnap = node.snapshot() as {
+      readonly inFlightPersist?: { readonly persistKind: string; readonly term: number } | null;
+      readonly pendingPersistQueue?: readonly { readonly persistKind: string; readonly term: number }[];
+      readonly outboundRpcs?: readonly { readonly kind: string; readonly targetPeerId: string; readonly term: number; readonly expectedMatchEnd: number }[];
+      readonly nextIndex?: ReadonlyArray<readonly [string, number]>;
+      readonly matchIndex?: ReadonlyArray<readonly [string, number]>;
+    };
+    const durableVotedFor = node.getDurableVotedFor() ?? "";
+    const volatileVotedFor = node.getVotedFor() ?? "";
+    const durableTerm = typeof tel.extra?.durableTerm === "number" ? tel.extra.durableTerm : term;
+    const persistSig = `${nodeSnap.inFlightPersist ? `${nodeSnap.inFlightPersist.persistKind}@${String(nodeSnap.inFlightPersist.term)}` : "-"}:${(nodeSnap.pendingPersistQueue ?? []).map((p) => `${p.persistKind}@${String(p.term)}`).join(",")}`;
+    const rpcSig = (nodeSnap.outboundRpcs ?? [])
+      .map((r) => `${r.kind}>${r.targetPeerId}@${String(r.term)}=${String(r.expectedMatchEnd)}`)
+      .sort()
+      .join(",");
+    const idxSig = `n[${(nodeSnap.nextIndex ?? []).map(([p, v]) => `${p}=${String(v)}`).sort().join(",")}]m[${(nodeSnap.matchIndex ?? []).map(([p, v]) => `${p}=${String(v)}`).sort().join(",")}]`;
     sigParts.push(
-      `${node.id}:${tel.availability}:${role}:${String(term)}:${String(commitIdx)}:${String(lastApplied)}:${diskMode}:[${logSig}]`
+      `${node.id}:${tel.availability}:${role}:vt${String(term)}:dt${String(durableTerm)}:vv${volatileVotedFor}:dv${durableVotedFor}:${String(commitIdx)}:${String(lastApplied)}:${diskMode}:[${logSig}]:(${persistSig}):(${rpcSig}):${idxSig}`
     );
   }
 
@@ -498,23 +521,31 @@ function checkCrossNodeSafetyAndMonitor(
       const logB = logsByNode.get(idB);
       if (!logB) continue;
       const minLen = Math.min(logA.length, logB.length);
-      for (let i = 0; i < minLen; i++) {
+      for (let i = minLen - 1; i >= 0; i--) {
         const entryA = logA[i];
         const entryB = logB[i];
         if (!entryA || !entryB) continue;
-        if (entryA.term === entryB.term && entryA.commandDigest !== entryB.commandDigest) {
-          return {
-            invariant: "LOG_MATCHING",
-            code: "EXPLORER_LOG_MATCHING_DIVERGENCE",
-            clusterId: "explorer-cluster",
-            branchId: "trunk",
-            nodeId: idB,
-            term: entryB.term,
-            index: entryB.index,
-            message: `Log matching violated at index ${String(entryB.index)}, term ${String(entryB.term)} between ${idA} and ${idB}`,
-            timestampUs: observation.virtualTimeUs,
-            eventSeq: harness.engine.getLastProcessedSeq()
-          };
+        if (entryA.term === entryB.term) {
+          for (let prefix = 0; prefix <= i; prefix++) {
+            const pA = logA[prefix];
+            const pB = logB[prefix];
+            if (!pA || !pB) continue;
+            if (pA.term !== pB.term || pA.entryKind !== pB.entryKind || pA.commandDigest !== pB.commandDigest) {
+              return {
+                invariant: "LOG_MATCHING",
+                code: "EXPLORER_LOG_MATCHING_DIVERGENCE",
+                clusterId: "explorer-cluster",
+                branchId: "trunk",
+                nodeId: idB,
+                term: entryB.term,
+                index: pB.index,
+                message: `Log matching violated: "${idA}" and "${idB}" match term ${String(entryA.term)} at index ${String(entryA.index)} yet diverge at index ${String(pB.index)}`,
+                timestampUs: observation.virtualTimeUs,
+                eventSeq: harness.engine.getLastProcessedSeq()
+              };
+            }
+          }
+          break;
         }
       }
     }
@@ -734,6 +765,7 @@ export function runBoundedRaftStateExploration(
   let maxCommitIndexObserved = initialObs.maxCommitIndex;
   let maxVirtualTimeReachedUs: SimTimeUs = initialObs.virtualTimeUs;
   let totalEngineEventsExecuted = 0;
+  let epochEventsTruncatedCount = 0;
   let transitionsExercised = 0;
   let exhaustionReason: BoundedExplorationReport["exhaustionReason"] = "FRONTIER_COMPLETE";
   const violations: RaftInvariantViolation[] = [];
@@ -763,7 +795,11 @@ export function runBoundedRaftStateExploration(
 
       harness.engine.restore(current.snapshot);
       enqueueExplorerAction(harness, action);
-      totalEngineEventsExecuted += advanceHarnessEpoch(harness.engine, epochUs);
+      const stepRes = advanceHarnessEpoch(harness.engine, epochUs);
+      totalEngineEventsExecuted += stepRes.processed;
+      if (stepRes.truncated) {
+        epochEventsTruncatedCount += 1;
+      }
       transitionsExercised += 1;
       actionKindsExercised.add(action.kind);
 
@@ -802,24 +838,26 @@ export function runBoundedRaftStateExploration(
         visitedProtocolSignatures.add(nextObs.protocolSignature);
         statesVisited += 1;
 
-        const nextSnapshot = harness.engine.snapshot();
-        frontier.push({
-          snapshot: nextSnapshot,
-          depth: nextDepth,
-          clientOpsUsed: current.clientOpsUsed + (action.kind === "CLIENT_WRITE" ? 1 : 0),
-          crashEventsUsed: current.crashEventsUsed + (action.kind === "CRASH_NODE" ? 1 : 0),
-          partitionSwitchesUsed:
-            current.partitionSwitchesUsed +
-            (action.kind === "DISCONNECT_LINK_BOTH" ||
-            action.kind === "DISCONNECT_LINK_FORWARD" ||
-            action.kind === "RECONNECT_LINK"
-              ? 1
-              : 0),
-          diskFaultsUsed: current.diskFaultsUsed + (action.kind === "DISK_FAILURE_NODE" ? 1 : 0),
-          skewApplied: current.skewApplied || action.kind === "TRIGGER_SPLIT_SKEW",
-          actions: nextActionPath,
-          observation: nextObs
-        });
+        if (nextDepth < bounds.maxDepth) {
+          const nextSnapshot = harness.engine.snapshot();
+          frontier.push({
+            snapshot: nextSnapshot,
+            depth: nextDepth,
+            clientOpsUsed: current.clientOpsUsed + (action.kind === "CLIENT_WRITE" ? 1 : 0),
+            crashEventsUsed: current.crashEventsUsed + (action.kind === "CRASH_NODE" ? 1 : 0),
+            partitionSwitchesUsed:
+              current.partitionSwitchesUsed +
+              (action.kind === "DISCONNECT_LINK_BOTH" ||
+              action.kind === "DISCONNECT_LINK_FORWARD" ||
+              action.kind === "RECONNECT_LINK"
+                ? 1
+                : 0),
+            diskFaultsUsed: current.diskFaultsUsed + (action.kind === "DISK_FAILURE_NODE" ? 1 : 0),
+            skewApplied: current.skewApplied || action.kind === "TRIGGER_SPLIT_SKEW",
+            actions: nextActionPath,
+            observation: nextObs
+          });
+        }
       }
     }
 
@@ -843,9 +881,13 @@ export function runBoundedRaftStateExploration(
     distinctProtocolTransitionsObserved: [...protocolTransitionsObserved].sort(),
     roleTransitionsObserved: deltaCounters.roleTransitions,
     clientWritesCommittedObserved: deltaCounters.writesCommitted,
-    budgetExhausted: exhaustionReason === "MAX_EXPLORED_STATES" || frontier.length > 0,
+    budgetExhausted:
+      exhaustionReason === "MAX_EXPLORED_STATES" ||
+      (exhaustionReason !== "COUNTEREXAMPLE_FOUND" && frontier.length > 0),
     exhaustionReason,
     unexploredFrontierCount: frontier.length,
+    epochEventsTruncated: epochEventsTruncatedCount > 0,
+    epochEventsTruncatedCount,
     invariantViolations: violations,
     counterexampleActions,
     counterexampleCanonicalHash,

@@ -77,5 +77,5 @@ export {
 
 export const BRANCHING_PACKAGE_INFO = {
   packageName: "@paradox/branching",
-  version: "0.6.0"
+  version: "0.6.1"
 } as const;

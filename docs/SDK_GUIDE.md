@@ -1,7 +1,7 @@
-# PARADOX `v0.6.0` — SDK & CLI Developer Guide
+# PARADOX — SDK & CLI Developer Guide
 
-**Last Updated:** 2026-12-15  
-**Applies To:** `@paradox/sdk` / `@paradox/cli` on `release/v0.6.0` (`0.6.0`, Apache-2.0)  
+**Last Updated:** 2026-12-26  
+**Applies To:** `@paradox/sdk` / `@paradox/cli` (`0.6.1` on `release/v0.6.1`, Apache-2.0)  
 **Distribution Notice:** Source workspace packages keep `"private": true` in Git. Offline distributable `.tgz` candidates (`@xyphercore/paradox`, `@xyphercore/paradox-cli`) are staged and verified via `pnpm stage:dist` / `pnpm verify:dist` and have **not** yet been published to public npm.
 
 ---

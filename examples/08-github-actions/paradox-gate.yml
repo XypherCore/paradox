@@ -33,10 +33,10 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Install frozen dependencies
-        run: pnpm install --frozen-lockfile --offline || pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
-      - name: Build SDK and CLI
-        run: pnpm --filter @paradox/sdk build && pnpm --filter @paradox/cli build
+      - name: Build workspace dependencies, SDK and CLI
+        run: pnpm build
 
       - name: Resilience Single-Lab Assertion Gate
         run: |

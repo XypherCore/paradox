@@ -168,7 +168,7 @@ export class LocalClockModel {
     this.baseCanonicalUs = Math.trunc(canonicalUs);
     this.baseLocalUs = newBaseLocalUs;
     this.driftRemainder = unclamped <= 0 ? 0 : current.rem;
-    this.offsetMs = params.offsetMs;
+    this.offsetMs = (newBaseLocalUs - Math.trunc(canonicalUs)) / 1000;
     this.driftPpm = validated.driftPpm;
     this.generation += 1;
     this.skewAppliedCount += 1;

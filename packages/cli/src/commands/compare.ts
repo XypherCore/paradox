@@ -478,6 +478,12 @@ export async function runCompareCommand(argv: readonly string[], io: CliIoStream
   try {
     session.loadWorkspaceBundle(bundleCheck.bundle);
 
+    const compareStartMs = performance.now();
+    const remainingWallTimeoutMs = (): number | undefined =>
+      wallTimeoutMs !== undefined
+        ? Math.max(0.001, wallTimeoutMs - (performance.now() - compareStartMs))
+        : undefined;
+
     let resolvedBranchA: string;
     let resolvedBranchB: string;
     let forkDeterministicOk = true;
@@ -500,9 +506,10 @@ export async function runCompareCommand(argv: readonly string[], io: CliIoStream
         nowIso: new Date().toISOString()
       });
 
+      const forkBudgetMs = remainingWallTimeoutMs();
       const forkRun = await session.runToCompletionAsync({
         signal: sig.signal,
-        ...(wallTimeoutMs !== undefined ? { maxWallClockMs: wallTimeoutMs } : {}),
+        ...(forkBudgetMs !== undefined ? { maxWallClockMs: forkBudgetMs } : {}),
         ...(sliceEvents !== undefined ? { maxSliceEvents: sliceEvents } : {}),
         ...(sliceWallMs !== undefined ? { maxSliceWallMs: sliceWallMs } : {}),
         scheduler: createNodeYieldScheduler()
@@ -511,6 +518,17 @@ export async function runCompareCommand(argv: readonly string[], io: CliIoStream
       forkExitCode = exitCodeForRunStatus(forkRun.termination.status);
       forkDeterministicOk = forkRun.termination.deterministic;
       if (!forkDeterministicOk) {
+        if (format === "json") {
+          io.writeStdout(
+            formatJson({
+              ok: false,
+              exitCode: forkExitCode,
+              stage: "FORK_EXECUTION",
+              branchId: forked.branch.branchId,
+              termination: forkRun.termination
+            })
+          );
+        }
         if (!quiet) {
           io.writeStderr(
             formatDiagnosticLine({
@@ -537,15 +555,16 @@ export async function runCompareCommand(argv: readonly string[], io: CliIoStream
       resolvedBranchB = branchB!;
     }
 
-      if (verbose && !quiet) {
-        io.writeStderr("Starting cooperative execution (mode=branch-compare)\n");
-      }
-      const report = await session.compareBranchesAsync({
+    if (verbose && !quiet) {
+      io.writeStderr("Starting cooperative execution (mode=branch-compare)\n");
+    }
+    const compareBudgetMs = remainingWallTimeoutMs();
+    const report = await session.compareBranchesAsync({
       branchIdA: resolvedBranchA,
       branchIdB: resolvedBranchB,
       windowMode,
       signal: sig.signal,
-      ...(wallTimeoutMs !== undefined ? { maxWallClockMs: wallTimeoutMs } : {}),
+      ...(compareBudgetMs !== undefined ? { maxWallClockMs: compareBudgetMs } : {}),
       ...(sliceWallMs !== undefined ? { maxSliceWallMs: sliceWallMs } : {}),
       scheduler: createNodeYieldScheduler()
     });

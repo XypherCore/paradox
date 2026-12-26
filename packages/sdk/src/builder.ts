@@ -317,7 +317,9 @@ class FluentExperimentBuilder implements ExperimentBuilder {
     if (!report.valid || !report.normalizedExperiment) {
       const firstErr = report.issues.find((i) => i.severity === "error");
       throw new ParadoxSdkError(
-        firstErr?.code === "INCOMPATIBLE_SCHEMA" || firstErr?.fieldPath === "engineCompatibility"
+        firstErr?.code === "INCOMPATIBLE_SCHEMA" ||
+          firstErr?.code === "UNSUPPORTED_SCHEMA_VERSION" ||
+          firstErr?.fieldPath === "engineCompatibility"
           ? "INCOMPATIBLE_SCHEMA"
           : "INVALID_EXPERIMENT",
         firstErr?.message ?? "Experiment failed schema validation",

@@ -1091,9 +1091,23 @@ export class ApplicationServerComponent implements SimulationComponent {
 
     const perAttemptTimeoutUs =
       this.validatedDownstreamRetryPolicy?.perAttemptTimeoutUs ?? this.downstreamTimeoutUs ?? null;
-    if (perAttemptTimeoutUs !== null && ctx.virtualTimeUs + perAttemptTimeoutUs <= MAX_VIRTUAL_TIME_US) {
+    const remainingDeadlineUs =
+      slot.downstreamDeadlineUs !== undefined
+        ? Math.max(0, slot.downstreamDeadlineUs - ctx.virtualTimeUs)
+        : null;
+    if (remainingDeadlineUs !== null && remainingDeadlineUs <= 0) {
+      this.finishAndReleaseSlot(slot, false, "DOWNSTREAM_TIMEOUT_504", undefined, causalEventId, ctx);
+      return;
+    }
+    const effectiveTimeoutUs =
+      perAttemptTimeoutUs !== null
+        ? remainingDeadlineUs !== null
+          ? Math.min(perAttemptTimeoutUs, remainingDeadlineUs)
+          : perAttemptTimeoutUs
+        : remainingDeadlineUs;
+    if (effectiveTimeoutUs !== null && ctx.virtualTimeUs + effectiveTimeoutUs <= MAX_VIRTUAL_TIME_US) {
       slot.downstreamTimeoutId = ctx.schedule({
-        timestampUs: addSimTimeUs(ctx.virtualTimeUs, perAttemptTimeoutUs),
+        timestampUs: addSimTimeUs(ctx.virtualTimeUs, effectiveTimeoutUs),
         priority: EventPriority.COMPONENT_WORK,
         kind: APP_DOWNSTREAM_TIMEOUT_EVENT,
         targetComponentId: this.id,
@@ -1504,21 +1518,35 @@ export class ApplicationServerComponent implements SimulationComponent {
               ? { readConsistency: this.raftReadConsistency }
               : undefined;
 
-        if (this.downstreamTimeoutUs !== undefined && ctx.virtualTimeUs + this.downstreamTimeoutUs <= MAX_VIRTUAL_TIME_US) {
+        const remainingRedirectUs =
+          slot.downstreamDeadlineUs !== undefined
+            ? Math.max(0, slot.downstreamDeadlineUs - ctx.virtualTimeUs)
+            : null;
+        if (remainingRedirectUs !== null && remainingRedirectUs <= 0) {
+          this.finishAndReleaseSlot(slot, false, "DOWNSTREAM_TIMEOUT_504", undefined, event.eventId, ctx);
+          return;
+        }
+        if (this.downstreamTimeoutUs !== undefined) {
           const perAttemptTimeoutUs = this.validatedDownstreamRetryPolicy?.perAttemptTimeoutUs ?? this.downstreamTimeoutUs;
-          slot.downstreamTimeoutId = ctx.schedule({
-            timestampUs: addSimTimeUs(ctx.virtualTimeUs, perAttemptTimeoutUs),
-            priority: EventPriority.COMPONENT_WORK,
-            kind: APP_DOWNSTREAM_TIMEOUT_EVENT,
-            targetComponentId: this.id,
-            causalParentEventId: event.eventId,
-            payload: {
-              requestId: slot.requestId,
-              generation: slot.generation,
-              ...(slot.downstreamAttempt !== undefined ? { attemptNumber: slot.downstreamAttempt } : {}),
-              ...(slot.slotKey !== undefined ? { slotKey: slot.slotKey } : {})
-            }
-          });
+          const clampedRedirectTimeoutUs =
+            remainingRedirectUs !== null
+              ? Math.min(perAttemptTimeoutUs, remainingRedirectUs)
+              : perAttemptTimeoutUs;
+          if (ctx.virtualTimeUs + clampedRedirectTimeoutUs <= MAX_VIRTUAL_TIME_US) {
+            slot.downstreamTimeoutId = ctx.schedule({
+              timestampUs: addSimTimeUs(ctx.virtualTimeUs, clampedRedirectTimeoutUs),
+              priority: EventPriority.COMPONENT_WORK,
+              kind: APP_DOWNSTREAM_TIMEOUT_EVENT,
+              targetComponentId: this.id,
+              causalParentEventId: event.eventId,
+              payload: {
+                requestId: slot.requestId,
+                generation: slot.generation,
+                ...(slot.downstreamAttempt !== undefined ? { attemptNumber: slot.downstreamAttempt } : {}),
+                ...(slot.slotKey !== undefined ? { slotKey: slot.slotKey } : {})
+              }
+            });
+          }
         }
 
         sendOverLink(ctx, this.links, {

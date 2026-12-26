@@ -1,9 +1,9 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-12-15  
-**Active Version:** `v0.6.0` — Extensibility (`P6.0`–`P6.5` Complete — Pending Maintainer Release Approval)  
-**Active Branch:** `release/v0.6.0` (branched off synchronized `main` @ `f4e4885561e05edcdc2aed72030e5ee24d688520`)  
-**Repository Baseline:** `v0.5.0` — Consensus (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
+**Last Updated:** 2026-12-26  
+**Active Version:** `v0.6.1` — Integrity Patch (Complete — Pending Maintainer Merge/Tag Review)  
+**Active Branch:** `release/v0.6.1` (branched off synchronized `main` / tag `v0.6.0` @ `0a93f2a3f9e14019e08a1fceb34d26dc56b52cd0`)  
+**Repository Baseline:** `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
 ---
 
@@ -18,11 +18,23 @@
 | **`v0.3.1`** | `release/v0.3.1` | Studio IndexedDB `v3` Persistence Hotfix | **Incorporated into `v0.4.0` (Merged `8174797`)** | Scoped IndexedDB `v3` migration, bijective keys, `schemaVersion` metadata fix; see [`VERIFICATION_REPORT_v0.3.1.md`](./VERIFICATION_REPORT_v0.3.1.md). |
 | **`v0.4.0`** | `release/v0.4.0` | Advanced Resilience | **Merged & Tagged (`v0.4.0` @ `5652f7e`)** | `P4.1`–`P4.5` merged to `main` (`5652f7e`, incorporating `v0.3.1`): `@paradox/resilience`, `MessageQueueComponent`, disk/clock faults, Schema `"1.2.0"`, Studio workbench, and `19` labs (`01`–`19`); see [`VERIFICATION_REPORT_v0.4.0.md`](./VERIFICATION_REPORT_v0.4.0.md). |
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **Merged & Tagged (`v0.5.0` @ `f4e4885`)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: Figure 2 Raft (`@paradox/protocols`), Schema `"1.3.0"`, consensus branching, Studio Consensus Workbench, labs `20`–`29`, `raft-explorer` + `100`-seed matrix, and [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md). |
-| **`v0.6.0`** | `release/v0.6.0` | Extensibility (SDK, CLI, Batch, Dist Staging) | **`P6.0`–`P6.5` Complete — Release Candidate Ready** | Approved charter `UQ-024`–`UQ-030` + Corrections `#1`–`#9`: `P6.0` remediation & spec (`5cbb09e`), `P6.1` `@paradox/sdk` (`12` packages), `P6.2` `@paradox/cli` (`13` workspace packages, `paradox` binary), `P6.3` fail-closed 5-state assertions + bounded sequential `runBatch` + `paradox batch` + `examples/ci-gate/`, `P6.4` isolated `@xyphercore/paradox` & `@xyphercore/paradox-cli` staging/consumer checks + Studio <-> CLI/SDK `WorkspaceBundleV2` interoperability + client bundle audit, and `P6.5` `6`-path `29`-lab parity + `10/10` examples + [`SDK_GUIDE.md`](./SDK_GUIDE.md) + empirical benchmarks & [`VERIFICATION_REPORT_v0.6.0.md`](./VERIFICATION_REPORT_v0.6.0.md). |
+| **`v0.6.0`** | `release/v0.6.0` | Extensibility (SDK, CLI, Batch, Dist Staging) | **Merged & Tagged (`v0.6.0` @ `0a93f2a`)** | PR #8 merged cleanly; see [`VERIFICATION_REPORT_v0.6.0.md`](./VERIFICATION_REPORT_v0.6.0.md) (with `v0.6.1` addendum). |
+| **`v0.6.1`** | `release/v0.6.1` | Integrity Correctness & CI Patch | **Complete — Release Candidate Ready** | Remediated `D-01`–`D-10`, `D-12a/b/c/d`, `D-13`, confirmed `D-14` (`duplicate replicaIds` false positive; `D-11` documented/deferred); added non-destructive IDB `v3` recovery UX; closed mandatory CI gaps (`verify:dist`, `verify:examples`, `verify:parity`); `74/74` Vitest (`332/332`), `21/21` E2E, `29/29×6` parity; see [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md). |
 
 ---
 
-## Active Milestone Log: `v0.6.0` (`release/v0.6.0` — Extensibility)
+## Active Milestone Log: `v0.6.1` (`release/v0.6.1` — Integrity Patch)
+
+- [x] Synchronized `main` to `origin/main` / tag `v0.6.0` (`0a93f2a3f9e14019e08a1fceb34d26dc56b52cd0`) and created `release/v0.6.1`.
+- [x] Reproduced defects with failing-first regression tests and fixed `D-01`, `D-05`, `D-06`, `D-12d` (`dd11864`), `D-02`, `D-03`, `D-04`, `D-08`, `D-09`, `D-10` (`992ca86`), `D-12a/b/c` (`adc0363`), and `D-07`, confirmed `D-14` + non-destructive IDB `v3` recovery (`97a472e`).
+- [x] Bumped versions to `"0.6.1"`, fixed `D-13` (`examples/08-github-actions/paradox-gate.yml`), fixed `dist-staging.mjs` dynamic `zod` resolution, closed `.github/workflows/ci.yml` verification gaps, and aligned `verify-cross-runtime-parity.mjs` CSP/`console.error` (`074b2d5`).
+- [x] Verified full `build`, `typecheck`, `lint` (`0` errors/`0` warnings), `pnpm test` (`74/74`, `332/332`), `pnpm verify:dist` (`sdk` `247,861 B`, `cli` `33,681 B`), `pnpm verify:examples` (`10/10`), `pnpm verify:parity` (`29/29×6`), `pnpm test:e2e` (`21/21`), and license/metadata/secret audit.
+- [x] Updated `README.md`, `CHANGELOG.md`, `DECISIONS.md` (`DEC-037`), `RELEASES.md`, `ROADMAP.md`, `KNOWN_LIMITATIONS.md`, historical report addenda, and authored [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md).
+- **Final Release Gate:** **STOP on `release/v0.6.1`** — awaiting explicit maintainer authorization to merge, tag `v0.6.1`, or start `v0.7.0`.
+
+---
+
+## Previous Milestone Log: `v0.6.0` (`Merged & Tagged @ 0a93f2a` — Extensibility)
 
 ### Phase P6.5 — Final Verification, Benchmarks, Examples, SDK Guide & Release Readiness (`Complete — Pending Maintainer Review`)
 - [x] **6-Path 29-Lab Cross-Runtime Determinism Parity (`packages/sdk/tests/labs-parity.test.ts`, `packages/cli/tests/cross-runtime-parity.test.ts`, `scripts/verify-cross-runtime-parity.mjs`):** Verified byte-identical `canonicalStateHash`, `traceDigest`, `status`, `virtualTimeUs`, `eventsProcessed`, request metrics, and consensus invariant findings across all `29` curated labs (`01`–`29`) across Direct Engine, SDK Sync, SDK Async (`maxSliceEvents=7` & `2000`), Bundled SDK in Chromium Web Worker (CSP `connect-src 'none'`), Studio `simulation.worker` in Chromium Web Worker (CSP `connect-src 'none'`), and CLI subprocess execution, plus checkpoint capture/restore and live-fault `SdkReproducibilityArtifactV1` -> `paradox replay --verify-hash` across schemas `"1.0.0"`–`"1.3.0"`.

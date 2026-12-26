@@ -1027,6 +1027,13 @@ export class MessageQueueComponent implements SimulationComponent {
         continue;
       }
 
+      // D-12b: DURABLE_LOG crash recovery requeues previously dispatched items; enforce maxDeliveries before redelivery.
+      if (item.deliveryCount >= this.maxDeliveries) {
+        const reason = this.appendToDlq(item, "MAX_DELIVERIES_EXCEEDED", ctx);
+        this.failPendingProducerOnTermination(item, reason, ctx);
+        continue;
+      }
+
       const consumerId = this.consumerIds[this.consumerRrCursor % this.consumerIds.length]!;
       this.consumerRrCursor = (this.consumerRrCursor + 1) % this.consumerIds.length;
       item.deliveryCount += 1;
@@ -1247,7 +1254,11 @@ export class MessageQueueComponent implements SimulationComponent {
 
     if (!canRedeliver) {
       const dlqReason =
-        this.deliveryGuarantee === "AT_LEAST_ONCE" ? "MAX_DELIVERIES_EXCEEDED" : failureReason;
+        failureReason === "DISK_IO_ERROR"
+          ? "DISK_IO_ERROR"
+          : this.deliveryGuarantee === "AT_LEAST_ONCE"
+            ? "MAX_DELIVERIES_EXCEEDED"
+            : failureReason;
       const finalReason = this.appendToDlq(item, dlqReason, ctx);
       this.failPendingProducerOnTermination(item, finalReason, ctx);
       this.dispatchReadyDeliveries(ctx);

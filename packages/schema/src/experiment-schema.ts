@@ -496,7 +496,11 @@ export const RecordedCommandSchema = z.strictObject({
       "LINK_PACKET_LOSS"
     ]),
     targetId: NonEmptyId,
-    params: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+    params: z
+      .record(z.string().max(64), z.union([z.string().max(256), z.number().finite(), z.boolean()]))
+      .refine((obj) => Object.keys(obj).length <= 32, {
+        message: "recordedCommands[].action.params cannot exceed 32 keys"
+      })
   })
 });
 

@@ -146,6 +146,14 @@ function resolveCanonicalTargetPath(rawPath: string): {
         { category: "VALIDATION", path: rawPath }
       );
     }
+    if (!existingLstat.isFile() && !existingLstat.isSymbolicLink()) {
+      throw new CliFailureError(
+        EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+        "OUTPUT_NOT_REGULAR_FILE",
+        `Output path "${rawPath}" resolves to a non-regular file (atomic writes require a regular file target)`,
+        { category: "VALIDATION", path: rawPath }
+      );
+    }
     if (existingLstat.isSymbolicLink()) {
       try {
         const real = realpathSync(abs);

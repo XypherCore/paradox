@@ -63,9 +63,14 @@ function utf8ByteLength(text: string): number {
       bytes += 1;
     } else if (code <= 0x7ff) {
       bytes += 2;
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      bytes += 4;
-      i += 1;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
     } else {
       bytes += 3;
     }
@@ -983,15 +988,19 @@ function evaluateAggregateBatchAssertions(input: {
           candidates.length
         );
       }
-      const passRate = evals.filter((e) => e.outcome === "PASS").length / candidates.length;
+      const applicableEvals = !failOnNa
+        ? evals.filter((e) => e.outcome !== "NOT_APPLICABLE")
+        : evals;
+      const denom = applicableEvals.length > 0 ? applicableEvals.length : candidates.length;
+      const passRate = applicableEvals.filter((e) => e.outcome === "PASS").length / denom;
       const cmp = evaluateComparator(passRate, agg.comparator);
       if (!cmp.ok) {
-        return finish("ERROR", cmp.code, cmp.message, passRate, candidates.length);
+        return finish("ERROR", cmp.code, cmp.message, passRate, denom);
       }
       return finish(
         cmp.matched ? "PASS" : "FAIL",
         cmp.matched ? "PASS_RATE_SATISFIED" : "PASS_RATE_VIOLATED",
-        `Observed pass rate=${passRate.toFixed(4)} across ${String(candidates.length)} runs (expected ${cmp.summary})`,
+        `Observed pass rate=${passRate.toFixed(4)} across ${String(denom)} runs (expected ${cmp.summary})`,
         passRate,
         candidates.length
       );
@@ -1308,9 +1317,11 @@ export function runBatch(
       runs.push(makeSkippedEntry(item.trial, "SKIPPED_BATCH_BUDGET"));
       continue;
     }
-    if (accumulatedBytes >= BATCH_LIMIT_CEILINGS.progressiveReportAccumulationBytes) {
+    if (reportByteLimitReached || accumulatedBytes >= BATCH_LIMIT_CEILINGS.progressiveReportAccumulationBytes) {
       reportByteLimitReached = true;
-      runs.push(makeSkippedEntry(item.trial, "SKIPPED_REPORT_SIZE_LIMIT"));
+      const skipped = makeSkippedEntry(item.trial, "SKIPPED_REPORT_SIZE_LIMIT");
+      accumulatedBytes += utf8ByteLength(JSON.stringify(skipped));
+      runs.push(skipped);
       continue;
     }
     if (failFastStopped) {
@@ -1462,9 +1473,11 @@ export async function runBatchAsync(
       runs.push(makeSkippedEntry(item.trial, "SKIPPED_BATCH_BUDGET"));
       continue;
     }
-    if (accumulatedBytes >= BATCH_LIMIT_CEILINGS.progressiveReportAccumulationBytes) {
+    if (reportByteLimitReached || accumulatedBytes >= BATCH_LIMIT_CEILINGS.progressiveReportAccumulationBytes) {
       reportByteLimitReached = true;
-      runs.push(makeSkippedEntry(item.trial, "SKIPPED_REPORT_SIZE_LIMIT"));
+      const skipped = makeSkippedEntry(item.trial, "SKIPPED_REPORT_SIZE_LIMIT");
+      accumulatedBytes += utf8ByteLength(JSON.stringify(skipped));
+      runs.push(skipped);
       continue;
     }
     if (failFastStopped) {

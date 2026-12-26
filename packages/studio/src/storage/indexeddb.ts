@@ -77,6 +77,8 @@ export interface SavedExperimentRecord {
   readonly hasWorkspaceTree?: boolean;
   readonly branchCount?: number;
   readonly checkpointCount?: number;
+  readonly invalid?: boolean;
+  readonly invalidReason?: string;
 }
 
 export interface StorageQuotaInfo {
@@ -499,6 +501,18 @@ export class IndexedDbExperimentRepository {
     const record = buildValidatedRecord(definition, nowIso);
     const db = await openDatabase(resolveIndexedDb(this.factoryOverride));
     try {
+      const existing = (await runSingleStoreTransaction(
+        db,
+        PARADOX_IDB_STORE,
+        "readonly",
+        (store) => store.get(record.id) as IDBRequest<unknown>
+      )) as Partial<SavedExperimentRecord> | undefined;
+      if (existing?.hasWorkspaceTree) {
+        throw new StudioStorageError(
+          "INVALID_EXPERIMENT",
+          `Cannot overwrite saved workspace "${record.id}" with a flat experiment definition (existing checkpoint/branch rows were preserved untouched). Duplicate or rename metadata.id first, or save via workspace export.`
+        );
+      }
       await runSingleStoreTransaction(db, PARADOX_IDB_STORE, "readwrite", (store) => store.put(record));
       return record;
     } finally {
@@ -628,7 +642,34 @@ export class IndexedDbExperimentRepository {
         const candidate = item as Partial<SavedExperimentRecord>;
         if (!candidate.definition) continue;
         const checked = validateExperiment(candidate.definition);
-        if (!checked.valid || !checked.experiment) continue;
+        if (!checked.valid || !checked.experiment) {
+          const rawMetaId = (candidate.definition as { metadata?: { id?: unknown } }).metadata?.id;
+          const fallbackId =
+            typeof candidate.id === "string" && candidate.id.length > 0
+              ? candidate.id
+              : typeof rawMetaId === "string" && rawMetaId.length > 0
+                ? rawMetaId
+                : "unknown-invalid";
+          const fallbackName =
+            typeof candidate.name === "string" && candidate.name.length > 0
+              ? candidate.name
+              : fallbackId;
+          const firstErr = checked.issues.find((i) => i.severity === "error")?.message ?? "Failed schema validation";
+          validRecords.push({
+            id: fallbackId,
+            name: fallbackName,
+            schemaVersion: typeof candidate.schemaVersion === "string" ? candidate.schemaVersion : "unknown",
+            updatedAtIso: typeof candidate.updatedAtIso === "string" ? candidate.updatedAtIso : "",
+            byteSize: typeof candidate.byteSize === "number" ? candidate.byteSize : 0,
+            definition: candidate.definition,
+            ...(candidate.hasWorkspaceTree !== undefined ? { hasWorkspaceTree: candidate.hasWorkspaceTree } : {}),
+            ...(candidate.branchCount !== undefined ? { branchCount: candidate.branchCount } : {}),
+            ...(candidate.checkpointCount !== undefined ? { checkpointCount: candidate.checkpointCount } : {}),
+            invalid: true,
+            invalidReason: firstErr
+          });
+          continue;
+        }
         validRecords.push({
           id: checked.experiment.metadata.id,
           name: checked.experiment.metadata.name,
@@ -790,7 +831,7 @@ export class IndexedDbExperimentRepository {
         if (record.hasWorkspaceTree) {
           throw new StudioStorageError(
             "INVALID_EXPERIMENT",
-            `Stored workspace "${id}" is missing its branch/checkpoint tree (expected ${String(record.branchCount ?? 1)} branches, ${String(record.checkpointCount ?? 0)} checkpoints). Previously overwritten v0.2.0/v0.3.0 workspace rows cannot be recovered by v0.3.1; declarative definition and remaining IndexedDB records were preserved untouched.`
+            `Stored workspace "${id}" is missing its branch/checkpoint tree (expected ${String(record.branchCount ?? 1)} branches, ${String(record.checkpointCount ?? 0)} checkpoints). Previously overwritten v0.2.0/v0.3.0 workspace rows cannot be recovered by this version; declarative definition and remaining IndexedDB records were preserved untouched.`
           );
         }
         return { record, bundle: null };
@@ -799,7 +840,7 @@ export class IndexedDbExperimentRepository {
       if (loaded.rawBranches.length === 0) {
         throw new StudioStorageError(
           "INVALID_EXPERIMENT",
-          `Stored workspace "${id}" is missing branch metadata for persisted checkpoints or trace segments. Existing IndexedDB records were preserved untouched (previously overwritten v0.2.0/v0.3.0 workspace rows cannot be recovered by v0.3.1).`
+          `Stored workspace "${id}" is missing branch metadata for persisted checkpoints or trace segments. Existing IndexedDB records were preserved untouched (previously overwritten v0.2.0/v0.3.0 workspace rows cannot be recovered by this version).`
         );
       }
 
@@ -828,12 +869,91 @@ export class IndexedDbExperimentRepository {
         }
         throw new StudioStorageError(
           "INVALID_EXPERIMENT",
-          `Stored workspace "${id}" failed snapshot/trace integrity check: ${msg}. Existing IndexedDB records were preserved untouched (previously overwritten v0.2.0/v0.3.0 workspace rows cannot be recovered by v0.3.1).`
+          `Stored workspace "${id}" failed snapshot/trace integrity check: ${msg}. Existing IndexedDB records were preserved untouched (previously overwritten v0.2.0/v0.3.0 workspace rows cannot be recovered by this version).`
         );
       }
     } finally {
       db.close();
     }
+  }
+
+  /**
+   * Exports raw persisted IndexedDB rows for non-destructive backup/recovery without validating or restoring snapshots.
+   */
+  public async exportRawWorkspaceJson(id: string): Promise<string | null> {
+    const db = await openDatabase(resolveIndexedDb(this.factoryOverride));
+    try {
+      const stores = existingWorkspaceStoreNames(db);
+      const raw = await new Promise<{
+        readonly record: unknown;
+        readonly checkpoints: readonly Record<string, unknown>[];
+        readonly branches: readonly Record<string, unknown>[];
+        readonly traceSegments: readonly Record<string, unknown>[];
+      } | null>((resolve, reject) => {
+        const tx = db.transaction(stores, "readonly");
+        let record: unknown;
+        let checkpoints: Record<string, unknown>[] = [];
+        let branches: Record<string, unknown>[] = [];
+        let traceSegments: Record<string, unknown>[] = [];
+
+        tx.oncomplete = () => {
+          if (record === undefined) {
+            resolve(null);
+            return;
+          }
+          resolve({
+            record,
+            checkpoints: checkpoints.map((r) => stripStorageKey(r)),
+            branches: branches.map((r) => stripStorageKey(r)),
+            traceSegments: traceSegments.map((r) => stripStorageKey(r))
+          });
+        };
+        tx.onerror = () => reject(mapTxError(tx.error, "Failed reading raw workspace"));
+
+        const expReq = tx.objectStore(PARADOX_IDB_STORE).get(id);
+        expReq.onsuccess = () => {
+          record = expReq.result;
+        };
+        if (db.objectStoreNames.contains(PARADOX_IDB_CHECKPOINTS_STORE)) {
+          const req = tx.objectStore(PARADOX_IDB_CHECKPOINTS_STORE).index("by_experiment").getAll(id);
+          req.onsuccess = () => {
+            checkpoints = (req.result as Record<string, unknown>[]) ?? [];
+          };
+        }
+        if (db.objectStoreNames.contains(PARADOX_IDB_BRANCHES_STORE)) {
+          const req = tx.objectStore(PARADOX_IDB_BRANCHES_STORE).index("by_experiment").getAll(id);
+          req.onsuccess = () => {
+            branches = (req.result as Record<string, unknown>[]) ?? [];
+          };
+        }
+        if (db.objectStoreNames.contains(PARADOX_IDB_SEGMENTS_STORE)) {
+          const req = tx.objectStore(PARADOX_IDB_SEGMENTS_STORE).index("by_experiment").getAll(id);
+          req.onsuccess = () => {
+            traceSegments = (req.result as Record<string, unknown>[]) ?? [];
+          };
+        }
+      });
+      if (!raw) return null;
+      return JSON.stringify(
+        {
+          rawExportVersion: 1,
+          experimentId: id,
+          ...raw
+        },
+        null,
+        2
+      );
+    } finally {
+      db.close();
+    }
+  }
+
+  /**
+   * Loads only the validated declarative ExperimentDefinitionV1 while preserving any incompatible stored workspace tree untouched.
+   */
+  public async loadExperimentDefinitionOnly(id: string): Promise<ExperimentDefinitionV1 | null> {
+    const record = await this.loadExperiment(id);
+    return record ? record.definition : null;
   }
 
   public async deleteExperiment(id: string): Promise<void> {

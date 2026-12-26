@@ -1222,7 +1222,26 @@ class EncapsulatedSimulationSession implements SimulationSession {
       throw normalizeToSdkError(err, "INVALID_EXPERIMENT");
     }
 
-    if (rawJson.length > BRANCHING_LIMITS.maxWorkspaceBundleBytes) {
+    let utf8Bytes = 0;
+    for (let i = 0; i < rawJson.length; i += 1) {
+      const code = rawJson.charCodeAt(i);
+      if (code <= 0x7f) {
+        utf8Bytes += 1;
+      } else if (code <= 0x7ff) {
+        utf8Bytes += 2;
+      } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < rawJson.length) {
+        const next = rawJson.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          utf8Bytes += 4;
+          i += 1;
+        } else {
+          utf8Bytes += 3;
+        }
+      } else {
+        utf8Bytes += 3;
+      }
+    }
+    if (utf8Bytes > BRANCHING_LIMITS.maxWorkspaceBundleBytes) {
       throw new ParadoxSdkError(
         "INVALID_EXPERIMENT",
         `Workspace bundle exceeds ${String(BRANCHING_LIMITS.maxWorkspaceBundleBytes)} bytes`
@@ -1644,8 +1663,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
     this.#branchManager.syncBranchProgress(this.#activeBranchId, this.#hydrated);
     if (!isNondeterministicAbortOrFail(this.#hydrated.engine.getRunStatus())) {
       const updated = this.#branchManager.getBranch(this.#activeBranchId)!;
-      const parent = updated.parentBranchId ? this.#branchManager.getBranch(updated.parentBranchId) : undefined;
-      const allMutations = [...(parent ? parent.appliedMutations : []), ...updated.appliedMutations];
+      const allMutations = this.#branchManager.collectAncestryMutations(this.#activeBranchId);
       const cap = captureSnapshotV2({
         sim: this.#hydrated,
         effectiveConfig: this.#activeEffectiveConfig,

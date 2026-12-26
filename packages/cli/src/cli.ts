@@ -24,14 +24,49 @@ const ROOT_FLAG_SPECS: readonly FlagSpec[] = [
   { name: "json", kind: "boolean" }
 ] as const;
 
+const STRING_VALUE_FLAGS = new Set([
+  "--format",
+  "--seed",
+  "--max-time-ms",
+  "--max-events",
+  "--wall-timeout-ms",
+  "--slice-events",
+  "--slice-wall-ms",
+  "--trace-policy",
+  "--trace-overflow",
+  "--out",
+  "--trace-out",
+  "--bundle-out",
+  "--artifact-out",
+  "--repro-out",
+  "--verify-hash",
+  "--assert",
+  "--branch",
+  "--branch-a",
+  "--branch-b",
+  "--checkpoint",
+  "--fork-from",
+  "--mutations",
+  "--window",
+  "--name",
+  "--kind",
+  "--bundle"
+]);
+
 function detectRawJsonMode(argv: readonly string[]): boolean {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
+    if (arg === "--") {
+      return false;
+    }
     if (arg === "--json" || arg === "--format=json") {
       return true;
     }
     if (arg === "--format" && argv[i + 1] === "json") {
       return true;
+    }
+    if (STRING_VALUE_FLAGS.has(arg)) {
+      i += 1;
     }
   }
   return false;

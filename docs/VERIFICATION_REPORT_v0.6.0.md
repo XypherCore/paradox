@@ -105,3 +105,11 @@ Measured cleanly via [`benchmark-v060.mjs`](../scripts/benchmark-v060.mjs) (`pnp
 ## 5. Final Release Gate Status
 
 **`release/v0.6.0` (`P6.0`–`P6.5`) is complete and release-ready.** Execution is **STOPPED prior to merging into `main`, applying any `v0.6.0` Git tags, creating a GitHub Release, or publishing packages to npm**, awaiting explicit maintainer review and authorization.
+
+---
+
+## 6. Post-Release Dated Integrity Addendum (`2026-12-26`, `v0.6.1`)
+
+1. **Merge & Tag Reconciled:** `release/v0.6.0` was merged to `main` and tagged `v0.6.0` at `0a93f2a3f9e14019e08a1fceb34d26dc56b52cd0`.
+2. **Defects Discovered Post-Release & Fixed in `v0.6.1`:** Historical sections above are preserved verbatim. Subsequent read-only auditing and live reproduction against `0a93f2a` uncovered release-blocking correctness defects remediated on `release/v0.6.1` (full ledger in [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md)): `D-01` (Raft `TERM_FENCE` ACK), `D-02` (branch schema auto-upgrade snapshot mismatch), `D-03` (3+ level mutation truncation), `D-04` (`TraceStore.restoreAnchor()` non-idempotence), `D-05` (`RaftInvariantMonitor` independence/blind spots), `D-06` (`raft-explorer.ts` signature/truncation), `D-07` (`batch.ts` byte-limit loop break/surrogates/`PASS_RATE`), `D-08` (dropped ancestor `traceTruncated`), `D-09` (`tracesIdenticalPostFork` payload omission & `SHARED_HORIZON` cutoffs), `D-10` (non-atomic `loadWorkspaceBundle`), `D-12a/b/c/d` (`AppServer` deadlines, `MessageQueue` crash `maxDeliveries` & `DISK_IO_ERROR`, `LocalClockModel` cumulative `offsetMs`, Raft `NOOP` retry), `D-13` (missing workspace dep build in `examples/08-github-actions/paradox-gate.yml`), and confirmed `D-14` schema/SDK/CLI/staging edge cases.
+3. **CI Coverage Qualification:** `.github/workflows/ci.yml` at `v0.6.0` did not execute `pnpm verify:dist`, `pnpm verify:examples`, or `pnpm verify:parity`; those gates plus expanded 10-package zero-dep checks and broader secret scans were added in `v0.6.1` (`074b2d5`).

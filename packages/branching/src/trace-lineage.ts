@@ -140,6 +140,15 @@ export class TraceLineageStore {
       branch.forkTraceSeq > 0
         ? this.getSliceEvents(branch.ancestorTraceSegmentIds, branch.forkTraceSeq)
         : [];
+    for (const segId of branch.ancestorTraceSegmentIds) {
+      const seg = this.segments.get(segId);
+      if (!seg) continue;
+      overflowPolicy = seg.overflowPolicy;
+      if (seg.traceTruncated) {
+        traceTruncated = true;
+        truncatedCount = Math.max(truncatedCount, seg.truncatedCount);
+      }
+    }
     for (const ev of ancestorEvents) {
       seenSeq.add(ev.traceSeq);
       merged.push(ev);

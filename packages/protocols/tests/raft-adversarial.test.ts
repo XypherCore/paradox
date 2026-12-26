@@ -381,9 +381,17 @@ function runAdversarialClusterSeed(seedIdx: number, clusterSize: 3 | 5 | 7): {
       const b = nodes[j]!;
       const logB = b.getDurableLog();
       const sharedLen = Math.min(logA.length, logB.length);
-      for (let idx = 0; idx < sharedLen; idx++) {
-        if (logA[idx]!.term === logB[idx]!.term && logA[idx]!.commandDigest !== logB[idx]!.commandDigest) {
-          logMatchingFailures += 1;
+      for (let idx = sharedLen - 1; idx >= 0; idx--) {
+        if (logA[idx]!.term === logB[idx]!.term) {
+          for (let prefix = 0; prefix <= idx; prefix++) {
+            const pA = logA[prefix]!;
+            const pB = logB[prefix]!;
+            if (pA.term !== pB.term || pA.entryKind !== pB.entryKind || pA.commandDigest !== pB.commandDigest) {
+              logMatchingFailures += 1;
+              break;
+            }
+          }
+          break;
         }
       }
       const sharedApplied = Math.min(a.getLastApplied(), b.getLastApplied());

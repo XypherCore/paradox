@@ -499,6 +499,37 @@ export class RaftNodeComponent implements SimulationComponent {
       this.heartbeatTimerEventId = null;
       this.heartbeatTargetLocalUs = null;
       if (this.availability === "HEALTHY" && this.role === "LEADER") {
+        // D-12d: Retry current-term election NOOP on heartbeat tick if a prior transient DISK_FAILURE rolled it back.
+        const hasCurrentTermEntry = this.volatileLog.some((e) => e.term === this.volatileTerm);
+        const hasPendingNoop =
+          (this.inFlightPersist?.term === this.volatileTerm &&
+            this.inFlightPersist.onDurableAction.kind === "LEADER_NOOP_SELF_MATCH") ||
+          this.pendingPersistQueue.some(
+            (q) => q.term === this.volatileTerm && q.onDurableAction.kind === "LEADER_NOOP_SELF_MATCH"
+          );
+        if (!hasCurrentTermEntry && !hasPendingNoop && this.volatileLog.length < this.maxLogEntries) {
+          const noopIdx = this.volatileLog.length + 1;
+          this.volatileLog.push({
+            index: noopIdx,
+            term: this.volatileTerm,
+            entryKind: "NOOP",
+            commandDigest: computeRaftCommandDigest("NOOP")
+          });
+          this.enqueuePersistence(
+            {
+              persistKind: "LOG_APPEND",
+              term: this.volatileTerm,
+              targetVotedFor: this.durableState.votedFor,
+              targetLog: this.volatileLog,
+              onDurableAction: {
+                kind: "LEADER_NOOP_SELF_MATCH",
+                tenureGen: this.leaderTenureGen,
+                noopIndex: noopIdx
+              }
+            },
+            ctx
+          );
+        }
         this.broadcastAppendEntriesToAllPeers(ctx);
         this.scheduleHeartbeatTimer(ctx);
       }
@@ -1512,8 +1543,95 @@ export class RaftNodeComponent implements SimulationComponent {
     }
   }
 
+  private appendEntriesMatchesDurableLog(req: AppendEntriesRequest): boolean {
+    const durable = this.durableState.log;
+    if (req.prevLogIndex > durable.length) {
+      return false;
+    }
+    if (req.prevLogIndex > 0) {
+      const prevEntry = durable[req.prevLogIndex - 1];
+      if (!prevEntry || prevEntry.term !== req.prevLogTerm) {
+        return false;
+      }
+    }
+    for (let i = 0; i < req.entries.length; i++) {
+      const incoming = req.entries[i]!;
+      const existing = durable[req.prevLogIndex + i];
+      if (
+        !existing ||
+        existing.term !== incoming.term ||
+        existing.commandDigest !== incoming.commandDigest
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private computeDurableConflict(req: AppendEntriesRequest): {
+    readonly conflictTerm?: number | undefined;
+    readonly conflictIndex: number;
+  } {
+    const durable = this.durableState.log;
+    if (req.prevLogIndex > durable.length) {
+      return { conflictIndex: durable.length + 1 };
+    }
+    if (req.prevLogIndex > 0) {
+      const prevEntry = durable[req.prevLogIndex - 1];
+      if (!prevEntry || prevEntry.term !== req.prevLogTerm) {
+        const conflictTerm = prevEntry?.term;
+        let firstIdx = req.prevLogIndex;
+        if (conflictTerm !== undefined) {
+          while (firstIdx > 1 && durable[firstIdx - 2]?.term === conflictTerm) {
+            firstIdx -= 1;
+          }
+        }
+        return { ...(conflictTerm !== undefined ? { conflictTerm } : {}), conflictIndex: firstIdx };
+      }
+    }
+    for (let i = 0; i < req.entries.length; i++) {
+      const incoming = req.entries[i]!;
+      const pos = req.prevLogIndex + i;
+      const existing = durable[pos];
+      if (!existing) {
+        return { conflictIndex: durable.length + 1 };
+      }
+      if (existing.term !== incoming.term || existing.commandDigest !== incoming.commandDigest) {
+        const conflictTerm = existing.term;
+        let firstIdx = pos + 1;
+        while (firstIdx > 1 && durable[firstIdx - 2]?.term === conflictTerm) {
+          firstIdx -= 1;
+        }
+        return { conflictTerm, conflictIndex: firstIdx };
+      }
+    }
+    const fallbackIdx = Math.max(1, Math.min(req.prevLogIndex, durable.length));
+    const fallbackTerm = durable[fallbackIdx - 1]?.term;
+    if (fallbackTerm !== undefined) {
+      let firstIdx = fallbackIdx;
+      while (firstIdx > 1 && durable[firstIdx - 2]?.term === fallbackTerm) {
+        firstIdx -= 1;
+      }
+      return { conflictTerm: fallbackTerm, conflictIndex: firstIdx };
+    }
+    return { conflictIndex: 1 };
+  }
+
   private rollbackVolatileLogAndDependentQueue(event: SimulationEvent, ctx: SimulationContext): void {
-    this.volatileLog = [...this.durableState.log];
+    const prevVolatile = this.volatileLog;
+    const durable = this.durableState.log;
+    const overlapLen = Math.min(prevVolatile.length, durable.length);
+    let firstDivergentIndex = overlapLen + 1;
+    for (let i = 0; i < overlapLen; i++) {
+      if (
+        prevVolatile[i]!.term !== durable[i]!.term ||
+        prevVolatile[i]!.commandDigest !== durable[i]!.commandDigest
+      ) {
+        firstDivergentIndex = i + 1;
+        break;
+      }
+    }
+    this.volatileLog = [...durable];
     const retained: PersistQueueItem[] = [];
     for (const queued of this.pendingPersistQueue) {
       if (queued.persistKind === "LOG_APPEND" || queued.persistKind === "LOG_TRUNCATE_APPEND") {
@@ -1523,7 +1641,7 @@ export class RaftNodeComponent implements SimulationComponent {
             queued.onDurableAction.replyToNodeId,
             this.durableState.currentTerm,
             false,
-            this.durableState.log.length,
+            durable.length,
             undefined,
             undefined,
             queued.onDurableAction.causalEventId ?? event.eventId,
@@ -1538,6 +1656,30 @@ export class RaftNodeComponent implements SimulationComponent {
             ctx
           );
         }
+        continue;
+      }
+      // D-01: Downgrade any queued TERM_FENCE affirmative AppendEntries ACK that relied on
+      // a rolled-back speculative suffix (shorter, equal-length, or longer durable log),
+      // while retaining the TERM_FENCE itself so higher-term fencing remains durable-before-response.
+      if (
+        queued.persistKind === "TERM_FENCE" &&
+        queued.onDurableAction.kind === "REPLY_APPEND_ENTRIES" &&
+        queued.onDurableAction.success &&
+        (queued.onDurableAction.matchIndex > durable.length ||
+          queued.onDurableAction.matchIndex >= firstDivergentIndex ||
+          !this.appendEntriesMatchesDurableLog(queued.onDurableAction.req))
+      ) {
+        const conflict = this.computeDurableConflict(queued.onDurableAction.req);
+        retained.push({
+          ...queued,
+          onDurableAction: {
+            ...queued.onDurableAction,
+            success: false,
+            matchIndex: Math.min(queued.onDurableAction.req.prevLogIndex, durable.length),
+            conflictTerm: conflict.conflictTerm,
+            conflictIndex: conflict.conflictIndex
+          }
+        });
         continue;
       }
       retained.push(queued);
@@ -1650,7 +1792,11 @@ export class RaftNodeComponent implements SimulationComponent {
       }
 
       case "REPLY_APPEND_ENTRIES": {
-        const currentTermMatches = action.success && this.volatileTerm === item.term;
+        const currentTermMatches =
+          action.success &&
+          this.volatileTerm === item.term &&
+          action.matchIndex <= this.durableState.log.length &&
+          this.appendEntriesMatchesDurableLog(action.req);
         if (currentTermMatches) {
           if (item.persistKind === "LOG_APPEND" || item.persistKind === "LOG_TRUNCATE_APPEND") {
             this.invariantMonitor?.recordObservation({
@@ -1682,14 +1828,16 @@ export class RaftNodeComponent implements SimulationComponent {
           });
           this.advanceFollowerCommitAndApply(action.req, event, ctx);
         }
+        const durableConflict =
+          !currentTermMatches && action.success ? this.computeDurableConflict(action.req) : undefined;
         this.sendAppendEntriesResponse(
           action.req,
           action.replyToNodeId,
           this.volatileTerm,
           currentTermMatches,
           currentTermMatches ? action.matchIndex : Math.min(action.req.prevLogIndex, this.durableState.log.length),
-          currentTermMatches ? undefined : action.conflictTerm,
-          currentTermMatches ? undefined : action.conflictIndex,
+          currentTermMatches ? undefined : (durableConflict ? durableConflict.conflictTerm : action.conflictTerm),
+          currentTermMatches ? undefined : (durableConflict ? durableConflict.conflictIndex : action.conflictIndex),
           action.causalEventId ?? event.eventId,
           ctx
         );

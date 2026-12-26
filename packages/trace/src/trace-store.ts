@@ -29,6 +29,8 @@ export class TraceStore implements TraceRecorder {
   private traceTruncated = false;
   private truncatedCount = 0;
   private inheritedPrefixDigest = sha256Hex("");
+  private hasRestoredAnchor = false;
+  private hasMixedSinceRestore = false;
   private mixW0 = 0x811c9dc5;
   private mixW1 = 0x9e3779b9;
   private mixW2 = 0x85ebca6b;
@@ -83,6 +85,7 @@ export class TraceStore implements TraceRecorder {
     this.buffer.push(record);
     this.indexRecord(record);
     this.mixRecordIntoAnchor(record);
+    this.hasMixedSinceRestore = true;
     return record;
   }
 
@@ -208,6 +211,14 @@ export class TraceStore implements TraceRecorder {
   }
 
   public getAnchor(): TraceAnchor {
+    if (this.hasRestoredAnchor && !this.hasMixedSinceRestore) {
+      return {
+        nextTraceSeq: this.nextTraceSeq,
+        evictedCount: this.truncatedCount,
+        traceTruncated: this.traceTruncated,
+        tracePrefixDigest: this.inheritedPrefixDigest
+      };
+    }
     const tracePrefixDigest = sha256Hex(
       canonicalStringify({
         inheritedPrefixDigest: this.inheritedPrefixDigest,
@@ -244,6 +255,8 @@ export class TraceStore implements TraceRecorder {
     this.truncatedCount = anchor.evictedCount;
     this.traceTruncated = anchor.traceTruncated;
     this.inheritedPrefixDigest = anchor.tracePrefixDigest;
+    this.hasRestoredAnchor = true;
+    this.hasMixedSinceRestore = false;
   }
 
   public exportEvents(fromSeqInclusive = 1, toSeqInclusive = Number.MAX_SAFE_INTEGER): readonly TraceEvent[] {
@@ -359,6 +372,8 @@ export class TraceStore implements TraceRecorder {
     this.traceTruncated = false;
     this.truncatedCount = 0;
     this.inheritedPrefixDigest = sha256Hex("");
+    this.hasRestoredAnchor = false;
+    this.hasMixedSinceRestore = false;
     this.mixW0 = 0x811c9dc5;
     this.mixW1 = 0x9e3779b9;
     this.mixW2 = 0x85ebca6b;

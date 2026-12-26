@@ -129,14 +129,15 @@ export function computeTraceDigest(traceStore: TraceStore): string {
  */
 export function computeStitchedTraceDigest(
   prefixEvents: readonly TraceEvent[],
-  deltaTraceStore: TraceStore
+  deltaTraceStore: TraceStore,
+  options?: { readonly prefixTruncated?: boolean; readonly prefixTruncatedCount?: number }
 ): string {
   const snap = deltaTraceStore.snapshot();
   const combined = [...prefixEvents, ...snap.events];
   return computeTraceEventsDigest(
     combined,
     snap.overflowPolicy,
-    snap.traceTruncated,
-    snap.truncatedCount
+    snap.traceTruncated || options?.prefixTruncated === true,
+    Math.max(snap.truncatedCount, options?.prefixTruncatedCount ?? 0)
   );
 }

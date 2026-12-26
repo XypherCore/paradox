@@ -66,6 +66,7 @@ export function LeftSidebar() {
   const savedExperiments = useStudioStore((s) => s.savedExperiments);
   const storageQuota = useStudioStore((s) => s.storageQuota);
   const storageStatusMessage = useStudioStore((s) => s.storageStatusMessage);
+  const incompatibleWorkspaceId = useStudioStore((s) => s.incompatibleWorkspaceId);
   const workerBusy = useStudioStore((s) => s.workerBusy);
 
   const setLeftSidebarTab = useStudioStore((s) => s.setLeftSidebarTab);
@@ -74,6 +75,8 @@ export function LeftSidebar() {
   const loadReferenceLab = useStudioStore((s) => s.loadReferenceLab);
   const refreshSavedExperiments = useStudioStore((s) => s.refreshSavedExperiments);
   const loadSavedExperiment = useStudioStore((s) => s.loadSavedExperiment);
+  const loadSavedDefinitionOnly = useStudioStore((s) => s.loadSavedDefinitionOnly);
+  const exportRawSavedWorkspaceJson = useStudioStore((s) => s.exportRawSavedWorkspaceJson);
   const duplicateSavedExperiment = useStudioStore((s) => s.duplicateSavedExperiment);
   const deleteSavedExperiment = useStudioStore((s) => s.deleteSavedExperiment);
 
@@ -302,6 +305,9 @@ export function LeftSidebar() {
                     <p className="item-card-meta mono">
                       {rec.id} · {formatBytes(rec.byteSize)}
                     </p>
+                    {rec.invalid && rec.invalidReason && (
+                      <p className="item-card-meta">Invalid schema: {rec.invalidReason}</p>
+                    )}
                     <div className="item-actions">
                       <button
                         type="button"
@@ -312,15 +318,50 @@ export function LeftSidebar() {
                       >
                         Load
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => {
-                          void duplicateSavedExperiment(rec.id);
-                        }}
-                      >
-                        Duplicate
-                      </button>
+                      {(incompatibleWorkspaceId === rec.id || rec.invalid) && (
+                        <>
+                          {!rec.invalid && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => {
+                                void loadSavedDefinitionOnly(rec.id);
+                              }}
+                            >
+                              Open Def Only
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              void exportRawSavedWorkspaceJson(rec.id).then((raw) => {
+                                if (!raw) return;
+                                const blob = new Blob([raw], { type: "application/json" });
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement("a");
+                                a.href = url;
+                                a.download = `${rec.id}.raw-backup.json`;
+                                a.click();
+                                URL.revokeObjectURL(url);
+                              });
+                            }}
+                          >
+                            Export Raw
+                          </button>
+                        </>
+                      )}
+                      {!rec.invalid && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            void duplicateSavedExperiment(rec.id);
+                          }}
+                        >
+                          Duplicate
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="btn btn-sm btn-danger"

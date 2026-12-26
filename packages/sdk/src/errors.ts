@@ -31,7 +31,12 @@ function categoryForCode(code: ParadoxSdkErrorCode): ParadoxSdkErrorCategory {
 export function mapParadoxErrorCode(rawCode: string, message?: string): ParadoxSdkErrorCode {
   switch (rawCode) {
     case "INVALID_EXPERIMENT_SCHEMA":
-      if (message && (message.includes("UNSUPPORTED_SCHEMA") || message.includes("engineCompatibility"))) {
+      if (
+        message &&
+        (message.includes("UNSUPPORTED_SCHEMA") ||
+          message.includes("Unsupported schemaVersion") ||
+          message.includes("engineCompatibility"))
+      ) {
         return "INCOMPATIBLE_SCHEMA";
       }
       return "INVALID_EXPERIMENT";
