@@ -39,5 +39,5 @@ export {
 
 export const FAULTS_PACKAGE_INFO = {
   packageName: "@paradox/faults",
-  version: "0.6.1"
+  version: "0.7.0"
 } as const;
