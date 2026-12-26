@@ -97,3 +97,12 @@ All **`29` Reference Labs (`01`–`29`)** pass Schema validation with **`0` issu
 
 1. **Merge & Pre-Release Status Reconciled:** `release/v0.5.0` was approved, merged to `main` at `f4e4885561e05edcdc2aed72030e5ee24d688520`, tagged `v0.5.0`, published as a GitHub pre-release, and verified cleanly by `PARADOX Verification CI` Run `#48939404038`.
 2. **Correction Note on §2.2 Lab 29 Comparison Slicing Measurement:** The historical entry in §2.2 above (`26.32 ms total across 1 slice`) resulted from a benchmark harness invocation that passed an ignored `{ timeBudgetMs: 8 }` option to `createBranchComparisonSession(...)` and omitted `(8, () => performance.now())` when calling `session.stepSlice()`, leaving `maxWallClockMs = Number.POSITIVE_INFINITY` and `nowMs = undefined`. Re-evaluating the compiled `f4e4885` `BranchComparisonSession` on Lab `29` with `session.stepSlice(8, () => performance.now())` executes cooperatively across **`4` slices** (`initMs: 1.03`, slice durations `8.35 ms`, `8.11 ms`, `8.04 ms`, and `5.44 ms`; progress fractions `0.773`, `0.853`, `0.914`, `1.0`). Historical §2.2 measurements above are preserved verbatim with this dated correction record (`v0.6.0` `P6.0`).
+
+---
+
+## 7. Post-Release Dated Integrity Addendum (`2026-12-26`, `v0.6.1`)
+
+Historical sections above are preserved verbatim. During the `v0.6.1` pre-`v0.7.0` audit against `v0.6.0` (`0a93f2a`), the following Raft/verification caveats were reproduced and remediated on `release/v0.6.1` (see [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md)):
+- **`D-01` (Follower `TERM_FENCE` ACK):** Under `DISK_FAILURE` rollback of a queued `LOG_APPEND`, a subsequent queued `TERM_FENCE` carrying `REPLY_APPEND_ENTRIES(success: true, matchIndex)` could falsely ACK beyond `durableState.log.length`.
+- **`D-05` (`RaftInvariantMonitor` Independence):** §2.3 safety runs previously shared `computeSafeFollowerCommitIndex()` with `RaftNodeComponent` and omitted double-vote detection, uncommitted `ENTRY_APPLIED` rejection, scalar `logLength` durable-ACK checks, and `indirectViaIndex` anchor verification.
+- **`D-06` (`raft-explorer.ts` Bounds & Signature):** `protocolSignature` previously omitted `commandDigest`, votes, pending persistence ops, outbound RPCs, and `nextIndex`/`matchIndex`; `advanceHarnessEpoch()` previously truncated at `80` events/epoch silently; and Log Matching checked equal-index digests rather than full prefixes `0..i`.

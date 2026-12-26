@@ -1,7 +1,7 @@
-# PARADOX `v0.6.0` (`P6.0`–`P6.5`) — Known Limitations & Scope Boundaries
+# PARADOX `v0.6.1` (`Integrity`) — Known Limitations & Scope Boundaries
 
-**Applies To:** `release/v0.6.0` (`P6.0`–`P6.5` Complete, Apache-2.0) building on `main` (`v0.5.0` @ `f4e4885`)  
-**Last Updated:** 2026-12-15
+**Applies To:** `release/v0.6.1` (`Integrity` patch, Apache-2.0) building on `main` (`v0.6.0` @ `0a93f2a`)  
+**Last Updated:** 2026-12-26
 
 ---
 
@@ -49,3 +49,14 @@
 2. **SDK End-to-End Overhead vs. Simulation Loop Parity (`100k+`-Event Benchmarks):** While the pure SDK simulation stepping loop (`SimulationEngine.stepBatch`) executes within **`+2.19%`** of direct headless `SimulationEngine.runToCompletion()` (`1,200.85 ms` vs `1,175.15 ms` on `157,675` Core 3-Tier events, and `+0.34%` async slicing overhead across `796` fine macrotask yields), full end-to-end `runExperiment()` wall time currently measures **`+35.89%` to `+62.42%`** above `hydrateExperiment + runToCompletion + computeTraceDigest` on `100k+`-event workloads (`3,407.85 ms` vs `2,302.19 ms` on Core 3-Tier). Profiling confirms this delta originates inside eager post-run trace-lineage sealing (`BranchManager.syncBranchProgress()` cloning and digesting `100k` events into `TraceLineageStore`, `1,079.66 ms`) before `#buildRunResult()` hashes active trace events (`~1,038 ms`), rather than inside simulation execution. Deferring segment sealing lazily until `captureCheckpoint()`/`forkBranch()`/`exportWorkspaceBundle()` was intentionally held out of `v0.6.0` to avoid disturbing branching compatibility invariants.
 3. **Sequential Batch Ceilings & Workspace Persistence:** `runBatch` / `runBatchAsync` execute strictly sequentially (`concurrency: 1`) within `BATCH_LIMIT_CEILINGS` (`128` max Cartesian runs validated pre-execution, `<= 4` axes, `<= 10M` cumulative event budget, `<= 1 MiB` batch spec, `<= 16` retained consensus violations per run, `0` retained raw trace arrays, `8 MiB`/`16 MiB` progressive serialization limits). Loaded `WorkspaceBundleV2` branches restore at their `headCheckpointId` (`BRANCH_BASE` pause point unless manually checkpointed later) with completed `outcomeSummary` metadata preserved intact and resume deterministically to identical terminal hashes.
 4. **Workspace Bundle Studio Preview Notes:** Studio continues operating directly on `simulation.worker.ts` (`UQ-027`); CLI `compare --fork-from --bundle-out` preserves fork ancestry (`lcaCheckpointId`, lineage segments) identically for Studio import. Note that pure-Node execution paths (`verify:p1`, `verify:dist`, `benchmark:v060`, `verify:examples`) run offline without network permissions, whereas live Chromium Playwright checks (`test:e2e`, `verify:parity`) bind local loopback ports (`127.0.0.1`).
+
+---
+
+## 6. Deferred Items & Known Analytics Caveats (`v0.6.1` -> `v0.7.0`)
+
+1. **Latency Percentile Prefix-Truncation Bias (`D-11`, Deferred to `v0.7.0`):** `MetricsCollector` records exact completed latencies up to `maxTrackedRequestLatencies` (default `50,000`) and stops recording thereafter while flagging `completedLatency.sampleTruncated: true`. Because `count`, `minMs`, `meanMs`, and `maxMs` cover **all** completions, `p50`/`p95`/`p99` reflect only the early prefix when truncated and can understate late-run spikes (including `p99Ms < meanMs`). No approximate histogram or reservoir sampler was added in `v0.6.1`.
+2. **Historical `MetricsCollector.getSummary(atTimeUs)` & `timeSeries` Decimation (`D-11`):** Passing `atTimeUs < currentTimeUs` does not rewind already-recorded future completions or accrued component busy time; `timeSeries` stride-decimates past `maxTimeSeriesPoints` (`2,000`) without an explicit `timeSeriesTruncated` flag.
+3. **Unpaired UTF-16 Surrogates in `IncrementalSha256`:** Internal hashing uses pure-TS FIPS 180-4 SHA-256 across all runtimes (100% consistent internally), but unpaired UTF-16 surrogates encode as 3-byte WTF-8 rather than `U+FFFD` replacement bytes. Valid UTF-8/Unicode strings match standard SHA-256 exactly.
+4. **Non-Destructive Recovery Scope for Incompatible Snapshots:** `SimulationSnapshotV2` requires exact `engineVersion` equality (`"0.6.1"`). Prior `"0.6.0"` (and older) IndexedDB `v3` workspaces remain preserved untouched and can now be backed up via **Export Raw** (`exportRawWorkspaceJson`) or loaded declaratively via **Open Def Only** (`loadExperimentDefinitionOnly`). Flat `saveExperiment()` calls now refuse to overwrite an existing `hasWorkspaceTree` row.
+5. **Studio Chunk Size Update (`v0.6.1`):** Adding Raft integrity guards (`D-01`/`D-05`/`D-06`) moved `paradox-protocols` from `316,019 B` to **`321,327 B`** (`+5.3 kB`, well below Vite's `500 kB` threshold and Cloudflare Pages' `25 MiB` ceiling; `0` `.js.map` files).
+6. **Deferred to `v0.7.0 — Validation`:** Independent non-circular `validation/` oracle harness, deeper `raft-explorer` fault actions, `300`-seed held-out campaigns, `OPT-1`–`OPT-6` performance work (`deepCloneJson` single-pass, lazy `syncBranchProgress`, CLI lazy subcommand imports), and `STABILITY_POLICY.md` draft.
