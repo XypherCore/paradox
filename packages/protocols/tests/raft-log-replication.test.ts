@@ -633,7 +633,17 @@ describe("@paradox/protocols Raft P5.3 AppendEntries, Figure 8 commitment & orde
         // Unsafe Math.min(3, newLastLogIndex=3) would wrongly commit idx 3; matchedThrough = 1+1 = 2 stops safely at 2!
         id: "ae-2-partial-batch",
         atMs: 40,
-        run: (ctx) => sendAe(ctx, "ae-2", 3, 1, 1, [e2Match], 3)
+        run: (ctx) => {
+          monitor.recordObservation({
+            kind: "ENTRY_COMMITTED", clusterId: "c-corr1", branchId: "trunk", nodeId: "leader-s",
+            index: 1, entryTerm: 1, commitTerm: 3, commandDigest: e1.commandDigest, timestampUs: ctx.virtualTimeUs, eventSeq: ctx.currentSeq
+          });
+          monitor.recordObservation({
+            kind: "ENTRY_COMMITTED", clusterId: "c-corr1", branchId: "trunk", nodeId: "leader-s",
+            index: 2, entryTerm: 2, commitTerm: 3, commandDigest: e2Match.commandDigest, timestampUs: ctx.virtualTimeUs, eventSeq: ctx.currentSeq
+          });
+          sendAe(ctx, "ae-2", 3, 1, 1, [e2Match], 3);
+        }
       },
       {
         // Step 3: Empty heartbeat carrying higher leaderCommit=4 before conflicting idx 3 is overwritten
@@ -645,7 +655,17 @@ describe("@paradox/protocols Raft P5.3 AppendEntries, Figure 8 commitment & orde
         // Step 4: Full authoritative replacement of conflicting idx 3 + idx 4 with leaderCommit=4
         id: "ae-4-reconcile-suffix",
         atMs: 100,
-        run: (ctx) => sendAe(ctx, "ae-4", 3, 2, 2, [e3New, e4New], 4)
+        run: (ctx) => {
+          monitor.recordObservation({
+            kind: "ENTRY_COMMITTED", clusterId: "c-corr1", branchId: "trunk", nodeId: "leader-s",
+            index: 4, entryTerm: 3, commitTerm: 3, commandDigest: e4New.commandDigest, timestampUs: ctx.virtualTimeUs, eventSeq: ctx.currentSeq
+          });
+          monitor.recordObservation({
+            kind: "ENTRY_COMMITTED", clusterId: "c-corr1", branchId: "trunk", nodeId: "leader-s",
+            index: 3, entryTerm: 3, commitTerm: 3, commandDigest: e3New.commandDigest, indirectViaIndex: 4, timestampUs: ctx.virtualTimeUs, eventSeq: ctx.currentSeq
+          });
+          sendAe(ctx, "ae-4", 3, 2, 2, [e3New, e4New], 4);
+        }
       },
       {
         // Step 5: Late/reordered duplicate covering prefix [1:T1] with smaller leaderCommit=1

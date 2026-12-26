@@ -499,6 +499,37 @@ export class RaftNodeComponent implements SimulationComponent {
       this.heartbeatTimerEventId = null;
       this.heartbeatTargetLocalUs = null;
       if (this.availability === "HEALTHY" && this.role === "LEADER") {
+        // D-12d: Retry current-term election NOOP on heartbeat tick if a prior transient DISK_FAILURE rolled it back.
+        const hasCurrentTermEntry = this.volatileLog.some((e) => e.term === this.volatileTerm);
+        const hasPendingNoop =
+          (this.inFlightPersist?.term === this.volatileTerm &&
+            this.inFlightPersist.onDurableAction.kind === "LEADER_NOOP_SELF_MATCH") ||
+          this.pendingPersistQueue.some(
+            (q) => q.term === this.volatileTerm && q.onDurableAction.kind === "LEADER_NOOP_SELF_MATCH"
+          );
+        if (!hasCurrentTermEntry && !hasPendingNoop && this.volatileLog.length < this.maxLogEntries) {
+          const noopIdx = this.volatileLog.length + 1;
+          this.volatileLog.push({
+            index: noopIdx,
+            term: this.volatileTerm,
+            entryKind: "NOOP",
+            commandDigest: computeRaftCommandDigest("NOOP")
+          });
+          this.enqueuePersistence(
+            {
+              persistKind: "LOG_APPEND",
+              term: this.volatileTerm,
+              targetVotedFor: this.durableState.votedFor,
+              targetLog: this.volatileLog,
+              onDurableAction: {
+                kind: "LEADER_NOOP_SELF_MATCH",
+                tenureGen: this.leaderTenureGen,
+                noopIndex: noopIdx
+              }
+            },
+            ctx
+          );
+        }
         this.broadcastAppendEntriesToAllPeers(ctx);
         this.scheduleHeartbeatTimer(ctx);
       }
@@ -1540,6 +1571,26 @@ export class RaftNodeComponent implements SimulationComponent {
         }
         continue;
       }
+      // D-01: Do not retain a queued TERM_FENCE carrying an affirmative AppendEntries ACK beyond durable log length.
+      if (
+        queued.persistKind === "TERM_FENCE" &&
+        queued.onDurableAction.kind === "REPLY_APPEND_ENTRIES" &&
+        queued.onDurableAction.success &&
+        queued.onDurableAction.matchIndex > this.durableState.log.length
+      ) {
+        this.sendAppendEntriesResponse(
+          queued.onDurableAction.req,
+          queued.onDurableAction.replyToNodeId,
+          this.volatileTerm,
+          false,
+          Math.min(queued.onDurableAction.req.prevLogIndex, this.durableState.log.length),
+          undefined,
+          undefined,
+          queued.onDurableAction.causalEventId ?? event.eventId,
+          ctx
+        );
+        continue;
+      }
       retained.push(queued);
     }
     this.pendingPersistQueue = retained;
@@ -1650,7 +1701,10 @@ export class RaftNodeComponent implements SimulationComponent {
       }
 
       case "REPLY_APPEND_ENTRIES": {
-        const currentTermMatches = action.success && this.volatileTerm === item.term;
+        const currentTermMatches =
+          action.success &&
+          this.volatileTerm === item.term &&
+          action.matchIndex <= this.durableState.log.length;
         if (currentTermMatches) {
           if (item.persistKind === "LOG_APPEND" || item.persistKind === "LOG_TRUNCATE_APPEND") {
             this.invariantMonitor?.recordObservation({
