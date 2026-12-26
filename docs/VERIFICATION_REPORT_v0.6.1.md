@@ -85,3 +85,20 @@ Every defect included in `v0.6.1` was reproduced against released `v0.6.0` (`0a9
 **Verdict: `GO` for `v0.6.1` — Integrity release candidate.** All confirmed `P0`/`P1` defects (`D-01`–`D-10`, `D-12a/b/c/d`, `D-13`, confirmed `D-14` items) are remediated with failing-first regression evidence, all mandatory CI verification gaps are closed, non-destructive workspace recovery is verified, and all `8` automated verification gates pass cleanly.
 
 **Execution is STOPPED on `release/v0.6.1` prior to merging into `main`, creating tag `v0.6.1`, publishing a GitHub Release, publishing npm packages, or beginning `v0.7.0`.**
+
+---
+
+## 7. Post-Audit Follow-Up Addendum (`2026-12-26` — CI `#51975893333` & `D-01` Equal-Length Conflict Hardening)
+
+- **CI `#51975893333` ESLint fix (`packages/studio/tests/studio-store.test.ts`):** Replaced unsafe `JSON.parse(rawBackup!).rawExportVersion` (`@typescript-eslint/no-unsafe-member-access`) with `unknown` assignment and explicit runtime property narrowing (zero ESLint suppressions).
+- **`D-01` equal-length conflicting durable suffix hardening (`packages/protocols/src/raft/raft-node.ts`, `packages/protocols/tests/v061-integrity.test.ts`):**
+  - Reproduced with failing-first tests `D-01b` (empty heartbeat at `prevLogIndex=1, prevLogTerm=2` over durable Term-1 entry) and `D-01c` (duplicate non-empty `AppendEntries` at `prevLogIndex=0` over durable Term-1 entry): both previously left `TERM_FENCE` queued past rollback and committed conflicting Term-1 data (`commitIndex: 0 -> 1`).
+  - Added `appendEntriesMatchesDurableLog()` and `computeDurableConflict()`. In `rollbackVolatileLogAndDependentQueue()`, downgraded offending `TERM_FENCE` `REPLY_APPEND_ENTRIES(success: true)` actions (`matchIndex > durable.length`, `matchIndex >= firstDivergentIndex`, or `!appendEntriesMatchesDurableLog()`) to `success: false` **while retaining the `TERM_FENCE` item** so higher-term fencing remains durable-before-response; also added `D-01d` regression coverage and enforced `appendEntriesMatchesDurableLog()` in `executeDurableAction()`.
+- **Updated full verification results:**
+  - `pnpm build`, `pnpm typecheck`, `pnpm lint` (`0` errors, `0` warnings) — **PASSED**
+  - `pnpm test` — **PASSED (`74/74` files, `335/335` tests, `30.36 s`)**
+  - `pnpm verify:dist` — **PASSED (`@xyphercore/paradox` `248,393 B`, `@xyphercore/paradox-cli` `33,681 B`; Studio `paradox-protocols` `322,824 B`)**
+  - `pnpm verify:examples` — **PASSED (`10/10`)**
+  - `pnpm test:e2e` — **PASSED (`21/21`, `52.8 s`)**
+  - `pnpm verify:parity` — **PASSED (`29/29` labs × `6` runtimes)**
+  - License / metadata / zero-ext-dep / secret audit — **PASSED (`14` manifests, `10` zero-ext-dep packages, clean secret scan, `0` `.js.map`)**
