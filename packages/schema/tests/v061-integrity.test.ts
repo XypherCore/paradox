@@ -1,10 +1,11 @@
+import { deepCloneJson } from "@paradox/core";
 import { describe, expect, it } from "vitest";
 import { validateExperiment } from "../src/index.js";
 import { LAB_HEALTHY_THREE_TIER } from "../../labs/src/scenarios/01-healthy-three-tier.js";
 
 describe("v0.6.1 schema integrity regressions (D-14)", () => {
   it("rejects prerelease upper-bound <0.6.0-rc.1 as a v0.5.0 legacy rung false match", () => {
-    const def = structuredClone(LAB_HEALTHY_THREE_TIER.definition);
+    const def = deepCloneJson(LAB_HEALTHY_THREE_TIER.definition);
     const res = validateExperiment({
       ...def,
       engineCompatibility: ">=0.1.0 <0.6.0-rc.1"
@@ -13,7 +14,7 @@ describe("v0.6.1 schema integrity regressions (D-14)", () => {
   });
 
   it("caps recordedCommands[].action.params key count and string value length", () => {
-    const def = structuredClone(LAB_HEALTHY_THREE_TIER.definition);
+    const def = deepCloneJson(LAB_HEALTHY_THREE_TIER.definition);
     const manyParams: Record<string, string> = {};
     for (let i = 0; i < 40; i += 1) {
       manyParams[`k${String(i)}`] = "v";
@@ -33,7 +34,7 @@ describe("v0.6.1 schema integrity regressions (D-14)", () => {
   });
 
   it("rejects non-quantizable LINK_LATENCY_SPIKE.addedLatencyMs", () => {
-    const def = structuredClone(LAB_HEALTHY_THREE_TIER.definition);
+    const def = deepCloneJson(LAB_HEALTHY_THREE_TIER.definition);
     const linkId = def.links[0]!.id;
     const res = validateExperiment({
       ...def,

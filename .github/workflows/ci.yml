@@ -53,11 +53,20 @@ jobs:
       - name: Run Vitest unit, protocol & worker parity suites
         run: pnpm test
 
+      - name: Verify bundled SDK & CLI offline distribution artifacts
+        run: pnpm verify:dist
+
+      - name: Verify runnable examples & CI gate workflow
+        run: pnpm verify:examples
+
       - name: Install Playwright Chromium browser
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run Playwright Chromium E2E & CSP security suite
         run: pnpm test:e2e
+
+      - name: Verify 6-path 29-lab cross-runtime determinism parity
+        run: pnpm verify:parity
 
       - name: Audit Apache-2.0 license, package metadata & bundle safety
         run: |
@@ -69,6 +78,18 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const files = ["package.json", ...fs.readdirSync("packages").map((d) => `packages/${d}/package.json`)];
+            const zeroExtDepPackages = new Set([
+              "packages/core/package.json",
+              "packages/trace/package.json",
+              "packages/metrics/package.json",
+              "packages/faults/package.json",
+              "packages/resilience/package.json",
+              "packages/components/package.json",
+              "packages/protocols/package.json",
+              "packages/labs/package.json",
+              "packages/sdk/package.json",
+              "packages/cli/package.json"
+            ]);
             for (const f of files) {
               const pkg = JSON.parse(fs.readFileSync(f, "utf8"));
               if (pkg.license !== "Apache-2.0") {
@@ -77,9 +98,9 @@ jobs:
               if (pkg.private !== true) {
                 throw new Error(`${f} must keep "private": true until package publishing is explicitly authorized`);
               }
-              if ((f === "packages/core/package.json" || f === "packages/resilience/package.json") && Object.keys(pkg.dependencies ?? {}).some((d) => !d.startsWith("@paradox/"))) {
+              if (zeroExtDepPackages.has(f) && Object.keys(pkg.dependencies ?? {}).some((d) => !d.startsWith("@paradox/"))) {
                 throw new Error(`${f} must declare zero external runtime dependencies`);
               }
             }
           '
-          ! grep -rnE --exclude-dir=node_modules --exclude-dir=dist 'AKIA[0-9A-Z]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|sk_live_[A-Za-z0-9]{16,}' packages/
+          ! grep -rnE --exclude-dir=node_modules --exclude-dir=dist 'AKIA[0-9A-Z]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|sk_live_[A-Za-z0-9]{16,}|xoxb-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}' packages/ scripts/ examples/

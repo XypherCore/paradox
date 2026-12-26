@@ -30,8 +30,8 @@ function createMemoryIo(stdinChunks: readonly string[] = []): {
 
 describe("@paradox/cli boundary, arguments, exit codes & SDK command parity", () => {
   it("enforces exclusive @paradox/sdk boundary and Apache-2.0 private manifest constraints", () => {
-    expect(CLI_PACKAGE_INFO).toEqual({ packageName: "@paradox/cli", version: "0.6.0" });
-    expect(CLI_VERSION).toBe("0.6.0");
+    expect(CLI_PACKAGE_INFO).toEqual({ packageName: "@paradox/cli", version: "0.6.1" });
+    expect(CLI_VERSION).toBe("0.6.1");
 
     const pkgJson = JSON.parse(
       readFileSync(new URL("../package.json", import.meta.url), "utf8")
@@ -63,13 +63,13 @@ describe("@paradox/cli boundary, arguments, exit codes & SDK command parity", ()
   it("handles --version, --help, command help, and rejects malformed arguments with Exit 5 without stdout noise in JSON mode", async () => {
     const vText = createMemoryIo();
     expect(await runCli(["--version"], vText.io)).toBe(EXIT_CODES.SUCCESS);
-    expect(vText.getStdout()).toContain("paradox-cli v0.6.0");
+    expect(vText.getStdout()).toContain("paradox-cli v0.6.1");
 
     const vJson = createMemoryIo();
     expect(await runCli(["-V", "--json"], vJson.io)).toBe(EXIT_CODES.SUCCESS);
     const vParsed = JSON.parse(vJson.getStdout()) as { readonly version: string; readonly sdkVersion: string };
-    expect(vParsed.version).toBe("0.6.0");
-    expect(vParsed.sdkVersion).toBe("0.6.0");
+    expect(vParsed.version).toBe("0.6.1");
+    expect(vParsed.sdkVersion).toBe("0.6.1");
 
     const helpRoot = createMemoryIo();
     expect(await runCli(["--help"], helpRoot.io)).toBe(EXIT_CODES.SUCCESS);

@@ -35,6 +35,7 @@ import type { TraceEvent, TraceFilter } from "@paradox/trace";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
+  StudioStorageError,
   defaultExperimentRepository,
   type IndexedDbExperimentRepository,
   type SavedExperimentRecord,

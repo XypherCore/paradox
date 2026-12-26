@@ -189,19 +189,16 @@ describe("v0.6.1 core/trace/branching integrity regressions (D-02, D-03, D-04, D
     branches.syncBranchProgress(fB.branch.branchId, fB.sim);
 
     const report = compareBranches({
+      baseExperiment: lab01,
       branchManager: branches,
       checkpointManager: ckpts,
       traceLineage: lineage,
       branchIdA: fA.branch.branchId,
       branchIdB: fB.branch.branchId,
       windowMode: "FULL_RUN",
-      liveSimsByBranchId: new Map([
+      hydratedBranches: new Map([
         [fA.branch.branchId, fA.sim],
         [fB.branch.branchId, fB.sim]
-      ]),
-      configsByBranchId: new Map([
-        [fA.branch.branchId, fA.baseCheckpoint.snapshot.effectiveConfig],
-        [fB.branch.branchId, fB.baseCheckpoint.snapshot.effectiveConfig]
       ])
     });
     expect(report.tracesIdenticalPostFork).toBe(false);

@@ -63,12 +63,16 @@ for (const rel of NODE_EXAMPLES) {
     "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
     "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
     "pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+    "pnpm build",
     "examples/ci-gate/resilience-assertions.json",
     "examples/ci-gate/consensus-sweep-gate.json"
   ]) {
     if (!yml.includes(requiredToken)) {
       throw new Error(`GitHub Actions workflow missing expected token: ${requiredToken}`);
     }
+  }
+  if (/pnpm\s+--filter\s+@paradox\/(sdk|cli)\s+build(?!\.\.\.)/.test(yml)) {
+    throw new Error("GitHub Actions workflow must not build @paradox/sdk or @paradox/cli without workspace dependencies");
   }
   results.push({ example: "examples/08-github-actions/paradox-gate.yml", status: "PASS" });
 }

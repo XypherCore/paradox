@@ -33,7 +33,7 @@ describe("v0.6.1 SDK integrity regressions (D-07, D-14)", () => {
           checkpoints: [],
           branches: [],
           traceSegments: []
-        } as never)
+        })
       ).toThrow();
     } catch (err) {
       expect(err).toBeInstanceOf(ParadoxSdkError);
@@ -45,7 +45,7 @@ describe("v0.6.1 SDK integrity regressions (D-07, D-14)", () => {
   it("D-14: reproducibility rejects oversized artifacts before JSON cloning", () => {
     const huge = {
       reproducibilityFormatVersion: "1.0.0",
-      engineVersion: "0.6.0",
+      engineVersion: "0.6.1",
       pad: "x".repeat(4_500_000)
     };
     expect(() => reproduceFromArtifact(huge)).toThrow(/size|byte|limit|4194304|maxArtifact/i);
@@ -57,9 +57,7 @@ describe("v0.6.1 SDK integrity regressions (D-07, D-14)", () => {
       name: "pass-rate-check",
       source: { kind: "EXPERIMENT", experiment: LAB_HEALTHY_THREE_TIER.definition },
       seedSpec: { mode: "LIST", seeds: ["s1", "s2"] },
-      axes: [],
       failOnNotApplicable: false,
-      perRunAssertions: [],
       aggregateAssertions: [
         {
           id: "agg-pr",
@@ -71,6 +69,6 @@ describe("v0.6.1 SDK integrity regressions (D-07, D-14)", () => {
       ]
     });
     expect(BATCH_LIMIT_CEILINGS.maxBatchReportSerializedBytes).toBe(16_777_216);
-    expect(res.aggregateAssertions.evaluations[0]?.outcome).toBe("NOT_APPLICABLE");
+    expect(res.aggregateAssertions?.evaluations[0]?.outcome).toBe("NOT_APPLICABLE");
   });
 });

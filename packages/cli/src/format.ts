@@ -13,7 +13,7 @@ import {
 import type { SdkReferenceLabDescriptor } from "@paradox/sdk/labs";
 import type { CliStructuredErrorPayload } from "./exit-codes.js";
 
-export const CLI_VERSION = "0.6.0" as const;
+export const CLI_VERSION = "0.6.1" as const;
 
 export interface CliIoStreams {
   writeStdout(text: string): void;

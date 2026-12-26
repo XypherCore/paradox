@@ -966,7 +966,7 @@ function buildCombinedTraceStore(): TraceStore | null {
   const stitched = collectStitchedEventsForActiveBranch();
   const rawTrace = traceLineage.collectRawBranchTrace({
     branch,
-    ancestryForkMarkers: branchManager.getAncestryForkMarkers(activeBranchId),
+    ancestryForkMarkers: [],
     liveTailTraceStore: hydrated.trace
   });
   const anchor = hydrated.trace.getAnchor();

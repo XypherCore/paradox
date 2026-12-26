@@ -1,4 +1,4 @@
-export const SDK_VERSION = "0.6.0" as const;
+export const SDK_VERSION = "0.6.1" as const;
 export const RESULT_FORMAT_VERSION = "1.0.0" as const;
 export const REPRODUCIBILITY_FORMAT_VERSION = "1.0.0" as const;
 export const BATCH_REPORT_VERSION = "1.0.0" as const;

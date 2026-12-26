@@ -643,10 +643,13 @@ export class IndexedDbExperimentRepository {
         if (!candidate.definition) continue;
         const checked = validateExperiment(candidate.definition);
         if (!checked.valid || !checked.experiment) {
+          const rawMetaId = (candidate.definition as { metadata?: { id?: unknown } }).metadata?.id;
           const fallbackId =
             typeof candidate.id === "string" && candidate.id.length > 0
               ? candidate.id
-              : String((candidate.definition as { metadata?: { id?: unknown } }).metadata?.id ?? "unknown-invalid");
+              : typeof rawMetaId === "string" && rawMetaId.length > 0
+                ? rawMetaId
+                : "unknown-invalid";
           const fallbackName =
             typeof candidate.name === "string" && candidate.name.length > 0
               ? candidate.name

@@ -159,6 +159,7 @@ describe("v0.6.1 Raft integrity regressions (D-01, D-05, D-06, D-12d)", () => {
           targetNodeId: "n2",
           replyToNodeId: "n1",
           correlationTag: "ae-1",
+          causalParentEventId: null,
           protocolPayload: ae1 as unknown as Record<string, unknown>
         }
       },
@@ -173,6 +174,7 @@ describe("v0.6.1 Raft integrity regressions (D-01, D-05, D-06, D-12d)", () => {
           targetNodeId: "n2",
           replyToNodeId: "n1",
           correlationTag: "ae-2",
+          causalParentEventId: null,
           protocolPayload: ae2 as unknown as Record<string, unknown>
         }
       }
@@ -194,7 +196,7 @@ describe("v0.6.1 Raft integrity regressions (D-01, D-05, D-06, D-12d)", () => {
       experimentSchemaVersion: "1.3.0",
       masterSeed: "d01-seed",
       termination: { maxVirtualTimeUs: msToUs(120) },
-      traceRecorder: { record: (e) => trace.record(e) }
+      traceRecorder: trace
     });
     engine.registerComponent(n2);
     engine.registerComponent(inj);
@@ -210,7 +212,7 @@ describe("v0.6.1 Raft integrity regressions (D-01, D-05, D-06, D-12d)", () => {
       throw new Error(`Missing ae-2 reply; got=${JSON.stringify(inj.replies.map((r) => r.correlationTag))}, traces=${JSON.stringify(trace.exportEvents().map((e) => `${e.virtualTimeUs}:${e.type}`))}`);
     }
     expect(ae2Reply).toBeDefined();
-    const payload = ae2Reply!.protocolPayload as { success: boolean; matchIndex: number };
+    const payload = ae2Reply.protocolPayload as { success: boolean; matchIndex: number };
     expect(n2.getDurableLog().length).toBe(0);
     expect(payload.success).toBe(false);
     expect(payload.matchIndex).toBeLessThanOrEqual(n2.getDurableLog().length);
@@ -282,13 +284,13 @@ describe("v0.6.1 Raft integrity regressions (D-01, D-05, D-06, D-12d)", () => {
       ...base, kind: "PERSISTENCE_STARTED", nodeId: "n2", persistId: "p1", persistKind: "VOTE", term: 1, crashGeneration: 1, votedFor: "cA", eventSeq: 1
     });
     monitor.recordObservation({
-      ...base, kind: "PERSISTENCE_COMPLETED", nodeId: "n2", persistId: "p1", term: 1, crashGeneration: 1, success: true, eventSeq: 2
+      ...base, kind: "PERSISTENCE_COMPLETED", nodeId: "n2", persistId: "p1", crashGeneration: 1, success: true, eventSeq: 2
     });
     monitor.recordObservation({
       ...base, kind: "PERSISTENCE_STARTED", nodeId: "n2", persistId: "p2", persistKind: "VOTE", term: 1, crashGeneration: 1, votedFor: "cB", eventSeq: 3
     });
     const doubleVote = monitor.recordObservation({
-      ...base, kind: "PERSISTENCE_COMPLETED", nodeId: "n2", persistId: "p2", term: 1, crashGeneration: 1, success: true, eventSeq: 4
+      ...base, kind: "PERSISTENCE_COMPLETED", nodeId: "n2", persistId: "p2", crashGeneration: 1, success: true, eventSeq: 4
     });
     expect(doubleVote.some((v) => v.code === "DOUBLE_VOTE_IN_TERM")).toBe(true);
 

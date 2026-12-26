@@ -68,7 +68,8 @@ class ScriptedSender implements SimulationComponent {
         targetNodeId: this.targetId,
         replyToNodeId: this.id,
         correlationTag: "r-1",
-        meta: { key: "k1", value: "v1" }
+        meta: { key: "k1", value: "v1" },
+        causalParentEventId: event.eventId
       });
     }
   }
@@ -114,7 +115,8 @@ class AckingConsumer implements SimulationComponent {
       targetNodeId: this.mqId,
       replyToNodeId: this.id,
       correlationTag: env.correlationTag,
-      meta: env.meta
+      meta: env.meta,
+      causalParentEventId: event.eventId
     });
   }
 

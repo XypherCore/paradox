@@ -1238,11 +1238,20 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     );
     await expect(repo.loadWorkspace(corruptedExp.metadata.id)).rejects.toSatisfy(
       (err: unknown) =>
-        err instanceof StudioStorageError && err.message.includes("cannot be recovered by v0.3.1")
+        err instanceof StudioStorageError && err.message.includes("cannot be recovered by this version")
     );
     await expect(repo.loadWorkspace(corruptedAllLostExp.metadata.id)).rejects.toSatisfy(
       (err: unknown) =>
-        err instanceof StudioStorageError && err.message.includes("cannot be recovered by v0.3.1")
+        err instanceof StudioStorageError && err.message.includes("cannot be recovered by this version")
+    );
+    // Non-destructive v0.6.1 recovery: raw backup JSON, declarative fallback load & flat save overwrite guard
+    const rawBackup = await repo.exportRawWorkspaceJson(incompatibleV020Exp.metadata.id);
+    expect(rawBackup).not.toBeNull();
+    expect(JSON.parse(rawBackup!).rawExportVersion).toBe(1);
+    const defOnly = await repo.loadExperimentDefinitionOnly(incompatibleV020Exp.metadata.id);
+    expect(defOnly?.metadata.id).toBe(incompatibleV020Exp.metadata.id);
+    await expect(repo.saveExperiment(incompatibleV020Exp)).rejects.toSatisfy(
+      (err: unknown) => err instanceof StudioStorageError && err.message.includes("preserved untouched")
     );
     expect(fake.getStoreRows(PARADOX_IDB_CHECKPOINTS_STORE)).toHaveLength(3);
   });

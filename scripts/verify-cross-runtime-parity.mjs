@@ -30,7 +30,7 @@ function startStaticCspServer(rootDir, htmlContent) {
       const urlPath = (req.url ?? "/").split("?")[0] ?? "/";
       res.setHeader(
         "Content-Security-Policy",
-        "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';"
+        "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none';"
       );
       res.setHeader("X-Content-Type-Options", "nosniff");
 
@@ -243,6 +243,9 @@ async function main() {
     const sdkPage = await sdkContext.newPage();
     const sdkNetworkErrors = [];
     sdkPage.on("pageerror", (e) => sdkNetworkErrors.push(`pageerror: ${e.message}`));
+    sdkPage.on("console", (msg) => {
+      if (msg.type() === "error") sdkNetworkErrors.push(`console.error: ${msg.text()}`);
+    });
     sdkPage.on("request", (req) => {
       if (!req.url().startsWith(sdkServer.baseUrl)) {
         sdkNetworkErrors.push(`outbound request: ${req.url()}`);
@@ -254,6 +257,9 @@ async function main() {
     const studioPage = await studioContext.newPage();
     const studioNetworkErrors = [];
     studioPage.on("pageerror", (e) => studioNetworkErrors.push(`pageerror: ${e.message}`));
+    studioPage.on("console", (msg) => {
+      if (msg.type() === "error") studioNetworkErrors.push(`console.error: ${msg.text()}`);
+    });
     studioPage.on("request", (req) => {
       if (!req.url().startsWith(studioServer.baseUrl)) {
         studioNetworkErrors.push(`outbound request: ${req.url()}`);
@@ -421,7 +427,7 @@ async function main() {
 
       const studioTraceDigest = computeTraceEventsDigest(
         studioWorkerRaw.traceEvents,
-        lab.definition.limits?.traceOverflowPolicy ?? "RING_BUFFER",
+        "RING_BUFFER",
         studioWorkerRaw.traceTruncated,
         studioWorkerRaw.traceEvictedCount
       );

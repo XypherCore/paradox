@@ -10,7 +10,20 @@ import {
   writeFileSync
 } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+
+function resolvePinnedZodDependency(repoRoot) {
+  const schemaPkgPath = join(repoRoot, "packages/schema/package.json");
+  const schemaPkg = JSON.parse(readFileSync(schemaPkgPath, "utf8"));
+  const version = schemaPkg.dependencies?.zod;
+  if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) {
+    throw new Error(`Expected exact pinned zod version in packages/schema/package.json, found ${String(version)}`);
+  }
+  const req = createRequire(schemaPkgPath);
+  const zodPkgPath = req.resolve("zod/package.json");
+  return { version, zodDir: dirname(zodPkgPath) };
+}
 
 const WORKSPACE_PACKAGE_NAMES = [
   "core",
@@ -224,7 +237,7 @@ export function stageSdkDist({ repoRoot, stageDir }) {
         },
         files: ["dist", "LICENSE", "NOTICE", "README.md"],
         engines: { node: ">=22.12.0" },
-        dependencies: { zod: "4.6.7" }
+        dependencies: { zod: resolvePinnedZodDependency(repoRoot).version }
       },
       null,
       2
@@ -353,9 +366,9 @@ export function verifyPackedTarballContents(tgzPath, expectedFiles) {
 
 export function packStagedArtifacts({ repoRoot, sdkStageDir, cliStageDir, tarballsDir }) {
   mkdirSync(tarballsDir, { recursive: true });
-  const zodDir = resolve(repoRoot, "node_modules/.pnpm/zod@4.6.7/node_modules/zod");
+  const { version: zodVersion, zodDir } = resolvePinnedZodDependency(repoRoot);
   execFileSync("pnpm", ["--dir", zodDir, "pack", "--pack-destination", tarballsDir], { stdio: "pipe" });
-  const zodTgz = join(tarballsDir, "zod-4.6.7.tgz");
+  const zodTgz = join(tarballsDir, `zod-${zodVersion}.tgz`);
 
   let sdkTgz = null;
   let sdkTarEntries = 0;
