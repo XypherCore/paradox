@@ -204,6 +204,25 @@ export async function runReplayCommand(argv: readonly string[], io: CliIoStreams
       sig.dispose();
     }
 
+    if (!flags.quiet) {
+      if (result.traceDigest.traceTruncated) {
+        io.writeStderr(
+          `Warning [TRACE_TRUNCATED]: trace buffer evicted ${String(result.traceDigest.traceEvictedCount)} event(s).\n`
+        );
+      }
+      if (result.termination.error) {
+        io.writeStderr(
+          formatDiagnosticLine({
+            ok: false,
+            exitCode: computeSingleRunExitCode(result, {}),
+            code: result.termination.error.code,
+            category: result.termination.error.category,
+            message: result.termination.error.message
+          })
+        );
+      }
+    }
+
     const assertionReport = loadedAssertions
       ? evaluateAssertions(result, loadedAssertions.assertions, {
           failOnNotApplicable: loadedAssertions.failOnNotApplicable

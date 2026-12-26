@@ -220,10 +220,11 @@ export function assessExperimentEngineCompatibility(
 
   if (nativeMatch === false) {
     for (const rung of legacyRungs) {
+      const tokens = declared.trim().split(/\s+/);
       if (
         compareSemver(engineSemver, rung.minEngine) >= 0 &&
         satisfiesRange(rung.probeVersion, declared) === true &&
-        declared.includes(rung.maxBoundToken)
+        tokens.includes(rung.maxBoundToken)
       ) {
         return {
           compatible: true,
@@ -1942,6 +1943,15 @@ export function validateExperiment(input: unknown): ValidationResult {
           entityId: fault.id,
           fieldPath: `faults.${String(i)}.targetId`
         });
+      }
+      if (fault.type === "LINK_LATENCY_SPIKE") {
+        checkQuantizableMs(
+          fault.addedLatencyMs,
+          HARD_RESOURCE_CEILINGS.maxVirtualTimeUs,
+          `faults.${String(i)}.addedLatencyMs`,
+          fault.id,
+          issues
+        );
       }
       if (fault.type === "LINK_LATENCY_SPIKE" || fault.type === "LINK_PACKET_LOSS") {
         checkQuantizableMs(

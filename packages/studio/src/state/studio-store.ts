@@ -135,6 +135,7 @@ export interface StudioStoreState {
   readonly savedExperiments: readonly SavedExperimentRecord[];
   readonly storageQuota: StorageQuotaInfo | null;
   readonly storageStatusMessage: string | null;
+  readonly incompatibleWorkspaceId: string | null;
   readonly lockNotice: string | null;
   readonly workerBusy: boolean;
 
@@ -228,6 +229,8 @@ export interface StudioStoreState {
   readonly refreshSavedExperiments: () => Promise<void>;
   readonly saveCurrentExperiment: () => Promise<boolean>;
   readonly loadSavedExperiment: (id: string) => Promise<void>;
+  readonly loadSavedDefinitionOnly: (id: string) => Promise<void>;
+  readonly exportRawSavedWorkspaceJson: (id: string) => Promise<string | null>;
   readonly duplicateSavedExperiment: (id: string) => Promise<void>;
   readonly deleteSavedExperiment: (id: string) => Promise<void>;
 
@@ -440,6 +443,7 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
     savedExperiments: [],
     storageQuota: null,
     storageStatusMessage: null,
+    incompatibleWorkspaceId: null,
     lockNotice: null,
     workerBusy: false,
 
@@ -1467,24 +1471,67 @@ export function createStudioStore(deps: CreateStudioStoreDependencies = {}): Sto
       try {
         const loaded = await repository.loadWorkspace(id);
         if (!loaded) {
-          set({ storageStatusMessage: `Saved experiment "${id}" not found.` });
+          set({ storageStatusMessage: `Saved experiment "${id}" not found.`, incompatibleWorkspaceId: null });
           return;
         }
         if (loaded.bundle) {
           const ok = await get().importWorkspaceBundle(loaded.bundle);
           if (ok) {
             set({
+              incompatibleWorkspaceId: null,
               storageStatusMessage: `Loaded "${loaded.record.name}" workspace (${String(loaded.bundle.branches.length)} branches, ${String(loaded.bundle.checkpoints.length)} checkpoints).`
             });
           }
           return;
         }
         await get().loadExperimentDefinition(loaded.record.definition, { activeLabId: null });
-        set({ storageStatusMessage: `Loaded "${loaded.record.name}".` });
+        set({ storageStatusMessage: `Loaded "${loaded.record.name}".`, incompatibleWorkspaceId: null });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to load experiment.";
+        const isIncompatible =
+          err instanceof StudioStorageError && err.code === "INVALID_EXPERIMENT";
+        set({
+          storageStatusMessage: msg,
+          incompatibleWorkspaceId: isIncompatible ? id : null
+        });
+      }
+    },
+
+    loadSavedDefinitionOnly: async (id) => {
+      try {
+        const def = await repository.loadExperimentDefinitionOnly(id);
+        if (!def) {
+          set({ storageStatusMessage: `Saved experiment "${id}" not found.` });
+          return;
+        }
+        await get().loadExperimentDefinition(def, { activeLabId: null });
+        set({
+          incompatibleWorkspaceId: null,
+          storageStatusMessage: `Opened declarative definition "${def.metadata.name}". Existing stored workspace rows remain preserved untouched.`
+        });
       } catch (err) {
         set({
-          storageStatusMessage: err instanceof Error ? err.message : "Failed to load experiment."
+          storageStatusMessage: err instanceof Error ? err.message : "Failed to load declarative definition."
         });
+      }
+    },
+
+    exportRawSavedWorkspaceJson: async (id) => {
+      try {
+        const rawJson = await repository.exportRawWorkspaceJson(id);
+        if (!rawJson) {
+          set({ storageStatusMessage: `Saved experiment "${id}" not found.` });
+          return null;
+        }
+        set({
+          storageStatusMessage: `Prepared raw backup JSON for "${id}" without altering stored IndexedDB rows.`
+        });
+        return rawJson;
+      } catch (err) {
+        set({
+          storageStatusMessage: err instanceof Error ? err.message : "Failed to export raw workspace JSON."
+        });
+        return null;
       }
     },
 
