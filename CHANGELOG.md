@@ -8,6 +8,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased — `release/v0.7.0` (`Validation`)]
 
+### Added / Fixed (`v0.7.0` — Phase P7.5 Compatibility, Recovery & Reliability)
+- **CLI Symlink & Flag Safety (`D-14d`, `M-01`, `@paradox/cli`):** Updated `resolveCanonicalTargetPath()` (`packages/cli/src/io.ts`) to reject symlinks pointing to directories or non-regular files; added missing `--max-runs`, `--seed-a`, `--seed-b`, `--difficulty`, and `--schema` to `STRING_VALUE_FLAGS` in `packages/cli/src/cli.ts`.
+- **Bundle Referential Integrity & Shared UTF-8 Sizing (`M-02`, `M-05`, `@paradox/branching`, `@paradox/sdk`):** Added staged cross-entity reference and ancestry cycle validation in `BranchManager.loadWorkspaceBundle()`; extracted shared `packages/sdk/src/utf8.ts` and validated artifacts via single-pass `deepCloneJson()` before `JSON.stringify()` in `reproducibility.ts`.
+- **Recovery, Parity & Pre-`1.0.0` Policy (`M-07`):** Verified `0.6.1 -> 0.7.0` incompatible snapshot rejection with non-destructive raw bundle and definition-only recovery, added reverse `MetricsSnapshot` DTO parity checks, and authored [`docs/STABILITY_POLICY.md`](./docs/STABILITY_POLICY.md) (`Draft — Pre-1.0.0`).
+
 ### Changed / Improved (`v0.7.0` — Phase P7.4 Performance & Resource Optimization)
 - **Single-Pass Validated Cloning (`@paradox/core`):** Replaced recursive `O(depth * N)` `assertSafeJsonStructure()` re-validation inside `deepCloneJson()` with single-pass `cloneValidatedJson()`.
 - **Zero-Clone Cached Trace Digest (`@paradox/trace`):** Added revision-invalidated `TraceStore.getCachedDigest()` used by `computeTraceDigest()`, eliminating full-buffer event cloning during digest computation without conflating `traceDigest`, `canonicalStateHash`, or `snapshotDigest`.

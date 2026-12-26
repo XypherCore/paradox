@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-26  
-**Active Version:** `v0.7.0` — Validation (`P7.4` Complete — Pending Human Code Review)  
+**Active Version:** `v0.7.0` — Validation (`P7.5` Complete — Pending Human Code Review)  
 **Active Branch:** `release/v0.7.0` (branched off synchronized `main` / tag `v0.6.1` @ `f1b0d2a56ba2b024bffa1dd027ec28e5713e7c7d`)  
 **Repository Baseline:** `v0.6.1` — Integrity (`f1b0d2a`) + `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
@@ -20,20 +20,29 @@
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **Merged & Tagged (`v0.5.0` @ `f4e4885`)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: Figure 2 Raft (`@paradox/protocols`), Schema `"1.3.0"`, consensus branching, Studio Consensus Workbench, labs `20`–`29`, `raft-explorer` + `100`-seed matrix, and [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md). |
 | **`v0.6.0`** | `release/v0.6.0` | Extensibility (SDK, CLI, Batch, Dist Staging) | **Merged & Tagged (`v0.6.0` @ `0a93f2a`)** | PR #8 merged cleanly; see [`VERIFICATION_REPORT_v0.6.0.md`](./VERIFICATION_REPORT_v0.6.0.md) (with `v0.6.1` addendum). |
 | **`v0.6.1`** | `release/v0.6.1` | Integrity Correctness & CI Patch | **Merged & Tagged (`v0.6.1` @ `f1b0d2a`)** | Remediated `D-01`–`D-10` (incl. `D-01b/c/d`), `D-12a/b/c/d`, `D-13`, confirmed `D-14` (`duplicate replicaIds` disproven); non-destructive IDB `v3` recovery; closed mandatory CI gaps; `74/74` Vitest (`335/335`), `21/21` E2E, `29/29×6` parity; see [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md). |
-| **`v0.7.0`** | `release/v0.7.0` | Validation, Oracles, Optimization & Reliability | **`P7.4` Complete — Pending Human Code Review** | `P7.0`–`P7.3` + `P7.4`: single-pass `deepCloneJson`, zero-clone cached `TraceStore` digest, lazy trace sealing (`M-03`), zero-import CLI fast path (`M-04`), `paradox-branching` split (`M-06`). All targets met: SDK E2E `-4.70%` to `+1.65%` (`< 15%`), CLI `--version` `58.01 ms` (`< 80 ms`), 32-run RSS `156.87 MiB` (`< 512 MiB`), largest client chunk `312.04 kB` SI (`< 320 kB`). |
+| **`v0.7.0`** | `release/v0.7.0` | Validation, Oracles, Optimization & Reliability | **`P7.5` Complete — Pending Human Code Review** | `P7.0`–`P7.4` + `P7.5`: fixed `D-14d`, `M-01`, `M-02`, `M-05`; verified `0.6.1 -> 0.7.0` non-destructive recovery (`M-07`), reverse `MetricsSnapshot` DTO parity, `docs/STABILITY_POLICY.md` (`Draft — Pre-1.0.0`), and offline installed SDK/CLI artifacts (`verify:dist`). |
 
 ---
 
 ## Active Milestone Log: `v0.7.0` (`release/v0.7.0` — Validation)
 
-### Phase P7.4 — Performance & Resource Optimization (`Complete — Pending Human Code Review`)
+### Phase P7.5 — Compatibility & Reliability (`Complete — Pending Human Code Review`)
+- [x] Fixed **`D-14d`** in [`packages/cli/src/io.ts`](../packages/cli/src/io.ts): `resolveCanonicalTargetPath()` (exported for testing) now calls `statSync(real)` on existing symlinks and rejects directory (`OUTPUT_IS_DIRECTORY`) and non-regular (`OUTPUT_NOT_REGULAR_FILE`) targets while permitting dangling symlinks.
+- [x] Fixed **`M-01`** in [`packages/cli/src/cli.ts`](../packages/cli/src/cli.ts): added missing `--max-runs`, `--seed-a`, `--seed-b`, `--difficulty`, and `--schema` flags to `STRING_VALUE_FLAGS` after auditing all `commands/*.ts`.
+- [x] Fixed **`M-02`** in [`packages/branching/src/branch-manager.ts`](../packages/branching/src/branch-manager.ts): `loadWorkspaceBundle()` verifies `experimentId`, `parentBranchId`, `forkCheckpointId`, `headCheckpointId`, `ancestorTraceSegmentIds`, `branchTraceSegmentIds`, and `parentBranchId` acyclicity inside staging managers before mutating live state.
+- [x] Fixed **`M-05`** in [`packages/sdk/src/reproducibility.ts`](../packages/sdk/src/reproducibility.ts) and [`batch.ts`](../packages/sdk/src/batch.ts): extracted shared [`utf8.ts`](../packages/sdk/src/utf8.ts) and validated via single-pass `deepCloneJson(rawArtifact)` prior to `JSON.stringify()`.
+- [x] Verified **`M-07`** (`0.6.1 -> 0.7.0` non-destructive recovery) in [`v070-p75-compat-recovery.test.ts`](../packages/sdk/tests/v070-p75-compat-recovery.test.ts) (`3/3`), [`v070-p75-cli-safety.test.ts`](../packages/cli/tests/v070-p75-cli-safety.test.ts) (`2/2`), and reverse `MetricsSnapshot -> SdkMetricsSnapshot` parity in [`type-parity.test.ts`](../packages/sdk/tests/type-parity.test.ts).
+- [x] Authored [`docs/STABILITY_POLICY.md`](./STABILITY_POLICY.md) explicitly marked **`Draft — Pre-1.0.0`**.
+- **Next Gate:** **STOP after `P7.5`** — awaiting human Code Review before proceeding to `P7.6` (Final Verification, Deep CI Gates, Fresh-Checkout GitHub Actions Run, Machine-Readable Evidence, `VERIFICATION_REPORT_v0.7.0.md` & Consolidated Final Report A–P).
+
+### Phase P7.4 — Performance & Resource Optimization (`Complete — Reviewed & Approved`)
 - [x] Replaced `O(depth * N)` recursive re-validation in [`packages/core/src/canonical.ts`](../packages/core/src/canonical.ts) `deepCloneJson()` with single-pass `cloneValidatedJson()` without weakening prototype/cycle/depth/finiteness checks.
 - [x] Added revision-invalidated, zero-clone `TraceStore.getCachedDigest()` ([`trace-store.ts`](../packages/trace/src/trace-store.ts), [`digest.ts`](../packages/trace/src/digest.ts)) used by `computeTraceDigest()` (strictly distinct from `canonicalStateHash` and `snapshotDigest`).
 - [x] Implemented safe lazy trace-lineage sealing (`M-03`, `#branchSyncDirty` / `#ensureBranchSynced`), direct un-forked `computeTraceDigest()`, and removed redundant `getMetrics()` double-clone in [`packages/sdk/src/session.ts`](../packages/sdk/src/session.ts).
 - [x] Converted all 6 CLI subcommands and `exit-codes.js` to lazy dynamic `import()` (`M-04`), extracting zero-import [`version-meta.ts`](../packages/cli/src/version-meta.ts) (parity test [`v070-p74-version-meta.test.ts`](../packages/cli/tests/v070-p74-version-meta.test.ts)) and [`exit-codes-core.ts`](../packages/cli/src/exit-codes-core.ts).
 - [x] Split `schema`/`branching` into `paradox-branching` (`131,236 B`) in [`packages/studio/vite.config.ts`](../packages/studio/vite.config.ts) (`M-06`), bringing `paradox-protocols` to `194,175 B` and keeping largest non-worker client chunk at `312,043 B` (`312.04 kB` SI / `304.73 KiB`).
 - [x] Benchmarked against fresh `v0.6.1` baseline (`f1b0d2a`) in [`docs/BENCHMARK_METHODOLOGY.md`](./BENCHMARK_METHODOLOGY.md): Core `-4.70%`, Repl `-0.56%`, Resil `-3.87%`, Cons `+1.65%` SDK E2E overhead (all beat `< 5%` stretch!); bundled CLI `--version --json` **`58.01 ms`** (`< 80 ms`); 32-run batch **`156.87 MiB`** OS `maxRSS` (`1,159.13 ms`, `-48.1%` time); Lab 29 `4` slices / med `8.10 ms`; deferred checkpoint sealing (`1,005.13 ms`) and moved `scaled1000ReqSdkCompareAsyncMs` (`324.79 -> 477.25 ms`) disclosed transparently.
-- **Next Gate:** **STOP after `P7.4`** — awaiting human Code Review before proceeding to `P7.5` (Compatibility & Reliability: `0.6.1 -> 0.7.0` recovery, `D-14d`/`M-01`/`M-02`/`M-05`, DTO compatibility, `docs/STABILITY_POLICY.md`, installed artifact checks).
+- **Gate:** Reviewed & Approved (advanced to `P7.5`).
 
 ### Phase P7.3 — Consensus & Adversarial Validation (`Complete — Reviewed & Approved`)
 - [x] **Discovered & Fixed Real P0 Defect `D-15` (`p73-deep-seed-44`):** The `P7.3` 300-seed deep raw-evidence campaign caught `LEADER_COMPLETENESS_VIOLATED` on `p73-deep-seed-44` (`CLOCK_SKEW` triggered `n3`'s Term-2 election while a Term-1 `LOG_APPEND` was in-flight on disk, leaving `durableState.log=[]` while `volatileLog=[e1]`). Fixed `startElection()`, `broadcastRequestVotes()`, `isCandidateLogUpToDate()`, and `RAFT_VOTE_DENIED_STALE_LOG` trace fields in [`packages/protocols/src/raft/raft-node.ts`](../packages/protocols/src/raft/raft-node.ts) to use `durableState.log` exclusively across elections; promoted `p73-deep-seed-44` permanently into [`v070-p73-monitor-explorer.test.ts`](../packages/protocols/tests/v070-p73-monitor-explorer.test.ts).
