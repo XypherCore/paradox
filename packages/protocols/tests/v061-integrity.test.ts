@@ -218,6 +218,469 @@ describe("v0.6.1 Raft integrity regressions (D-01, D-05, D-06, D-12d)", () => {
     expect(payload.matchIndex).toBeLessThanOrEqual(n2.getDurableLog().length);
   });
 
+  it("D-01b: follower must reject queued TERM_FENCE empty heartbeat after equal-length conflicting durable suffix rollback", () => {
+    const monitor = new RaftInvariantMonitor();
+    const links = new LinkDirectory();
+    const link = makeLink("l-n1-n2", "n1", "n2", 1);
+    links.register("l-n1-n2", "n1", "n2");
+
+    const n2 = new RaftNodeComponent({
+      id: "n2",
+      clusterId: "c1",
+      branchId: "trunk",
+      clusterNodeIds: ["n1", "n2", "n3"],
+      links,
+      storageMode: "DURABLE_ATOMIC_FSYNC",
+      readConsistency: "READ_AS_LOG_ENTRY",
+      heartbeatIntervalMs: 100,
+      electionTimeoutMinMs: 5000,
+      electionTimeoutMaxMs: 6000,
+      diskFlushLatencyMs: 20,
+      invariantMonitor: monitor
+    });
+
+    const oldTerm1Entry = {
+      index: 1,
+      term: 1,
+      entryKind: "WRITE" as const,
+      requestId: "r-old",
+      key: "k1",
+      value: "old",
+      commandDigest: computeRaftCommandDigest("WRITE", "k1", "old")
+    };
+    const newTerm2Entry = {
+      index: 1,
+      term: 2,
+      entryKind: "WRITE" as const,
+      requestId: "r-new",
+      key: "k1",
+      value: "new",
+      commandDigest: computeRaftCommandDigest("WRITE", "k1", "new")
+    };
+    const ae0: AppendEntriesRequest = {
+      kind: "RAFT_APPEND_ENTRIES",
+      rpcId: "ae-0",
+      rpcSeq: 1,
+      clusterId: "c1",
+      senderId: "n1",
+      targetId: "n2",
+      term: 1,
+      leaderId: "n1",
+      prevLogIndex: 0,
+      prevLogTerm: 0,
+      entries: [oldTerm1Entry],
+      leaderCommit: 0,
+      leaderTenureGen: 1
+    };
+    const ae1: AppendEntriesRequest = {
+      kind: "RAFT_APPEND_ENTRIES",
+      rpcId: "ae-1",
+      rpcSeq: 2,
+      clusterId: "c1",
+      senderId: "n1",
+      targetId: "n2",
+      term: 2,
+      leaderId: "n1",
+      prevLogIndex: 0,
+      prevLogTerm: 0,
+      entries: [newTerm2Entry],
+      leaderCommit: 0,
+      leaderTenureGen: 2
+    };
+    // Empty heartbeat matching volatileLog [t2] (length 1 === durableLog.length) while ae1 is flushing
+    const ae2: AppendEntriesRequest = {
+      kind: "RAFT_APPEND_ENTRIES",
+      rpcId: "ae-2",
+      rpcSeq: 3,
+      clusterId: "c1",
+      senderId: "n1",
+      targetId: "n2",
+      term: 2,
+      leaderId: "n1",
+      prevLogIndex: 1,
+      prevLogTerm: 2,
+      entries: [],
+      leaderCommit: 1,
+      leaderTenureGen: 2
+    };
+
+    const inj = new RpcInjectorComponent(links, [
+      {
+        atMs: 5,
+        envelope: {
+          messageId: "m0",
+          kind: "RAFT_APPEND_ENTRIES",
+          requestId: "ae-0",
+          operation: "WRITE",
+          sourceNodeId: "n1",
+          targetNodeId: "n2",
+          replyToNodeId: "n1",
+          correlationTag: "ae-0",
+          causalParentEventId: null,
+          protocolPayload: ae0 as unknown as Record<string, unknown>
+        }
+      },
+      {
+        atMs: 40,
+        envelope: {
+          messageId: "m1",
+          kind: "RAFT_APPEND_ENTRIES",
+          requestId: "ae-1",
+          operation: "WRITE",
+          sourceNodeId: "n1",
+          targetNodeId: "n2",
+          replyToNodeId: "n1",
+          correlationTag: "ae-1",
+          causalParentEventId: null,
+          protocolPayload: ae1 as unknown as Record<string, unknown>
+        }
+      },
+      {
+        atMs: 45,
+        envelope: {
+          messageId: "m2",
+          kind: "RAFT_APPEND_ENTRIES",
+          requestId: "ae-2",
+          operation: "WRITE",
+          sourceNodeId: "n1",
+          targetNodeId: "n2",
+          replyToNodeId: "n1",
+          correlationTag: "ae-2",
+          causalParentEventId: null,
+          protocolPayload: ae2 as unknown as Record<string, unknown>
+        }
+      }
+    ]);
+
+    const faults: ScheduledFault[] = [
+      { id: "disk-fail", atTimeMs: 50, type: "DISK_FAILURE", targetId: "n2", mode: "FAIL_WRITES", durationMs: 15 }
+    ];
+
+    const engine = new SimulationEngine({
+      engineVersion: PARADOX_CORE_VERSION,
+      experimentSchemaVersion: "1.3.0",
+      masterSeed: "d01b-seed",
+      termination: { maxVirtualTimeUs: msToUs(140) }
+    });
+    engine.registerComponent(n2);
+    engine.registerComponent(inj);
+    engine.registerComponent(link);
+    engine.registerSystemComponent(monitor);
+    engine.registerSystemComponent(new FaultSchedulerComponent(faults));
+    engine.initialize();
+    expect(engine.runToCompletion().status).toBe("COMPLETED_BY_CONDITION");
+
+    expect(n2.getDurableLog()).toHaveLength(1);
+    expect(n2.getDurableLog()[0]?.term).toBe(1);
+    expect(n2.getDurableLog()[0]?.value).toBe("old");
+    expect(n2.getDurableTerm()).toBe(2);
+    expect(n2.getCommitIndex()).toBe(0);
+
+    const ae2Reply = inj.replies.find((r) => r.correlationTag === "ae-2");
+    expect(ae2Reply).toBeDefined();
+    const payload = ae2Reply!.protocolPayload as {
+      success: boolean;
+      matchIndex: number;
+      conflictTerm?: number;
+      conflictIndex?: number;
+    };
+    expect(payload.success).toBe(false);
+    expect(payload.conflictTerm).toBe(1);
+    expect(payload.conflictIndex).toBe(1);
+  });
+
+  it("D-01c: follower must reject queued TERM_FENCE non-empty AppendEntries with prevLogIndex=0 after equal-length conflict rollback", () => {
+    const monitor = new RaftInvariantMonitor();
+    const links = new LinkDirectory();
+    const link = makeLink("l-n1-n2", "n1", "n2", 1);
+    links.register("l-n1-n2", "n1", "n2");
+
+    const n2 = new RaftNodeComponent({
+      id: "n2",
+      clusterId: "c1",
+      branchId: "trunk",
+      clusterNodeIds: ["n1", "n2", "n3"],
+      links,
+      storageMode: "DURABLE_ATOMIC_FSYNC",
+      readConsistency: "READ_AS_LOG_ENTRY",
+      heartbeatIntervalMs: 100,
+      electionTimeoutMinMs: 5000,
+      electionTimeoutMaxMs: 6000,
+      diskFlushLatencyMs: 20,
+      invariantMonitor: monitor
+    });
+
+    const oldTerm1Entry = {
+      index: 1,
+      term: 1,
+      entryKind: "WRITE" as const,
+      requestId: "r-old",
+      key: "k1",
+      value: "old",
+      commandDigest: computeRaftCommandDigest("WRITE", "k1", "old")
+    };
+    const newTerm2Entry = {
+      index: 1,
+      term: 2,
+      entryKind: "WRITE" as const,
+      requestId: "r-new",
+      key: "k1",
+      value: "new",
+      commandDigest: computeRaftCommandDigest("WRITE", "k1", "new")
+    };
+    const ae0: AppendEntriesRequest = {
+      kind: "RAFT_APPEND_ENTRIES",
+      rpcId: "ae-0",
+      rpcSeq: 1,
+      clusterId: "c1",
+      senderId: "n1",
+      targetId: "n2",
+      term: 1,
+      leaderId: "n1",
+      prevLogIndex: 0,
+      prevLogTerm: 0,
+      entries: [oldTerm1Entry],
+      leaderCommit: 0,
+      leaderTenureGen: 1
+    };
+    const ae1: AppendEntriesRequest = {
+      kind: "RAFT_APPEND_ENTRIES",
+      rpcId: "ae-1",
+      rpcSeq: 2,
+      clusterId: "c1",
+      senderId: "n1",
+      targetId: "n2",
+      term: 2,
+      leaderId: "n1",
+      prevLogIndex: 0,
+      prevLogTerm: 0,
+      entries: [newTerm2Entry],
+      leaderCommit: 0,
+      leaderTenureGen: 2
+    };
+    // Duplicate non-empty AppendEntries anchored at prevLogIndex=0 matching speculative volatileLog [t2]
+    const ae2: AppendEntriesRequest = {
+      kind: "RAFT_APPEND_ENTRIES",
+      rpcId: "ae-2",
+      rpcSeq: 3,
+      clusterId: "c1",
+      senderId: "n1",
+      targetId: "n2",
+      term: 2,
+      leaderId: "n1",
+      prevLogIndex: 0,
+      prevLogTerm: 0,
+      entries: [newTerm2Entry],
+      leaderCommit: 1,
+      leaderTenureGen: 2
+    };
+
+    const inj = new RpcInjectorComponent(links, [
+      {
+        atMs: 5,
+        envelope: {
+          messageId: "m0",
+          kind: "RAFT_APPEND_ENTRIES",
+          requestId: "ae-0",
+          operation: "WRITE",
+          sourceNodeId: "n1",
+          targetNodeId: "n2",
+          replyToNodeId: "n1",
+          correlationTag: "ae-0",
+          causalParentEventId: null,
+          protocolPayload: ae0 as unknown as Record<string, unknown>
+        }
+      },
+      {
+        atMs: 40,
+        envelope: {
+          messageId: "m1",
+          kind: "RAFT_APPEND_ENTRIES",
+          requestId: "ae-1",
+          operation: "WRITE",
+          sourceNodeId: "n1",
+          targetNodeId: "n2",
+          replyToNodeId: "n1",
+          correlationTag: "ae-1",
+          causalParentEventId: null,
+          protocolPayload: ae1 as unknown as Record<string, unknown>
+        }
+      },
+      {
+        atMs: 45,
+        envelope: {
+          messageId: "m2",
+          kind: "RAFT_APPEND_ENTRIES",
+          requestId: "ae-2",
+          operation: "WRITE",
+          sourceNodeId: "n1",
+          targetNodeId: "n2",
+          replyToNodeId: "n1",
+          correlationTag: "ae-2",
+          causalParentEventId: null,
+          protocolPayload: ae2 as unknown as Record<string, unknown>
+        }
+      }
+    ]);
+
+    const faults: ScheduledFault[] = [
+      { id: "disk-fail", atTimeMs: 50, type: "DISK_FAILURE", targetId: "n2", mode: "FAIL_WRITES", durationMs: 15 }
+    ];
+
+    const engine = new SimulationEngine({
+      engineVersion: PARADOX_CORE_VERSION,
+      experimentSchemaVersion: "1.3.0",
+      masterSeed: "d01c-seed",
+      termination: { maxVirtualTimeUs: msToUs(140) }
+    });
+    engine.registerComponent(n2);
+    engine.registerComponent(inj);
+    engine.registerComponent(link);
+    engine.registerSystemComponent(monitor);
+    engine.registerSystemComponent(new FaultSchedulerComponent(faults));
+    engine.initialize();
+    expect(engine.runToCompletion().status).toBe("COMPLETED_BY_CONDITION");
+
+    expect(n2.getDurableLog()).toHaveLength(1);
+    expect(n2.getDurableLog()[0]?.term).toBe(1);
+    expect(n2.getDurableTerm()).toBe(2);
+    expect(n2.getCommitIndex()).toBe(0);
+
+    const ae2Reply = inj.replies.find((r) => r.correlationTag === "ae-2");
+    expect(ae2Reply).toBeDefined();
+    const payload = ae2Reply!.protocolPayload as {
+      success: boolean;
+      matchIndex: number;
+      conflictTerm?: number;
+      conflictIndex?: number;
+    };
+    expect(payload.success).toBe(false);
+    expect(payload.conflictTerm).toBe(1);
+    expect(payload.conflictIndex).toBe(1);
+  });
+
+  it("D-01d: preserves higher-term durable TERM_FENCE when rejecting queued ACK after prior LOG_APPEND disk failure", () => {
+    const monitor = new RaftInvariantMonitor();
+    const links = new LinkDirectory();
+    const link = makeLink("l-n1-n2", "n1", "n2", 1);
+    links.register("l-n1-n2", "n1", "n2");
+
+    const n2 = new RaftNodeComponent({
+      id: "n2",
+      clusterId: "c1",
+      branchId: "trunk",
+      clusterNodeIds: ["n1", "n2", "n3"],
+      links,
+      storageMode: "DURABLE_ATOMIC_FSYNC",
+      readConsistency: "READ_AS_LOG_ENTRY",
+      heartbeatIntervalMs: 100,
+      electionTimeoutMinMs: 5000,
+      electionTimeoutMaxMs: 6000,
+      diskFlushLatencyMs: 20,
+      invariantMonitor: monitor
+    });
+
+    const entry1 = {
+      index: 1,
+      term: 1,
+      entryKind: "WRITE" as const,
+      requestId: "r1",
+      key: "k1",
+      value: "v1",
+      commandDigest: computeRaftCommandDigest("WRITE", "k1", "v1")
+    };
+    const ae1: AppendEntriesRequest = {
+      kind: "RAFT_APPEND_ENTRIES",
+      rpcId: "ae-1",
+      rpcSeq: 1,
+      clusterId: "c1",
+      senderId: "n1",
+      targetId: "n2",
+      term: 1,
+      leaderId: "n1",
+      prevLogIndex: 0,
+      prevLogTerm: 0,
+      entries: [entry1],
+      leaderCommit: 0,
+      leaderTenureGen: 1
+    };
+    const ae2: AppendEntriesRequest = {
+      kind: "RAFT_APPEND_ENTRIES",
+      rpcId: "ae-2",
+      rpcSeq: 2,
+      clusterId: "c1",
+      senderId: "n1",
+      targetId: "n2",
+      term: 2,
+      leaderId: "n1",
+      prevLogIndex: 1,
+      prevLogTerm: 1,
+      entries: [],
+      leaderCommit: 0,
+      leaderTenureGen: 2
+    };
+
+    const inj = new RpcInjectorComponent(links, [
+      {
+        atMs: 5,
+        envelope: {
+          messageId: "m1",
+          kind: "RAFT_APPEND_ENTRIES",
+          requestId: "ae-1",
+          operation: "WRITE",
+          sourceNodeId: "n1",
+          targetNodeId: "n2",
+          replyToNodeId: "n1",
+          correlationTag: "ae-1",
+          causalParentEventId: null,
+          protocolPayload: ae1 as unknown as Record<string, unknown>
+        }
+      },
+      {
+        atMs: 10,
+        envelope: {
+          messageId: "m2",
+          kind: "RAFT_APPEND_ENTRIES",
+          requestId: "ae-2",
+          operation: "WRITE",
+          sourceNodeId: "n1",
+          targetNodeId: "n2",
+          replyToNodeId: "n1",
+          correlationTag: "ae-2",
+          causalParentEventId: null,
+          protocolPayload: ae2 as unknown as Record<string, unknown>
+        }
+      }
+    ]);
+
+    const faults: ScheduledFault[] = [
+      { id: "disk-fail", atTimeMs: 15, type: "DISK_FAILURE", targetId: "n2", mode: "FAIL_WRITES", durationMs: 15 }
+    ];
+
+    const engine = new SimulationEngine({
+      engineVersion: PARADOX_CORE_VERSION,
+      experimentSchemaVersion: "1.3.0",
+      masterSeed: "d01d-seed",
+      termination: { maxVirtualTimeUs: msToUs(140) }
+    });
+    engine.registerComponent(n2);
+    engine.registerComponent(inj);
+    engine.registerComponent(link);
+    engine.registerSystemComponent(monitor);
+    engine.registerSystemComponent(new FaultSchedulerComponent(faults));
+    engine.initialize();
+    expect(engine.runToCompletion().status).toBe("COMPLETED_BY_CONDITION");
+
+    expect(n2.getDurableLog()).toHaveLength(0);
+    expect(n2.getDurableTerm()).toBe(2);
+    const ae2Reply = inj.replies.find((r) => r.correlationTag === "ae-2");
+    expect(ae2Reply).toBeDefined();
+    const payload = ae2Reply!.protocolPayload as { term: number; success: boolean; matchIndex: number };
+    expect(payload.term).toBe(2);
+    expect(payload.success).toBe(false);
+    expect(payload.matchIndex).toBe(0);
+  });
+
   it("D-12d: leader retries election NOOP after transient DISK_FAILURE and commits prior-term entries", () => {
     const monitor = new RaftInvariantMonitor();
     const links = new LinkDirectory();
