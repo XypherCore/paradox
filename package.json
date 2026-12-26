@@ -21,7 +21,9 @@
     "verify:dist": "node scripts/verify-dist.mjs",
     "verify:parity": "node scripts/verify-cross-runtime-parity.mjs",
     "verify:examples": "node scripts/verify-examples.mjs",
-    "benchmark:v060": "node scripts/benchmark-v060.mjs"
+    "benchmark:v060": "node scripts/benchmark-v060.mjs",
+    "validation:audit-deps": "node validation/audit-deps.test.mjs && node validation/audit-deps.mjs",
+    "validation:p1": "node validation/run-p71.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
