@@ -246,7 +246,8 @@ export class TraceStore implements TraceRecorder {
       !Number.isSafeInteger(anchor.evictedCount) ||
       anchor.evictedCount < 0 ||
       typeof anchor.traceTruncated !== "boolean" ||
-      typeof anchor.tracePrefixDigest !== "string"
+      typeof anchor.tracePrefixDigest !== "string" ||
+      !/^[0-9a-f]{64}$/.test(anchor.tracePrefixDigest)
     ) {
       throw new ParadoxError("INVALID_STATE", "Invalid TraceAnchor payload");
     }
@@ -326,10 +327,16 @@ export class TraceStore implements TraceRecorder {
       this.mixW1 = (snapMixWords[1] ?? 0) >>> 0;
       this.mixW2 = (snapMixWords[2] ?? 0) >>> 0;
       this.mixW3 = (snapMixWords[3] ?? 0) >>> 0;
-    } else if (typeof snap.tracePrefixDigest === "string" && /^[0-9a-f]{64}$/.test(snap.tracePrefixDigest)) {
+    } else if (typeof snap.tracePrefixDigest === "string") {
+      if (!/^[0-9a-f]{64}$/.test(snap.tracePrefixDigest)) {
+        throw new ParadoxError("INVALID_STATE", "Invalid tracePrefixDigest in TraceStore snapshot");
+      }
       this.inheritedPrefixDigest = snap.tracePrefixDigest;
+      this.hasRestoredAnchor = true;
+      this.hasMixedSinceRestore = false;
     }
 
+    const seenSeqs = new Set<number>();
     for (const rawEv of snap.events as readonly unknown[]) {
       if (!rawEv || typeof rawEv !== "object" || Array.isArray(rawEv)) {
         throw new ParadoxError("INVALID_STATE", "Invalid TraceEvent entry in snapshot");
@@ -339,6 +346,9 @@ export class TraceStore implements TraceRecorder {
         typeof ev.traceId !== "string" ||
         !Number.isSafeInteger(ev.traceSeq) ||
         ev.traceSeq < 1 ||
+        ev.traceSeq >= this.nextTraceSeq ||
+        ev.traceId !== `tr-${String(ev.traceSeq)}` ||
+        seenSeqs.has(ev.traceSeq) ||
         typeof ev.eventId !== "string" ||
         !Number.isSafeInteger(ev.virtualTimeUs) ||
         ev.virtualTimeUs < 0 ||
@@ -347,6 +357,7 @@ export class TraceStore implements TraceRecorder {
       ) {
         throw new ParadoxError("INVALID_STATE", `Malformed TraceEvent in snapshot: ${String(ev.traceId)}`);
       }
+      seenSeqs.add(ev.traceSeq);
       if (this.size >= this.maxTraceEvents) {
         if (this.overflowPolicy === "HALT_ON_LIMIT") {
           throw new ParadoxError(

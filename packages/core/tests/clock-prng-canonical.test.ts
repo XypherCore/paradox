@@ -174,4 +174,41 @@ describe("@paradox/core clock, PRNG & canonical hashing", () => {
     }
     expect(jsonChunks.digestHex()).toBe(sha256Hex(serialized));
   });
+
+  it("encodes unpaired UTF-16 surrogates as standard U+FFFD (EF BF BD) across chunk boundaries (D-14c)", () => {
+    const fffdSha = sha256Hex("\uFFFD");
+    const fffdBytesHash = new IncrementalSha256()
+      .updateBytes(new Uint8Array([0xef, 0xbf, 0xbd]))
+      .digestHex();
+    expect(fffdSha).toBe(fffdBytesHash);
+    expect(sha256Hex("\uD800")).toBe(fffdBytesHash);
+    expect(sha256Hex("\uDC00")).toBe(fffdBytesHash);
+    expect(sha256Hex("\uDBFF")).toBe(fffdBytesHash);
+    expect(sha256Hex("\uDFFF")).toBe(fffdBytesHash);
+
+    // Lone high followed by ASCII, lone high followed by lone high, and reversed pair
+    expect(sha256Hex("\uD800a")).toBe(sha256Hex("\uFFFDa"));
+    expect(sha256Hex("\uD800\uD800")).toBe(sha256Hex("\uFFFD\uFFFD"));
+    expect(sha256Hex("\uDC00\uD800")).toBe(sha256Hex("\uFFFD\uFFFD"));
+
+    // Split across empty string, empty Uint8Array, non-low continuation, and updateBytes boundary
+    const splitPair = new IncrementalSha256()
+      .updateUtf8("\uD83D")
+      .updateUtf8("")
+      .updateBytes(new Uint8Array(0));
+    expect(splitPair.digestHex()).toBe(fffdBytesHash); // non-destructive preview flushes copy only
+    splitPair.updateUtf8("\uDE00");
+    expect(splitPair.digestHex()).toBe(sha256Hex("😀"));
+
+    const splitHighThenByte = new IncrementalSha256()
+      .updateUtf8("\uD83D")
+      .updateBytes(new Uint8Array([0x61])); // 'a'
+    expect(splitHighThenByte.digestHex()).toBe(sha256Hex("\uFFFDa"));
+
+    const splitHighThenHighThenLow = new IncrementalSha256()
+      .updateUtf8("\uD83D")
+      .updateUtf8("\uD83D")
+      .updateUtf8("\uDE00");
+    expect(splitHighThenHighThenLow.digestHex()).toBe(sha256Hex("\uFFFD😀"));
+  });
 });

@@ -227,17 +227,17 @@ export class IncrementalSha256 {
 
   private flushPendingSurrogate(): void {
     if (this.pendingHighSurrogate !== null) {
-      const high = this.pendingHighSurrogate;
       this.pendingHighSurrogate = null;
-      this.emitCodePointUtf8(high);
+      // Standard RFC 3629 / WHATWG UTF-8 encodes unpaired UTF-16 surrogates as U+FFFD (EF BF BD).
+      this.emitCodePointUtf8(0xfffd);
     }
   }
 
   public updateBytes(bytes: Uint8Array): this {
-    this.flushPendingSurrogate();
     if (bytes.length === 0) {
       return this;
     }
+    this.flushPendingSurrogate();
     let pos = 0;
     this.totalBytes += bytes.length;
     if (this.blockOffset > 0 && this.blockOffset + bytes.length >= 64) {
@@ -272,7 +272,7 @@ export class IncrementalSha256 {
         this.emitCodePointUtf8(cp);
         i = 1;
       } else {
-        this.emitCodePointUtf8(high);
+        this.emitCodePointUtf8(0xfffd);
       }
     }
 
@@ -291,11 +291,15 @@ export class IncrementalSha256 {
             i += 1;
             continue;
           }
-          this.emitCodePointUtf8(code);
+          this.emitCodePointUtf8(0xfffd);
           continue;
         }
         // Hold trailing high surrogate so chunked surrogate pairs match unchunked UTF-8 bytes identically.
         this.pendingHighSurrogate = code;
+        continue;
+      }
+      if (code >= 0xdc00 && code <= 0xdfff) {
+        this.emitCodePointUtf8(0xfffd);
         continue;
       }
       this.emitCodePointUtf8(code);
