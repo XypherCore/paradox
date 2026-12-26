@@ -90,3 +90,36 @@ Captured `2026-12-26` after clean `pnpm build` on unmodified `v0.6.1` (`release/
 7. Lazy CLI subcommand & `@paradox/sdk/labs` dynamic imports in `packages/cli/src/cli.ts`.
 8. Bounded metrics and batch result retention checks.
 9. Studio client chunk review (bring `paradox-protocols` cleanly below `320,000 B` SI if achievable without weakening code clarity or CSP).
+
+---
+
+## 5. `P7.4` Empirical Before vs. After Results (`release/v0.7.0` vs. Fresh `v0.6.1` Baseline `f1b0d2a`)
+
+**Implemented Optimizations (no weakened snapshot validation, trace integrity, branch ownership, or digest conflation):**
+1. **Single-pass validated `deepCloneJson()`** ([`packages/core/src/canonical.ts`](../packages/core/src/canonical.ts)): replaced recursive `O(depth * N)` `assertSafeJsonStructure()` re-validation with single-pass `cloneValidatedJson()`, and removed duplicate `assertSafeJsonStructure()` calls before `deepCloneJson()`.
+2. **Zero-clone, revision-cached `TraceStore` digest** ([`packages/trace/src/trace-store.ts`](../packages/trace/src/trace-store.ts), [`digest.ts`](../packages/trace/src/digest.ts)): `computeTraceDigest()` computes and caches SHA-256 strictly against internal mutation `revision` without deep-cloning the full event buffer (never conflated with `canonicalStateHash` or `snapshotDigest`).
+3. **Safe lazy trace-lineage sealing (`M-03`) & direct un-forked digest** ([`packages/sdk/src/session.ts`](../packages/sdk/src/session.ts)): `#syncBranchProgressSafe()` marks `#branchSyncDirty = true` instead of eagerly sealing `TraceLineageStore` on every `step()`/`runToCompletion()`; `#ensureBranchSynced()` seals lazily on checkpoint, fork, branch list/switch, comparison, or bundle export; `#computeActiveTraceDigest()` uses `computeTraceDigest(sim.trace)` when no segments exist; removed double-clone inside `getMetrics()`.
+4. **Zero-import CLI fast path & lazy subcommand imports (`M-04`)** ([`packages/cli/src/cli.ts`](../packages/cli/src/cli.ts), [`version-meta.ts`](../packages/cli/src/version-meta.ts), [`exit-codes-core.ts`](../packages/cli/src/exit-codes-core.ts)): dynamically imports all 6 command modules and `exit-codes.js` (on error only), preventing `@paradox/sdk` + `zod` load on `--version`/`--help` (parity locked by `v070-p74-version-meta.test.ts`).
+5. **Studio chunk split (`M-06`)** ([`packages/studio/vite.config.ts`](../packages/studio/vite.config.ts)): split `schema`/`branching` into `paradox-branching`, cutting `paradox-protocols` well below `320 kB` SI.
+
+### 5.1 Target Scorecard (`v0.6.1` -> `v0.7.0` `P7.4`)
+| Metric | Target | Stretch | Fresh `v0.6.1` (`f1b0d2a`) | `v0.7.0` `P7.4` | Delta / Status |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Core `100k+` SDK E2E Overhead** (`157,675` ev) | `< 15%` | `< 5%` | `+43.84%` (`3,300.81 ms`) | **`-4.70%`** (`1,964.61 ms`) | **Beats stretch** (`-40.5%` wall time) |
+| **Repl `100k+` SDK E2E Overhead** (`157,058` ev) | `< 15%` | `< 5%` | `+38.15%` (`3,867.76 ms`) | **`-0.56%`** (`2,405.78 ms`) | **Beats stretch** (`-37.8%` wall time) |
+| **Resil `100k+` SDK E2E Overhead** (`112,325` ev) | `< 15%` | `< 5%` | `+59.83%` (`3,170.15 ms`) | **`-3.87%`** (`1,731.39 ms`) | **Beats stretch** (`-45.4%` wall time) |
+| **Cons `100k+` SDK E2E Overhead** (`107,756` ev) | `< 15%` | `< 5%` | `+37.96%` (`8,198.19 ms`) | **`+1.65%`** (`5,673.42 ms`) | **Beats stretch** (`-30.8%` wall time) |
+| **Bundled CLI `--version --json`** (`5` runs) | `< 80 ms` | — | `163.93 ms` median | **`58.01 ms`** median (`57.27–58.78`) | **Met** (`-64.6%`) |
+| **Workspace CLI `--version --json`** (`5` runs) | — | — | `222.08 ms` median | **`58.89 ms`** median (`58.12–60.10`) | `-73.5%` |
+| **Bundled CLI `labs run lab-01`** (`3` runs) | — | — | `396.61 ms` median | **`295.45 ms`** median (`293.25–299.07`) | `-25.5%` |
+| **32-Run Consensus Batch Peak RSS / OS `maxRSS`** | `< 512 MiB` | — | `221.11 / 221.41 MiB` (`2,232.66 ms`) | **`156.72 / 156.87 MiB`** (`1,159.13 ms`) | **Met** (`-29.1%` RSS, `-48.1%` time) |
+| **Largest Studio Client JS Chunk** | `< 320 kB` SI | `< 315 KiB` | `paradox-protocols` `322,824 B` | **`index` `312,043 B`** (`312.04 kB` SI / `304.73 KiB`) | **Met** (`paradox-protocols` `194,175 B`, `paradox-branching` `131,236 B`) |
+| **Lab 29 `BranchComparisonSession`** (`8 ms` slices) | Improved | `<= 8 ms` | `5` slices, med `8.14 ms`, max `8.30 ms`, total `34.09 ms` | **`4` slices, med `8.10 ms`, max `8.27 ms`, total `32.43 ms`** | Improved (`initMs` `15.76 -> 13.34 ms`) |
+
+### 5.2 Transparent Deferred-Work & Trade-off Disclosure
+- **Core `100k+` Immediate vs. Deferred (`157,675` ev, separate probe):** `immediateRunMs = 2,121.02 ms`, `deferredCaptureCheckpointMs = 1,005.13 ms` (executes lazy `TraceLineageStore.sealSegmentFromStore()`), `deferredExportBundleMs = 186.81 ms` (`32,148,386 B`), `combinedRunPlusCheckpointMs = 3,126.15 ms` (still faster than `v0.6.1` eager `runToCompletion()` alone at `3,300.81 ms`).
+- **Moved Sealing Cost on Export & Compare:** Because lazy sealing defers segment creation until first explicit branch/export/compare call:
+  - `bundleExportSerializeMs` increased slightly (`lab-01`: `52.87 -> 80.58 ms`, `lab-19`: `35.81 -> 57.32 ms`, `lab-29`: `16.93 -> 18.25 ms`), while `bundleValidateParseMs` (`110.43 -> 91.88 ms`) and `bundleSessionLoadMs` (`287.89 -> 227.01 ms`, `-21.1%`) improved significantly thanks to single-pass `deepCloneJson()`.
+  - `scaled1000ReqSdkCompareAsyncMs` moved from `324.79 ms` -> `477.25 ms` because the first `compareBranchesAsync()` absorbed the deferred 1,000-request trace-segment seal that `v0.6.1` previously paid during `runToCompletion()`.
+- **Core `100k+` Direct Breakdown (`157,675` ev):** `directSimMs = 1,180.80 ms`, `directTraceDigestMs = 832.28 ms` (down from `1,017.80 ms`), `sdkStepBatchLoopMs = 1,130.70 ms` (`-4.24%`), `branchSyncSealSegmentMs = 982.07 ms` (only paid when explicitly syncing segments), fine-slice async (`794` slices) `1,997.96 ms` vs sync `2,001.49 ms` (`-0.18%`).
+- **Note on `batch32` `batchDigest`:** Changed from `ca748b...` (`v0.6.1`) to `e7f150c47a8e7188579eec6ffb072b149b2140fb1bce42bcb96ec4274cb2f649` (`v0.7.0`) due to expected version bump + `D-14c` / `D-15` / `D-11` metric schema updates (`serializedReportBytes` `155,008 -> 157,607 B`).
