@@ -146,11 +146,15 @@ describe("@paradox/protocols Raft consensus contract & 5-safety invariant harnes
       { kind: "LEADERSHIP_ACQUIRED", clusterId: "c1", branchId: "trunk", leaderId: "s1", term: 1, log: [e1], voterIds: ["s1", "s2"], quorumSize: 2, timestampUs: tUs(60), eventSeq: 7 },
       { kind: "ENTRY_COMMITTED", clusterId: "c1", branchId: "trunk", nodeId: "s1", index: 1, entryTerm: 1, commitTerm: 1, commandDigest: e1.commandDigest, matchedNodeIds: ["s1", "s2"], quorumSize: 2, timestampUs: tUs(70), eventSeq: 8 },
 
-      // Term 2: s1 appends e2 (index 2, term 2) on s1 only before s5 wins Term 3 PRIOR to e2 commit (Figure 8)
+      // Term 2: s1 durably votes for self, appends e2 (index 2, term 2) on s1 only before s5 wins Term 3 PRIOR to e2 commit (Figure 8)
+      { kind: "PERSISTENCE_STARTED", clusterId: "c1", branchId: "trunk", nodeId: "s1", persistId: "p-vote-2", persistKind: "VOTE", term: 2, crashGeneration: 1, votedFor: "s1", timestampUs: tUs(90), eventSeq: 9 },
+      { kind: "PERSISTENCE_COMPLETED", clusterId: "c1", branchId: "trunk", nodeId: "s1", persistId: "p-vote-2", success: true, crashGeneration: 1, timestampUs: tUs(91), eventSeq: 9 },
       { kind: "LEADERSHIP_ACQUIRED", clusterId: "c1", branchId: "trunk", leaderId: "s1", term: 2, log: [e1, e2], voterIds: ["s1", "s2"], quorumSize: 2, timestampUs: tUs(100), eventSeq: 9 },
       { kind: "LEADERSHIP_ACQUIRED", clusterId: "c1", branchId: "trunk", leaderId: "s5", term: 3, log: [e1, staleEntry2], voterIds: ["s5", "s2"], quorumSize: 2, timestampUs: tUs(140), eventSeq: 10 },
 
-      // s5 crashes after appending index 3 in term 3 uncommitted; s1 wins Term 4 with e2 and replicates e2 + e3
+      // s5 crashes after appending index 3 in term 3 uncommitted; s1 durably votes for self & wins Term 4 with e2 and replicates e2 + e3
+      { kind: "PERSISTENCE_STARTED", clusterId: "c1", branchId: "trunk", nodeId: "s1", persistId: "p-vote-4", persistKind: "VOTE", term: 4, crashGeneration: 1, votedFor: "s1", timestampUs: tUs(198), eventSeq: 11 },
+      { kind: "PERSISTENCE_COMPLETED", clusterId: "c1", branchId: "trunk", nodeId: "s1", persistId: "p-vote-4", success: true, crashGeneration: 1, timestampUs: tUs(199), eventSeq: 11 },
       { kind: "PERSISTENCE_STARTED", clusterId: "c1", branchId: "trunk", nodeId: "s1", persistId: "p-log-t4", persistKind: "LOG_APPEND", term: 4, crashGeneration: 1, log: [e1, e2, e3, e4], timestampUs: tUs(200), eventSeq: 11 },
       { kind: "PERSISTENCE_COMPLETED", clusterId: "c1", branchId: "trunk", nodeId: "s1", persistId: "p-log-t4", success: true, crashGeneration: 1, timestampUs: tUs(201), eventSeq: 12 },
       { kind: "DURABLE_ACTION_EMITTED", clusterId: "c1", branchId: "trunk", nodeId: "s1", actionKind: "LEADER_SELF_MATCH", term: 4, persistId: "p-log-t4", logIndex: 4, crashGeneration: 1, timestampUs: tUs(201), eventSeq: 13 },
@@ -195,7 +199,7 @@ describe("@paradox/protocols Raft consensus contract & 5-safety invariant harnes
         newCrashGeneration: 2,
         storageMode: "DURABLE_ATOMIC_FSYNC",
         restoredTerm: 4,
-        restoredVotedFor: null,
+        restoredVotedFor: "s1",
         restoredLog: [e1, e2, e3, e4],
         volatileCommitIndex: 0,
         volatileLastApplied: 0,

@@ -38,6 +38,7 @@ export interface BoundedExplorerBounds {
   readonly maxDepth: number;
   readonly maxExploredStates: number;
   readonly stepEpochMs: number;
+  readonly maxEventsPerStep?: number | undefined;
   readonly seed: string | number;
 }
 
@@ -50,6 +51,8 @@ export type ExplorerActionKind =
   | "CRASH_NODE"
   | "RECOVER_NODE"
   | "CLIENT_WRITE"
+  | "CLIENT_READ_LOG"
+  | "CLIENT_READ_STALE"
   | "DISK_FAILURE_NODE"
   | "DISK_RECOVER_NODE";
 
@@ -116,6 +119,8 @@ export interface BoundedExplorationReport {
   readonly unexploredFrontierCount: number;
   readonly epochEventsTruncated: boolean;
   readonly epochEventsTruncatedCount: number;
+  readonly maxEventsPerStep: number;
+  readonly abstractionsDisclosed: readonly string[];
   readonly invariantViolations: readonly RaftInvariantViolation[];
   readonly counterexampleActions: readonly ExplorerActionStep[] | null;
   readonly counterexampleCanonicalHash: string | null;
@@ -176,6 +181,12 @@ class ExplorerClientComponent implements SimulationComponent {
     const key = typeof params.key === "string" ? params.key : "k-exp";
     const value = typeof params.value === "string" ? params.value : `v-${String(this.sentCount + 1)}`;
     const operation = params.operation === "READ" ? "READ" : "WRITE";
+    const readConsistency =
+      params.readConsistency === "STALE_LOCAL_READ"
+        ? "STALE_LOCAL_READ"
+        : params.readConsistency === "READ_AS_LOG_ENTRY"
+          ? "READ_AS_LOG_ENTRY"
+          : undefined;
     if (!targetNodeId) return;
     this.sentCount += 1;
     const requestId = `exp-req-${String(this.sentCount)}`;
@@ -189,6 +200,9 @@ class ExplorerClientComponent implements SimulationComponent {
       replyToNodeId: this.id,
       correlationTag: requestId,
       meta: operation === "WRITE" ? { key, value } : { key },
+      ...(operation === "READ" && readConsistency !== undefined
+        ? { protocolPayload: { readConsistency } }
+        : {}),
       causalParentEventId: ctx.currentEventId
     });
   }
@@ -244,6 +258,7 @@ function normalizeBounds(partial?: Partial<BoundedExplorerBounds>): BoundedExplo
     maxDepth: partial?.maxDepth ?? DEFAULT_EXPLORER_BOUNDS.maxDepth,
     maxExploredStates: partial?.maxExploredStates ?? DEFAULT_EXPLORER_BOUNDS.maxExploredStates,
     stepEpochMs: partial?.stepEpochMs ?? DEFAULT_EXPLORER_BOUNDS.stepEpochMs,
+    ...(partial?.maxEventsPerStep !== undefined ? { maxEventsPerStep: partial.maxEventsPerStep } : {}),
     seed: partial?.seed ?? DEFAULT_EXPLORER_BOUNDS.seed
   };
   if (bounds.nodeIds.length < 3 || bounds.nodeIds.length > 5 || bounds.nodeIds.length % 2 === 0) {
@@ -441,6 +456,11 @@ function observeHarnessState(harness: ClusterExplorerHarness): ExplorerProtocolO
       readonly outboundRpcs?: readonly { readonly kind: string; readonly targetPeerId: string; readonly term: number; readonly expectedMatchEnd: number }[];
       readonly nextIndex?: ReadonlyArray<readonly [string, number]>;
       readonly matchIndex?: ReadonlyArray<readonly [string, number]>;
+      readonly kv?: ReadonlyArray<readonly [string, { readonly value?: string; readonly versionIndex?: number }]>;
+      readonly pendingClientOps?: readonly { readonly logIndex: number; readonly requestId: string }[];
+      readonly votersGrantedThisElection?: readonly string[];
+      readonly localClock?: { readonly offsetMs?: number; readonly driftPpm?: number };
+      readonly diskModel?: { readonly slowActive?: boolean };
     };
     const durableVotedFor = node.getDurableVotedFor() ?? "";
     const volatileVotedFor = node.getVotedFor() ?? "";
@@ -451,22 +471,67 @@ function observeHarnessState(harness: ClusterExplorerHarness): ExplorerProtocolO
       .sort()
       .join(",");
     const idxSig = `n[${(nodeSnap.nextIndex ?? []).map(([p, v]) => `${p}=${String(v)}`).sort().join(",")}]m[${(nodeSnap.matchIndex ?? []).map(([p, v]) => `${p}=${String(v)}`).sort().join(",")}]`;
+    const kvSig = (nodeSnap.kv ?? [])
+      .map(([k, v]) => `${k}=${String(v.value ?? "")}@${String(v.versionIndex ?? 0)}`)
+      .sort()
+      .join(",");
+    const pendingOpsSig = (nodeSnap.pendingClientOps ?? [])
+      .map((o) => `${String(o.logIndex)}:${o.requestId}`)
+      .sort()
+      .join(",");
+    const votesSig = [...(nodeSnap.votersGrantedThisElection ?? [])].sort().join(",");
+    const clockOffset = nodeSnap.localClock?.offsetMs ?? 0;
+    const clockDrift = nodeSnap.localClock?.driftPpm ?? 0;
+    const diskSlow = tel.extra?.diskSlowActive === true || nodeSnap.diskModel?.slowActive === true ? "S" : "N";
     sigParts.push(
-      `${node.id}:${tel.availability}:${role}:vt${String(term)}:dt${String(durableTerm)}:vv${volatileVotedFor}:dv${durableVotedFor}:${String(commitIdx)}:${String(lastApplied)}:${diskMode}:[${logSig}]:(${persistSig}):(${rpcSig}):${idxSig}`
+      `${node.id}:${tel.availability}:${role}:vt${String(term)}:dt${String(durableTerm)}:vv${volatileVotedFor}:dv${durableVotedFor}:${String(commitIdx)}:${String(lastApplied)}:${diskMode}:${diskSlow}:clk${String(clockOffset)}/${String(clockDrift)}:[${logSig}]:kv[${kvSig}]:ops[${pendingOpsSig}]:vg[${votesSig}]:(${persistSig}):(${rpcSig}):${idxSig}`
     );
   }
 
   const linkSig = harness.peerLinks
     .map((l) => {
       const t = l.getLinkTelemetry();
-      return `${l.id}:${t.forward.connectivity === "CONNECTED" ? "C" : "D"}${t.reverse.connectivity === "CONNECTED" ? "C" : "D"}:${String(t.forward.inFlightCount + t.reverse.inFlightCount)}`;
+      const lSnap = l.snapshot() as {
+        readonly inFlight?: readonly {
+          readonly direction?: string;
+          readonly deliverAtUs?: number;
+          readonly envelope?: {
+            readonly kind?: string;
+            readonly ok?: boolean;
+            readonly protocolPayload?: {
+              readonly term?: number;
+              readonly leaderCommit?: number;
+              readonly entries?: readonly unknown[];
+              readonly voteGranted?: boolean;
+              readonly success?: boolean;
+              readonly matchIndex?: number;
+            };
+          };
+        }[];
+      };
+      const pktSig = (lSnap.inFlight ?? [])
+        .map((p) => {
+          const pp = p.envelope?.protocolPayload;
+          const ek = p.envelope?.kind ?? "?";
+          const dir = p.direction === "REVERSE" ? "R" : "F";
+          const tVal = typeof pp?.term === "number" ? String(pp.term) : "-";
+          const lc = typeof pp?.leaderCommit === "number" ? String(pp.leaderCommit) : "-";
+          const el = Array.isArray(pp?.entries) ? String(pp.entries.length) : "-";
+          const g = typeof pp?.voteGranted === "boolean" ? (pp.voteGranted ? "1" : "0") : typeof pp?.success === "boolean" ? (pp.success ? "1" : "0") : "-";
+          return `${dir}:${ek}@${tVal}/c${lc}/e${el}/g${g}`;
+        })
+        .sort()
+        .join(",");
+      return `${l.id}:${t.forward.connectivity === "CONNECTED" ? "C" : "D"}${t.reverse.connectivity === "CONNECTED" ? "C" : "D"}:${String(t.forward.inFlightCount + t.reverse.inFlightCount)}[${pktSig}]`;
     })
     .join(";");
+
+  const timerSig = `nextTs=${String(harness.engine.peekNextEventTimestampUs() ?? "NONE")}`;
 
   return {
     virtualTimeUs: harness.engine.getVirtualTimeUs(),
     canonicalStateHash: harness.engine.getCanonicalStateHash(),
-    protocolSignature: `${sigParts.join("|")}#${linkSig}`,
+    protocolSignature: `${sigParts.join("|")}#${linkSig}#${timerSig}`,
     maxTerm,
     maxCommitIndex,
     nodes: nodeObs
@@ -617,6 +682,19 @@ function generateCandidateActions(
         value: `v-${String(state.depth + 1)}-${leaderNode.id}`
       }
     });
+    actions.push({
+      kind: "CLIENT_READ_LOG",
+      targetId: leaderNode.id,
+      params: { key: `k${String(Math.max(1, state.clientOpsUsed))}` }
+    });
+    const followerNode = healthyNodes.find((n) => n.id !== leaderNode.id);
+    if (followerNode !== undefined) {
+      actions.push({
+        kind: "CLIENT_READ_STALE",
+        targetId: followerNode.id,
+        params: { key: `k${String(Math.max(1, state.clientOpsUsed))}` }
+      });
+    }
   }
 
   if (state.partitionSwitchesUsed < bounds.maxPartitionSwitches) {
@@ -714,6 +792,30 @@ function enqueueExplorerAction(harness: ClusterExplorerHarness, action: Explorer
         }
       });
       return;
+    case "CLIENT_READ_LOG":
+      submit({
+        kind: "EXPLORER_SEND_CLIENT_OP",
+        targetId: EXPLORER_CLIENT_ID,
+        params: {
+          targetNodeId: action.targetId,
+          operation: "READ",
+          readConsistency: "READ_AS_LOG_ENTRY",
+          key: typeof action.params?.key === "string" ? action.params.key : "k1"
+        }
+      });
+      return;
+    case "CLIENT_READ_STALE":
+      submit({
+        kind: "EXPLORER_SEND_CLIENT_OP",
+        targetId: EXPLORER_CLIENT_ID,
+        params: {
+          targetNodeId: action.targetId,
+          operation: "READ",
+          readConsistency: "STALE_LOCAL_READ",
+          key: typeof action.params?.key === "string" ? action.params.key : "k1"
+        }
+      });
+      return;
     case "DISK_FAILURE_NODE":
       submit({ kind: "DISK_FAILURE", targetId: action.targetId, params: { mode: "FAIL_WRITES" } });
       return;
@@ -732,6 +834,7 @@ export function runBoundedRaftStateExploration(
   options: BoundedExplorationOptions = {}
 ): BoundedExplorationReport {
   const bounds = normalizeBounds(options.bounds);
+  const maxEventsPerStep = bounds.maxEventsPerStep ?? 80;
   const strategy: ExplorerSearchStrategy = options.strategy ?? "BFS";
   const harness = createClusterExplorerHarness(bounds, options);
 
@@ -795,7 +898,7 @@ export function runBoundedRaftStateExploration(
 
       harness.engine.restore(current.snapshot);
       enqueueExplorerAction(harness, action);
-      const stepRes = advanceHarnessEpoch(harness.engine, epochUs);
+      const stepRes = advanceHarnessEpoch(harness.engine, epochUs, maxEventsPerStep);
       totalEngineEventsExecuted += stepRes.processed;
       if (stepRes.truncated) {
         epochEventsTruncatedCount += 1;
@@ -843,7 +946,9 @@ export function runBoundedRaftStateExploration(
           frontier.push({
             snapshot: nextSnapshot,
             depth: nextDepth,
-            clientOpsUsed: current.clientOpsUsed + (action.kind === "CLIENT_WRITE" ? 1 : 0),
+            clientOpsUsed:
+              current.clientOpsUsed +
+              (action.kind === "CLIENT_WRITE" || action.kind === "CLIENT_READ_LOG" ? 1 : 0),
             crashEventsUsed: current.crashEventsUsed + (action.kind === "CRASH_NODE" ? 1 : 0),
             partitionSwitchesUsed:
               current.partitionSwitchesUsed +
@@ -888,6 +993,13 @@ export function runBoundedRaftStateExploration(
     unexploredFrontierCount: frontier.length,
     epochEventsTruncated: epochEventsTruncatedCount > 0,
     epochEventsTruncatedCount,
+    maxEventsPerStep,
+    abstractionsDisclosed: [
+      "Finite-horizon BFS/DFS over fixed stepEpochMs chunks and maxEventsPerStep cap (not exhaustive state-space verification)",
+      "Pending timer ordering summarized by next event timestamp only (not full priority-heap serialization inside protocolSignature)",
+      "Fault candidate generation selects representative target node/link per step rather than all combinatorial node/link subsets",
+      "Fixed odd cluster size {3,5} with DURABLE_ATOMIC_FSYNC only (no Byzantine or dynamic membership)"
+    ],
     invariantViolations: violations,
     counterexampleActions,
     counterexampleCanonicalHash,
