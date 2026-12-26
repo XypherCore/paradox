@@ -112,6 +112,7 @@ export interface LatencySummary {
   readonly p99Ms: number | null;
   readonly maxMs: number | null;
   readonly sampleTruncated: boolean;
+  readonly percentilesValid?: boolean | undefined;
 }
 
 export interface ComponentMetricSummary {
@@ -154,6 +155,8 @@ export interface MetricsSnapshot {
   readonly completedLatency: LatencySummary;
   readonly components: Readonly<Record<string, ComponentMetricSummary>>;
   readonly timeSeries: readonly TimeSeriesPoint[];
+  readonly timeSeriesTruncated?: boolean | undefined;
+  readonly timeSeriesDecimatedCount?: number | undefined;
   readonly resilience?: ResilienceSummaryView | undefined;
   readonly consensus?: ConsensusSummaryView | undefined;
 }

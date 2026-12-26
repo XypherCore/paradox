@@ -183,7 +183,7 @@ export function MetricsTimelineTab() {
         </span>
         {metrics?.completedLatency.sampleTruncated && (
           <span className="badge badge-warn">
-            Latency sample cap reached (p50/p95/p99 over bounded window)
+            Latency sample cap reached (full-run p50/p95/p99 unavailable)
           </span>
         )}
       </div>
