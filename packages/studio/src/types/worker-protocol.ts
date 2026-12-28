@@ -60,7 +60,15 @@ export interface FaultTimelineMarker {
 }
 
 export interface WorkerErrorInfo {
-  readonly code: ParadoxErrorCode | "WORKER_CRASH" | "VALIDATION_ERROR" | "UNKNOWN_ERROR";
+  readonly code:
+    | ParadoxErrorCode
+    | "WORKER_CRASH"
+    | "WORKER_MESSAGE_ERROR"
+    | "WORKER_POST_FAILED"
+    | "INVALID_WORKER_MESSAGE"
+    | "INVALID_COMMAND"
+    | "VALIDATION_ERROR"
+    | "UNKNOWN_ERROR";
   readonly message: string;
   readonly details?: unknown;
   readonly issues?: readonly ValidationIssue[] | undefined;

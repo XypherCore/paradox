@@ -1,4 +1,5 @@
 import {
+  BRANCHING_LIMITS,
   parseAndValidateWorkspaceBundleJson,
   serializeWorkspaceBundle
 } from "@paradox/branching";
@@ -22,6 +23,7 @@ export function ImportExportModal() {
   const exportBranchAsExperiment = useStudioStore((s) => s.exportBranchAsExperiment);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const fileReadSeqRef = useRef(0);
   const [exportMode, setExportMode] = useState<ExportFormatMode>("experiment-v1");
   const [asyncExportJson, setAsyncExportJson] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -38,6 +40,8 @@ export function ImportExportModal() {
     if (importExportOpen && !dialog.open) {
       dialog.showModal();
     } else if (!importExportOpen && dialog.open) {
+      // H-02: Invalidate any in-flight file reads when modal closes so stale completions are ignored.
+      fileReadSeqRef.current += 1;
       dialog.close();
     }
   }, [importExportOpen]);
@@ -212,16 +216,58 @@ export function ImportExportModal() {
 
   const handleFileChange = (file: File | undefined) => {
     if (!file) return;
-    void file.text().then((text) => {
-      if (text.length > PREVIEW_CHAR_LIMIT) {
-        setUploadedFile({ name: file.name, content: text });
-        setImportText("");
-      } else {
-        setUploadedFile(null);
-        setImportText(text);
-      }
-      setImportIssues([]);
-    });
+    // H-02: Enforce artifact byte ceiling BEFORE reading into memory, use fatal UTF-8 decoding,
+    // ignore stale async completions, and surface read failures without altering active state.
+    if (file.size > BRANCHING_LIMITS.maxWorkspaceBundleBytes) {
+      fileReadSeqRef.current += 1;
+      setImportIssues([
+        {
+          code: "IMPORT_TOO_LARGE",
+          severity: "error",
+          message: `Selected file "${file.name}" (${String(file.size)} B) exceeds the ${String(BRANCHING_LIMITS.maxWorkspaceBundleBytes)}-byte import ceiling.`
+        }
+      ]);
+      return;
+    }
+    const readSeq = fileReadSeqRef.current + 1;
+    fileReadSeqRef.current = readSeq;
+    void file
+      .arrayBuffer()
+      .then((buf) => {
+        if (fileReadSeqRef.current !== readSeq) return;
+        let text: string;
+        try {
+          text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(buf);
+        } catch {
+          setImportIssues([
+            {
+              code: "INVALID_JSON",
+              severity: "error",
+              message: `Selected file "${file.name}" contains invalid UTF-8 bytes and could not be decoded.`
+            }
+          ]);
+          return;
+        }
+        if (text.length > PREVIEW_CHAR_LIMIT) {
+          setUploadedFile({ name: file.name, content: text });
+          setImportText("");
+        } else {
+          setUploadedFile(null);
+          setImportText(text);
+        }
+        setImportIssues([]);
+      })
+      .catch((err: unknown) => {
+        if (fileReadSeqRef.current !== readSeq) return;
+        const msg = err instanceof Error ? err.message : "Unable to read selected file.";
+        setImportIssues([
+          {
+            code: "INVALID_JSON",
+            severity: "error",
+            message: `Failed reading "${file.name}": ${msg}`
+          }
+        ]);
+      });
   };
 
   return (

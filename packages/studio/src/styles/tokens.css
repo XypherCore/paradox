@@ -12,7 +12,8 @@
 
   --text-primary: #e5e7eb;
   --text-secondary: #9ca3af;
-  --text-muted: #6b7280;
+  /* H-12: Raised from #6b7280 (3.26–4.02:1) to #8e98a6 (5.41–6.66:1) for WCAG AA normal text contrast. */
+  --text-muted: #8e98a6;
 
   --accent: #38bdf8;
   --accent-dim: rgba(56, 189, 248, 0.14);

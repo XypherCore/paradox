@@ -52,6 +52,16 @@ interface PendingRequest {
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 2_000;
 const DEFAULT_HEARTBEAT_TIMEOUT_MS = 6_000;
+const MAX_CONSECUTIVE_CRASH_RESTARTS = 3;
+
+function isRecordMessage(value: unknown): value is WorkerOutboundMessage {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      typeof (value as { type?: unknown }).type === "string"
+  );
+}
 
 function defaultWorkerFactory(): Worker {
   return new Worker(new URL("./simulation.worker.ts", import.meta.url), {
@@ -73,6 +83,8 @@ export class SimulationWorkerClient {
   private readonly onWatchdogAbort: ((message: string) => void) | undefined;
 
   private worker: Worker | null = null;
+  private workerGeneration = 0;
+  private consecutiveCrashRestarts = 0;
   private nextRequestSeq = 1;
   private readonly pending = new Map<string, PendingRequest>();
   private heartbeatTimerId: ReturnType<typeof setInterval> | null = null;
@@ -328,26 +340,37 @@ export class SimulationWorkerClient {
 
   /**
    * Hard-terminates a stalled/frozen worker and spins up a fresh idle instance on next command.
+   * Note: Unsaved in-memory simulation state cannot be automatically recovered across worker termination.
    */
   public abortAndRestart(reason: string): void {
+    this.workerGeneration += 1;
     this.lastKnownRunning = false;
     this.stopHeartbeat();
     this.rejectAllPending(new Error(reason));
-    if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
-    }
+    this.detachAndTerminateWorker();
     this.onWatchdogAbort?.(reason);
   }
 
   public dispose(): void {
     this.disposed = true;
+    this.workerGeneration += 1;
     this.lastKnownRunning = false;
     this.stopHeartbeat();
     this.rejectAllPending(new Error("SimulationWorkerClient disposed"));
-    if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
+    this.detachAndTerminateWorker();
+  }
+
+  private detachAndTerminateWorker(): void {
+    if (!this.worker) return;
+    const w = this.worker;
+    this.worker = null;
+    w.onmessage = null;
+    w.onmessageerror = null;
+    w.onerror = null;
+    try {
+      w.terminate();
+    } catch {
+      // ignore termination failure during cleanup
     }
   }
 
@@ -358,14 +381,43 @@ export class SimulationWorkerClient {
     if (this.worker) {
       return this.worker;
     }
+    if (this.consecutiveCrashRestarts >= MAX_CONSECUTIVE_CRASH_RESTARTS) {
+      throw new Error(
+        `WORKER_RESTART_LIMIT_REACHED: Simulation worker crashed ${String(this.consecutiveCrashRestarts)} consecutive times. Reload Studio or click Reset View; unsaved in-memory history is not automatically restored.`
+      );
+    }
 
+    const gen = ++this.workerGeneration;
     const worker = this.workerFactory();
-    worker.onmessage = (event: MessageEvent<WorkerOutboundMessage>) => {
+    worker.onmessage = (event: MessageEvent<unknown>) => {
+      if (this.disposed || gen !== this.workerGeneration) {
+        return;
+      }
+      if (!isRecordMessage(event.data)) {
+        this.onError?.({
+          code: "INVALID_WORKER_MESSAGE",
+          message: "Ignored malformed message from simulation worker."
+        });
+        return;
+      }
       this.handleWorkerMessage(event.data);
     };
+    worker.onmessageerror = () => {
+      if (this.disposed || gen !== this.workerGeneration) {
+        return;
+      }
+      this.consecutiveCrashRestarts += 1;
+      const msg = "Simulation worker message deserialization failed; unsaved in-memory history was not automatically recovered.";
+      this.onError?.({ code: "WORKER_MESSAGE_ERROR", message: msg });
+      this.abortAndRestart(`ABORTED_SAFETY_TIMEOUT: ${msg}`);
+    };
     worker.onerror = (event: ErrorEvent) => {
+      if (this.disposed || gen !== this.workerGeneration) {
+        return;
+      }
+      this.consecutiveCrashRestarts += 1;
       const msg = event.message || "Unhandled worker error";
-      this.onError?.({ code: "WORKER_CRASH", message: msg });
+      this.onError?.({ code: "WORKER_CRASH", message: `${msg} (unsaved in-memory history was not automatically recovered)` });
       this.abortAndRestart(`ABORTED_SAFETY_TIMEOUT: Worker error (${msg})`);
     };
     this.worker = worker;
@@ -397,16 +449,32 @@ export class SimulationWorkerClient {
     command: WorkerCommand,
     onProgress?: (fraction: number) => void
   ): Promise<WorkerOutboundMessage> {
-    const worker = this.ensureWorker();
+    let worker: Worker;
+    try {
+      worker = this.ensureWorker();
+    } catch (err) {
+      return Promise.reject(err instanceof Error ? err : new Error(String(err)));
+    }
     return new Promise((resolve, reject) => {
       const timerId = this.createTimeoutForRequest(command.requestId, command.type, reject);
       this.pending.set(command.requestId, { command, resolve, reject, onProgress, timerId });
-      worker.postMessage(command);
+      try {
+        worker.postMessage(command);
+      } catch (err) {
+        clearTimeout(timerId);
+        this.pending.delete(command.requestId);
+        reject(
+          new Error(
+            `WORKER_POST_FAILED: ${err instanceof Error ? err.message : String(err)}`
+          )
+        );
+      }
     });
   }
 
   private handleWorkerMessage(msg: WorkerOutboundMessage): void {
     if (msg.type === "TELEMETRY") {
+      this.consecutiveCrashRestarts = 0;
       this.clearHeartbeatTimeout();
       if (msg.snapshot.runStatus !== "RUNNING") {
         this.lastKnownRunning = false;
@@ -440,6 +508,9 @@ export class SimulationWorkerClient {
     }
 
     const requestId = "requestId" in msg ? msg.requestId : undefined;
+    if (msg.type === "PONG" || msg.type === "ACK") {
+      this.consecutiveCrashRestarts = 0;
+    }
     if (msg.type === "PONG") {
       this.clearHeartbeatTimeout();
     }
@@ -464,7 +535,15 @@ export class SimulationWorkerClient {
           this.abortAndRestart("ABORTED_SAFETY_TIMEOUT: Simulation worker missed heartbeat timeout.");
         }, this.heartbeatTimeoutMs);
       }
-      this.worker.postMessage({ type: "PING", requestId: this.nextId() } satisfies WorkerCommand);
+      try {
+        this.worker.postMessage({ type: "PING", requestId: this.nextId() } satisfies WorkerCommand);
+      } catch (err) {
+        this.onError?.({
+          code: "WORKER_POST_FAILED",
+          message: err instanceof Error ? err.message : String(err)
+        });
+        this.abortAndRestart("ABORTED_SAFETY_TIMEOUT: Failed sending heartbeat PING to simulation worker.");
+      }
     }, this.heartbeatIntervalMs);
   }
 

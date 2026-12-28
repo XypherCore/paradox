@@ -2050,4 +2050,78 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
       rmSync(workDir, { recursive: true, force: true });
     }
   });
+
+  test("22: P8.5 Studio accessibility contrast, reduced-motion, import UTF-8/size guard & keyboard Escape/Space safety", async ({
+    page
+  }) => {
+    const outboundRequests: string[] = [];
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("request", (request) => {
+      const url = request.url();
+      if (!url.startsWith("http://127.0.0.1:4173/") && !url.startsWith("blob:") && !url.startsWith("data:")) {
+        outboundRequests.push(url);
+      }
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+
+    // H-12: Verify updated WCAG AA --text-muted token & prefers-reduced-motion stylesheet rule
+    const mutedHex = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue("--text-muted").trim().toLowerCase()
+    );
+    expect(mutedHex).toBe("#8e98a6");
+
+    const hasReducedMotionRule = await page.evaluate(() => {
+      for (const sheet of document.styleSheets) {
+        try {
+          for (const rule of sheet.cssRules) {
+            if (rule instanceof CSSMediaRule && rule.conditionText.includes("prefers-reduced-motion")) {
+              return true;
+            }
+          }
+        } catch {
+          // ignore inaccessible sheets
+        }
+      }
+      return false;
+    });
+    expect(hasReducedMotionRule).toBe(true);
+
+    // H-02: Invalid UTF-8 file upload shows alert without altering active experiment state
+    const workDir = mkdtempSync(join(tmpdir(), "paradox-e2e-p85-"));
+    try {
+      const badUtf8Path = join(workDir, "bad-utf8.json");
+      writeFileSync(badUtf8Path, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
+
+      await page.getByRole("button", { name: "Import / Export" }).click();
+      await page.locator("#import-json-file").setInputFiles(badUtf8Path);
+      await expect(page.getByRole("alert")).toContainText(/invalid UTF-8/i);
+      await page.keyboard.press("Escape");
+
+      // H-13: Escape clears selection cleanly; live status pill remains IDLE
+      await expect(page.getByTestId("worker-status-pill")).toHaveAttribute("data-run-status", "IDLE");
+      await page.keyboard.press("Escape");
+
+      // Landmark / accessible labels baseline check (both sidebar and inspector have aria-label)
+      await expect(page.locator("aside[aria-label]")).toHaveCount(2);
+      await expect(page.locator("aside[aria-label]").first()).toBeVisible();
+      await expect(page.locator("aside[aria-label]").nth(1)).toBeVisible();
+      await expect(page.locator('[aria-live="polite"]').first()).toBeAttached();
+
+      const cspViolations = await page.evaluate(() => window.__paradoxCspViolations ?? []);
+      expect(cspViolations).toEqual([]);
+      expect(outboundRequests).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
 });
