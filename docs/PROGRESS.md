@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-29  
-**Active Version:** `v0.8.0` — Hardening (`P8.2` Complete — Advancing to `P8.3`, Stop at `P8.3` for review)  
+**Active Version:** `v0.8.0` — Hardening (`P8.3` Complete — **STOPPED at `P8.3` for Human Code Review**)  
 **Active Branch:** `release/v0.8.0` (branched off synchronized `main` / tag `v0.7.0` @ `6812215447e0dd0be939b55a06723cd477e3d982`)  
 **Repository Baseline:** `v0.6.1` — Integrity (`f1b0d2a`) + `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
@@ -26,6 +26,12 @@
 ---
 
 ## Active Milestone Log: `v0.8.0` (`release/v0.8.0` — Hardening)
+
+### Phase P8.3 — Persistence, Atomicity & Recovery (`Complete — STOPPED for Human Review`)
+- [x] Reproduced all 5 defects failing-first (`5/7` failed before fix) in [`v080-persistence-recovery.test.ts`](../packages/studio/tests/v080-persistence-recovery.test.ts): **`H-05`** (`decodeScopedStorageKey` `"0::x"`, `"01:a:b"`, `"1:a:"`), **`H-06`** (`saveExperiment` single-`readwrite`-tx TOCTOU fix + corrupt/invalid overwrite guard), **`H-07`** (`listExperiments` + `purgeOrphanedWorkspaceRecords` `openCursor()` primary-key handling, `ValidSavedExperimentRecord`, `definition: null` on corrupt rows), **`H-08`** (`saveWorkspace` duplicate-ID + staged `M-02`/digest/version validation before write + cross-experiment guard in `loadWorkspace`), and **`R-02`** (malformed legacy `v2 -> v3` rows abort and roll back cleanly to `v2` without calling `deleteObjectStore`).
+- [x] Fixed fake-IDB single-store transaction rollback bug in [`studio-store.test.ts`](../packages/studio/tests/studio-store.test.ts) and added `seedRawWorkspace()` helper for legacy/corrupt seed fixtures.
+- [x] Kept IndexedDB strictly at **`v3`** (no `v4` migration) and authored [`docs/RECOVERY_RUNBOOK.md`](./RECOVERY_RUNBOOK.md).
+- **Review Stop Gate:** **STOPPED after `P8.3`** per maintainer instruction — **`P8.4`–`P8.6` NOT started**; full 2-hour soak (`pnpm hardening:soak`, `UQ-040`) remains an open `P8.6` gate.
 
 ### Phase P8.2 — Runtime, Resource & Soak Hardening (`Complete — 2h Soak Open Gate per UQ-040`)
 - [x] Fixed **`H-15`** (`packages/sdk/src/batch.ts`, `validation.ts`): removed redundant `assertSafeJsonStructure()` immediately before single-pass `deepCloneJson()`.

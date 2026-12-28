@@ -42,11 +42,13 @@ export function decodeScopedStorageKey(
   const firstColon = storageKey.indexOf(":");
   if (firstColon <= 0) return null;
   const lenText = storageKey.slice(0, firstColon);
-  if (!/^\d+$/.test(lenText)) return null;
+  // H-05: Require canonical positive integer length (reject "0", leading zeros, signs).
+  if (!/^[1-9]\d*$/.test(lenText)) return null;
   const expLen = Number(lenText);
   const expStart = firstColon + 1;
   const expEnd = expStart + expLen;
-  if (!Number.isSafeInteger(expLen) || expEnd >= storageKey.length || storageKey[expEnd] !== ":") {
+  // Require non-empty entityId after the delimiter colon (expEnd + 1 < storageKey.length).
+  if (!Number.isSafeInteger(expLen) || expEnd + 1 >= storageKey.length || storageKey[expEnd] !== ":") {
     return null;
   }
   return {
@@ -73,12 +75,16 @@ export interface SavedExperimentRecord {
   readonly schemaVersion: string;
   readonly updatedAtIso: string;
   readonly byteSize: number;
-  readonly definition: ExperimentDefinitionV1;
+  readonly definition: ExperimentDefinitionV1 | null;
   readonly hasWorkspaceTree?: boolean;
   readonly branchCount?: number;
   readonly checkpointCount?: number;
   readonly invalid?: boolean;
   readonly invalidReason?: string;
+}
+
+export interface ValidSavedExperimentRecord extends SavedExperimentRecord {
+  readonly definition: ExperimentDefinitionV1;
 }
 
 export interface StorageQuotaInfo {
@@ -269,7 +275,16 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
           readReq.onsuccess = () => {
             storesRemainingToScan -= 1;
             for (const raw of readReq.result) {
-              if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+              // R-02: Abort & roll back v2 -> v3 upgrade rather than silently dropping malformed legacy rows before deleteObjectStore.
+              if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+                abortUpgrade(
+                  new StudioStorageError(
+                    "INVALID_EXPERIMENT",
+                    `Legacy IndexedDB v2 store "${mapping.legacyStore}" contains a non-object record; upgrade aborted and rolled back to preserve legacy data untouched.`
+                  )
+                );
+                return;
+              }
               const rec = raw as Record<string, unknown>;
               const expId = rec.experimentId;
               const entityId = rec[mapping.entityField];
@@ -279,7 +294,13 @@ function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
                 typeof entityId !== "string" ||
                 entityId.length === 0
               ) {
-                continue;
+                abortUpgrade(
+                  new StudioStorageError(
+                    "INVALID_EXPERIMENT",
+                    `Legacy IndexedDB v2 store "${mapping.legacyStore}" contains a record missing valid experimentId/${mapping.entityField}; upgrade aborted and rolled back to preserve legacy data untouched.`
+                  )
+                );
+                return;
               }
               pendingPuts += 1;
               try {
@@ -452,11 +473,37 @@ function queryExperimentRowsSync(
   };
 }
 
+function scanStoreWithCursor(
+  store: IDBObjectStore,
+  onEntry: (primaryKey: IDBValidKey, value: unknown) => void,
+  onDone: () => void,
+  onFail: (err: StudioStorageError) => void
+): void {
+  const req = store.openCursor();
+  req.onerror = () => onFail(mapTxError(req.error, "Failed scanning IndexedDB store"));
+  req.onsuccess = () => {
+    const cursor = req.result;
+    if (!cursor) {
+      onDone();
+      return;
+    }
+    onEntry(cursor.primaryKey, cursor.value);
+    cursor.continue();
+  };
+}
+
+function formatPrimaryKey(key: IDBValidKey): string {
+  if (typeof key === "string" && key.length > 0) return key;
+  if (typeof key === "number" || typeof key === "bigint") return String(key);
+  if (key instanceof Date) return key.toISOString();
+  return "unknown-key";
+}
+
 function buildValidatedRecord(
   definition: ExperimentDefinitionV1,
   nowIso: string,
   meta?: { readonly hasWorkspaceTree?: boolean; readonly branchCount?: number; readonly checkpointCount?: number }
-): SavedExperimentRecord {
+): ValidSavedExperimentRecord {
   const validation = validateExperiment(definition);
   if (!validation.valid || !validation.experiment) {
     const firstIssue = validation.issues[0]?.message ?? "Experiment validation failed";
@@ -497,23 +544,71 @@ export class IndexedDbExperimentRepository {
   public async saveExperiment(
     definition: ExperimentDefinitionV1,
     nowIso: string = new Date().toISOString()
-  ): Promise<SavedExperimentRecord> {
+  ): Promise<ValidSavedExperimentRecord> {
     const record = buildValidatedRecord(definition, nowIso);
     const db = await openDatabase(resolveIndexedDb(this.factoryOverride));
     try {
-      const existing = (await runSingleStoreTransaction(
-        db,
-        PARADOX_IDB_STORE,
-        "readonly",
-        (store) => store.get(record.id) as IDBRequest<unknown>
-      )) as Partial<SavedExperimentRecord> | undefined;
-      if (existing?.hasWorkspaceTree) {
-        throw new StudioStorageError(
-          "INVALID_EXPERIMENT",
-          `Cannot overwrite saved workspace "${record.id}" with a flat experiment definition (existing checkpoint/branch rows were preserved untouched). Duplicate or rename metadata.id first, or save via workspace export.`
-        );
-      }
-      await runSingleStoreTransaction(db, PARADOX_IDB_STORE, "readwrite", (store) => store.put(record));
+      // H-06: Single readwrite transaction closes the check-then-put TOCTOU window across concurrent tabs.
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(PARADOX_IDB_STORE, "readwrite");
+        const store = tx.objectStore(PARADOX_IDB_STORE);
+        let settled = false;
+        const fail = (err: StudioStorageError): void => {
+          if (settled) return;
+          settled = true;
+          try {
+            tx.abort();
+          } catch {
+            // already aborted
+          }
+          reject(err);
+        };
+        tx.oncomplete = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        tx.onerror = () => fail(mapTxError(tx.error, "Experiment save failed"));
+        tx.onabort = () => fail(mapTxError(tx.error, "Experiment save transaction aborted"));
+
+        const getReq = store.get(record.id) as IDBRequest<unknown>;
+        getReq.onerror = () => fail(mapTxError(getReq.error, "Failed checking existing experiment record"));
+        getReq.onsuccess = () => {
+          const existing = getReq.result;
+          if (existing !== undefined) {
+            if (!existing || typeof existing !== "object" || Array.isArray(existing)) {
+              fail(
+                new StudioStorageError(
+                  "INVALID_EXPERIMENT",
+                  `Cannot overwrite corrupted stored record "${record.id}" with a flat experiment definition (existing record was preserved untouched).`
+                )
+              );
+              return;
+            }
+            const existingRec = existing as Partial<SavedExperimentRecord>;
+            if (existingRec.hasWorkspaceTree) {
+              fail(
+                new StudioStorageError(
+                  "INVALID_EXPERIMENT",
+                  `Cannot overwrite saved workspace "${record.id}" with a flat experiment definition (existing checkpoint/branch rows were preserved untouched). Duplicate or rename metadata.id first, or save via workspace export.`
+                )
+              );
+              return;
+            }
+            if (!existingRec.definition || !validateExperiment(existingRec.definition).valid) {
+              fail(
+                new StudioStorageError(
+                  "INVALID_EXPERIMENT",
+                  `Cannot overwrite invalid or incompatible stored experiment "${record.id}" with a flat experiment definition (existing record was preserved untouched). Export raw backup or save under a new metadata.id.`
+                )
+              );
+              return;
+            }
+          }
+          const putReq = store.put(record);
+          putReq.onerror = () => fail(mapTxError(putReq.error, "Failed writing experiment record"));
+        };
+      });
       return record;
     } finally {
       db.close();
@@ -521,26 +616,74 @@ export class IndexedDbExperimentRepository {
   }
 
   /**
-   * Atomically persists base experiment metadata plus checkpoints, branches, and immutable trace segments in one transaction.
+   * Atomically persists base experiment metadata plus integrity-verified checkpoints, branches, and immutable trace segments in one transaction.
    */
   public async saveWorkspace(
     workspace: ExperimentWorkspaceBundleV2,
     nowIso: string = new Date().toISOString()
-  ): Promise<SavedExperimentRecord> {
-    const expId = workspace.baseExperiment.metadata.id;
+  ): Promise<ValidSavedExperimentRecord> {
+    const hasWorkspaceTree =
+      workspace.checkpoints.length > 0 || workspace.branches.length > 1 || workspace.traceSegments.length > 0;
+    const record = buildValidatedRecord(workspace.baseExperiment, nowIso, {
+      hasWorkspaceTree,
+      branchCount: workspace.branches.length,
+      checkpointCount: workspace.checkpoints.length
+    });
+    const expId = record.id;
+
+    const seenCkpts = new Set<string>();
     for (const c of workspace.checkpoints) {
       if (c.experimentId !== expId) {
         throw new StudioStorageError("INVALID_EXPERIMENT", `Checkpoint "${c.checkpointId}" belongs to "${c.experimentId}" rather than "${expId}"`);
       }
+      if (seenCkpts.has(c.checkpointId)) {
+        throw new StudioStorageError("INVALID_EXPERIMENT", `Duplicate checkpointId "${c.checkpointId}" in workspace "${expId}"`);
+      }
+      seenCkpts.add(c.checkpointId);
     }
+    const seenBranches = new Set<string>();
     for (const b of workspace.branches) {
       if (b.experimentId !== expId) {
         throw new StudioStorageError("INVALID_EXPERIMENT", `Branch "${b.branchId}" belongs to "${b.experimentId}" rather than "${expId}"`);
       }
+      if (seenBranches.has(b.branchId)) {
+        throw new StudioStorageError("INVALID_EXPERIMENT", `Duplicate branchId "${b.branchId}" in workspace "${expId}"`);
+      }
+      seenBranches.add(b.branchId);
     }
+    const seenSegments = new Set<string>();
     for (const s of workspace.traceSegments) {
       if (s.experimentId !== expId) {
         throw new StudioStorageError("INVALID_EXPERIMENT", `Trace segment "${s.segmentId}" belongs to "${s.experimentId}" rather than "${expId}"`);
+      }
+      if (seenSegments.has(s.segmentId)) {
+        throw new StudioStorageError("INVALID_EXPERIMENT", `Duplicate segmentId "${s.segmentId}" in workspace "${expId}"`);
+      }
+      seenSegments.add(s.segmentId);
+    }
+
+    // H-08: Run staged M-02 cross-entity reference, cycle, SHA-256 digest & snapshot-version verification before opening any IDB write transaction.
+    if (workspace.checkpoints.length > 0 || workspace.branches.length > 0 || workspace.traceSegments.length > 0) {
+      if (workspace.branches.length === 0) {
+        throw new StudioStorageError(
+          "INVALID_EXPERIMENT",
+          `Cannot save workspace "${expId}" with checkpoints or trace segments but no branch metadata.`
+        );
+      }
+      try {
+        const stagingLineage = new TraceLineageStore();
+        const stagingCheckpoints = new CheckpointManager(stagingLineage);
+        const stagingBranches = new BranchManager(stagingCheckpoints, stagingLineage);
+        stagingBranches.loadWorkspaceBundle({
+          ...workspace,
+          baseExperiment: record.definition
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new StudioStorageError(
+          "INVALID_EXPERIMENT",
+          `Cannot save invalid workspace "${expId}": ${msg}`
+        );
       }
     }
 
@@ -556,14 +699,6 @@ export class IndexedDbExperimentRepository {
       ...s,
       storageKey: encodeScopedStorageKey(s.experimentId, s.segmentId)
     }));
-
-    const hasWorkspaceTree =
-      workspace.checkpoints.length > 0 || workspace.branches.length > 1 || workspace.traceSegments.length > 0;
-    const record = buildValidatedRecord(workspace.baseExperiment, nowIso, {
-      hasWorkspaceTree,
-      branchCount: workspace.branches.length,
-      checkpointCount: workspace.checkpoints.length
-    });
 
     const db = await openDatabase(resolveIndexedDb(this.factoryOverride));
     try {
@@ -630,66 +765,127 @@ export class IndexedDbExperimentRepository {
   public async listExperiments(): Promise<readonly SavedExperimentRecord[]> {
     const db = await openDatabase(resolveIndexedDb(this.factoryOverride));
     try {
-      const rawItems = await runSingleStoreTransaction(
-        db,
-        PARADOX_IDB_STORE,
-        "readonly",
-        (store) => store.getAll() as IDBRequest<unknown[]>
+      // H-07: Iterate via openCursor() so non-object, null, missing-definition, and mismatched-key rows surface with real IDB primary keys.
+      const entries = await new Promise<{ readonly primaryKey: IDBValidKey; readonly value: unknown }[]>(
+        (resolve, reject) => {
+          const tx = db.transaction(PARADOX_IDB_STORE, "readonly");
+          const out: { readonly primaryKey: IDBValidKey; readonly value: unknown }[] = [];
+          let settled = false;
+          const fail = (err: StudioStorageError): void => {
+            if (settled) return;
+            settled = true;
+            reject(err);
+          };
+          tx.onerror = () => fail(mapTxError(tx.error, "Failed listing stored experiments"));
+          tx.onabort = () => fail(mapTxError(tx.error, "Experiment listing transaction aborted"));
+          scanStoreWithCursor(
+            tx.objectStore(PARADOX_IDB_STORE),
+            (primaryKey, value) => {
+              out.push({ primaryKey, value });
+            },
+            () => {
+              if (settled) return;
+              settled = true;
+              resolve(out);
+            },
+            fail
+          );
+        }
       );
-      const validRecords: SavedExperimentRecord[] = [];
-      for (const item of rawItems) {
-        if (!item || typeof item !== "object") continue;
+
+      const records: SavedExperimentRecord[] = [];
+      for (const { primaryKey, value: item } of entries) {
+        const pkId = formatPrimaryKey(primaryKey);
+        const isNonStringKey = typeof primaryKey !== "string" || primaryKey.length === 0;
+        if (!item || typeof item !== "object" || Array.isArray(item)) {
+          records.push({
+            id: pkId,
+            name: pkId,
+            schemaVersion: "unknown",
+            updatedAtIso: "",
+            byteSize: 0,
+            definition: null,
+            invalid: true,
+            invalidReason: isNonStringKey
+              ? `Corrupted record with non-string IndexedDB primary key (${pkId}); raw row preserved`
+              : "Corrupted record (expected object); raw row preserved"
+          });
+          continue;
+        }
         const candidate = item as Partial<SavedExperimentRecord>;
-        if (!candidate.definition) continue;
+        const fallbackName =
+          typeof candidate.name === "string" && candidate.name.length > 0 ? candidate.name : pkId;
+        const baseMeta = {
+          ...(candidate.hasWorkspaceTree !== undefined ? { hasWorkspaceTree: candidate.hasWorkspaceTree } : {}),
+          ...(candidate.branchCount !== undefined ? { branchCount: candidate.branchCount } : {}),
+          ...(candidate.checkpointCount !== undefined ? { checkpointCount: candidate.checkpointCount } : {})
+        };
+        if (!candidate.definition) {
+          records.push({
+            id: pkId,
+            name: fallbackName,
+            schemaVersion: typeof candidate.schemaVersion === "string" ? candidate.schemaVersion : "unknown",
+            updatedAtIso: typeof candidate.updatedAtIso === "string" ? candidate.updatedAtIso : "",
+            byteSize: typeof candidate.byteSize === "number" ? candidate.byteSize : 0,
+            definition: null,
+            ...baseMeta,
+            invalid: true,
+            invalidReason: isNonStringKey
+              ? `Missing experiment definition on non-string primary key (${pkId}); raw row preserved`
+              : "Missing experiment definition; raw row preserved"
+          });
+          continue;
+        }
         const checked = validateExperiment(candidate.definition);
         if (!checked.valid || !checked.experiment) {
-          const rawMetaId = (candidate.definition as { metadata?: { id?: unknown } }).metadata?.id;
-          const fallbackId =
-            typeof candidate.id === "string" && candidate.id.length > 0
-              ? candidate.id
-              : typeof rawMetaId === "string" && rawMetaId.length > 0
-                ? rawMetaId
-                : "unknown-invalid";
-          const fallbackName =
-            typeof candidate.name === "string" && candidate.name.length > 0
-              ? candidate.name
-              : fallbackId;
           const firstErr = checked.issues.find((i) => i.severity === "error")?.message ?? "Failed schema validation";
-          validRecords.push({
-            id: fallbackId,
+          records.push({
+            id: pkId,
             name: fallbackName,
             schemaVersion: typeof candidate.schemaVersion === "string" ? candidate.schemaVersion : "unknown",
             updatedAtIso: typeof candidate.updatedAtIso === "string" ? candidate.updatedAtIso : "",
             byteSize: typeof candidate.byteSize === "number" ? candidate.byteSize : 0,
             definition: candidate.definition,
-            ...(candidate.hasWorkspaceTree !== undefined ? { hasWorkspaceTree: candidate.hasWorkspaceTree } : {}),
-            ...(candidate.branchCount !== undefined ? { branchCount: candidate.branchCount } : {}),
-            ...(candidate.checkpointCount !== undefined ? { checkpointCount: candidate.checkpointCount } : {}),
+            ...baseMeta,
             invalid: true,
             invalidReason: firstErr
           });
           continue;
         }
-        validRecords.push({
+        if (isNonStringKey || pkId !== checked.experiment.metadata.id || (typeof candidate.id === "string" && candidate.id !== pkId)) {
+          records.push({
+            id: pkId,
+            name: fallbackName,
+            schemaVersion: checked.experiment.schemaVersion,
+            updatedAtIso: typeof candidate.updatedAtIso === "string" ? candidate.updatedAtIso : "",
+            byteSize: typeof candidate.byteSize === "number" ? candidate.byteSize : 0,
+            definition: checked.experiment,
+            ...baseMeta,
+            invalid: true,
+            invalidReason: isNonStringKey
+              ? `Non-string IndexedDB primary key (${pkId}) does not match metadata.id "${checked.experiment.metadata.id}"`
+              : `IndexedDB primary key "${pkId}" does not match metadata.id "${checked.experiment.metadata.id}"`
+          });
+          continue;
+        }
+        records.push({
           id: checked.experiment.metadata.id,
           name: checked.experiment.metadata.name,
           schemaVersion: checked.experiment.schemaVersion,
           updatedAtIso: typeof candidate.updatedAtIso === "string" ? candidate.updatedAtIso : "",
           byteSize: typeof candidate.byteSize === "number" ? candidate.byteSize : 0,
           definition: checked.experiment,
-          ...(candidate.hasWorkspaceTree !== undefined ? { hasWorkspaceTree: candidate.hasWorkspaceTree } : {}),
-          ...(candidate.branchCount !== undefined ? { branchCount: candidate.branchCount } : {}),
-          ...(candidate.checkpointCount !== undefined ? { checkpointCount: candidate.checkpointCount } : {})
+          ...baseMeta
         });
       }
-      validRecords.sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso) || a.id.localeCompare(b.id));
-      return validRecords;
+      records.sort((a, b) => b.updatedAtIso.localeCompare(a.updatedAtIso) || a.id.localeCompare(b.id));
+      return records;
     } finally {
       db.close();
     }
   }
 
-  public async loadExperiment(id: string): Promise<SavedExperimentRecord | null> {
+  public async loadExperiment(id: string): Promise<ValidSavedExperimentRecord | null> {
     const db = await openDatabase(resolveIndexedDb(this.factoryOverride));
     try {
       const raw = await runSingleStoreTransaction(
@@ -732,7 +928,7 @@ export class IndexedDbExperimentRepository {
    * Loads a stored experiment along with integrity-verified checkpoints, branches, and trace segments if present.
    */
   public async loadWorkspace(id: string): Promise<{
-    readonly record: SavedExperimentRecord;
+    readonly record: ValidSavedExperimentRecord;
     readonly bundle: ExperimentWorkspaceBundleV2 | null;
   } | null> {
     const db = await openDatabase(resolveIndexedDb(this.factoryOverride));
@@ -815,7 +1011,7 @@ export class IndexedDbExperimentRepository {
         throw new StudioStorageError("INVALID_EXPERIMENT", `Stored experiment "${id}" failed schema validation`);
       }
 
-      const record: SavedExperimentRecord = {
+      const record: ValidSavedExperimentRecord = {
         id: checked.experiment.metadata.id,
         name: checked.experiment.metadata.name,
         schemaVersion: checked.experiment.schemaVersion,
@@ -845,13 +1041,31 @@ export class IndexedDbExperimentRepository {
       }
 
       try {
+        const expCheckpoints = loaded.rawCkpts.map((r) => stripStorageKey(r)) as CheckpointRecord[];
+        const expBranches = loaded.rawBranches.map((r) => stripStorageKey(r)) as ExperimentBranch[];
+        const expSegments = loaded.rawSegments.map((r) => stripStorageKey(r)) as TraceSegmentRecord[];
+        for (const c of expCheckpoints) {
+          if (c.experimentId !== record.id) {
+            throw new Error(`Checkpoint "${c.checkpointId}" belongs to "${c.experimentId}" rather than "${record.id}"`);
+          }
+        }
+        for (const b of expBranches) {
+          if (b.experimentId !== record.id) {
+            throw new Error(`Branch "${b.branchId}" belongs to "${b.experimentId}" rather than "${record.id}"`);
+          }
+        }
+        for (const s of expSegments) {
+          if (s.experimentId !== record.id) {
+            throw new Error(`Trace segment "${s.segmentId}" belongs to "${s.experimentId}" rather than "${record.id}"`);
+          }
+        }
         const bundle: ExperimentWorkspaceBundleV2 = {
           bundleVersion: "2.0.0",
           exportedAtIso: record.updatedAtIso || "1970-01-01T00:00:00.000Z",
           baseExperiment: checked.experiment,
-          checkpoints: loaded.rawCkpts.map((r) => stripStorageKey(r)) as CheckpointRecord[],
-          branches: loaded.rawBranches.map((r) => stripStorageKey(r)) as ExperimentBranch[],
-          traceSegments: loaded.rawSegments.map((r) => stripStorageKey(r)) as TraceSegmentRecord[]
+          checkpoints: expCheckpoints,
+          branches: expBranches,
+          traceSegments: expSegments
         };
         const traceLineage = new TraceLineageStore();
         const checkpointManager = new CheckpointManager(traceLineage);
@@ -1038,40 +1252,45 @@ export class IndexedDbExperimentRepository {
         tx.onerror = () => fail(mapTxError(tx.error, "Orphan cleanup failed"));
         tx.onabort = () => fail(mapTxError(tx.error, "Orphan cleanup aborted"));
 
-        const expReq = tx.objectStore(PARADOX_IDB_STORE).getAll() as IDBRequest<unknown[]>;
-        expReq.onerror = () => fail(mapTxError(expReq.error, "Failed scanning experiments during orphan cleanup"));
-        expReq.onsuccess = () => {
-          const liveExpIds = new Set(
-            expReq.result
-              .map((r) => (r && typeof r === "object" ? (r as { id?: unknown }).id : undefined))
-              .filter((id): id is string => typeof id === "string")
-          );
-
-          const sweepStoreSync = (storeName: string, keyField: string): void => {
-            if (!db.objectStoreNames.contains(storeName)) return;
-            const store = tx.objectStore(storeName);
-            const getAllReq = store.getAll() as IDBRequest<unknown[]>;
-            getAllReq.onerror = () => fail(mapTxError(getAllReq.error, `Failed scanning ${storeName}`));
-            getAllReq.onsuccess = () => {
-              for (const row of getAllReq.result) {
-                if (!row || typeof row !== "object") continue;
-                const rec = row as Record<string, unknown>;
-                if (typeof rec.experimentId !== "string" || !liveExpIds.has(rec.experimentId)) {
-                  const key = typeof rec.storageKey === "string" ? rec.storageKey : rec[keyField];
-                  if (typeof key === "string") {
-                    deletedCount += 1;
-                    const delReq = store.delete(key);
-                    delReq.onerror = () => fail(mapTxError(delReq.error, `Failed deleting orphan in ${storeName}`));
+        // H-07: Scan primary keys via openCursor() so corrupted parent rows still protect their child records from orphan purging.
+        const liveExpIds = new Set<string>();
+        scanStoreWithCursor(
+          tx.objectStore(PARADOX_IDB_STORE),
+          (primaryKey, value) => {
+            if (typeof primaryKey === "string") liveExpIds.add(primaryKey);
+            if (value && typeof value === "object") {
+              const idField = (value as { id?: unknown }).id;
+              if (typeof idField === "string") liveExpIds.add(idField);
+            }
+          },
+          () => {
+            const sweepStoreSync = (storeName: string, keyField: string): void => {
+              if (!db.objectStoreNames.contains(storeName)) return;
+              const store = tx.objectStore(storeName);
+              const getAllReq = store.getAll() as IDBRequest<unknown[]>;
+              getAllReq.onerror = () => fail(mapTxError(getAllReq.error, `Failed scanning ${storeName}`));
+              getAllReq.onsuccess = () => {
+                for (const row of getAllReq.result) {
+                  if (!row || typeof row !== "object") continue;
+                  const rec = row as Record<string, unknown>;
+                  if (typeof rec.experimentId !== "string" || !liveExpIds.has(rec.experimentId)) {
+                    const key = typeof rec.storageKey === "string" ? rec.storageKey : rec[keyField];
+                    if (typeof key === "string") {
+                      deletedCount += 1;
+                      const delReq = store.delete(key);
+                      delReq.onerror = () => fail(mapTxError(delReq.error, `Failed deleting orphan in ${storeName}`));
+                    }
                   }
                 }
-              }
+              };
             };
-          };
 
-          sweepStoreSync(PARADOX_IDB_CHECKPOINTS_STORE, "checkpointId");
-          sweepStoreSync(PARADOX_IDB_BRANCHES_STORE, "branchId");
-          sweepStoreSync(PARADOX_IDB_SEGMENTS_STORE, "segmentId");
-        };
+            sweepStoreSync(PARADOX_IDB_CHECKPOINTS_STORE, "checkpointId");
+            sweepStoreSync(PARADOX_IDB_BRANCHES_STORE, "branchId");
+            sweepStoreSync(PARADOX_IDB_SEGMENTS_STORE, "segmentId");
+          },
+          fail
+        );
       });
     } finally {
       db.close();

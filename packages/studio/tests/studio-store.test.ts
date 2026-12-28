@@ -6,7 +6,8 @@ import {
   TraceLineageStore,
   parseAndValidateWorkspaceBundleJson,
   serializeWorkspaceBundle,
-  verifyAndRestoreSnapshotV2
+  verifyAndRestoreSnapshotV2,
+  type ExperimentWorkspaceBundleV2
 } from "@paradox/branching";
 import { LAB_DB_SATURATION_CASCADE, LAB_HEALTHY_THREE_TIER } from "@paradox/labs";
 import {
@@ -55,6 +56,7 @@ function createMultiStoreFakeIdbFactory(
   readonly getStoreNames: () => string[];
   readonly getDbVersion: () => number;
   readonly setThrowQuotaOnStore: (storeName: string | null) => void;
+  readonly seedRawWorkspace: (bundle: ExperimentWorkspaceBundleV2, updatedAtIso?: string) => void;
 } {
   let quotaStore: string | null = options.throwQuotaOnStore ?? null;
   const stores = new Map<string, Map<string, unknown>>([
@@ -141,9 +143,12 @@ function createMultiStoreFakeIdbFactory(
   }
 
   const restoreTxSnapshot = (txState: TxState): void => {
-    for (const key of [...stores.keys()]) {
-      if (!txState.snapshotBeforeWrite.has(key)) {
-        stores.delete(key);
+    // Only remove stores created inside this transaction during versionchange upgrades.
+    if (txState.snapshotStoreNames) {
+      for (const key of [...stores.keys()]) {
+        if (!txState.snapshotBeforeWrite.has(key)) {
+          stores.delete(key);
+        }
       }
     }
     for (const [sName, prevMap] of txState.snapshotBeforeWrite) {
@@ -266,7 +271,46 @@ function createMultiStoreFakeIdbFactory(
         makeRequest(() => {
           getMap().delete(id);
           return undefined;
-        }, txState)
+        }, txState),
+      openCursor: () => {
+        const entries = [...getMap().entries()];
+        let idx = 0;
+        const req: Record<string, unknown> = {
+          result: null,
+          error: null,
+          onsuccess: null,
+          onerror: null
+        };
+        const advance = (): void => {
+          txState.pendingOps += 1;
+          queueMicrotask(() => {
+            if (txState.aborted) return;
+            if (idx >= entries.length) {
+              req.result = null;
+            } else {
+              const [k, v] = entries[idx]!;
+              idx += 1;
+              req.result = {
+                primaryKey: k,
+                key: k,
+                value: structuredClone(v),
+                continue: advance
+              };
+            }
+            (req.onsuccess as (() => void) | null)?.();
+            txState.pendingOps -= 1;
+            if (!txState.aborted && txState.pendingOps === 0) {
+              queueMicrotask(() => {
+                if (!txState.aborted && txState.pendingOps === 0) {
+                  (txState.txObj.oncomplete as (() => void) | null)?.();
+                }
+              });
+            }
+          });
+        };
+        advance();
+        return req as unknown as IDBRequest<IDBCursorWithValue | null>;
+      }
     };
   };
 
@@ -408,6 +452,38 @@ function createMultiStoreFakeIdbFactory(
     getDbVersion: () => dbVersion,
     setThrowQuotaOnStore: (name: string | null) => {
       quotaStore = name;
+    },
+    seedRawWorkspace: (bundle: ExperimentWorkspaceBundleV2, updatedAtIso = bundle.exportedAtIso) => {
+      existingStoreNames.add(PARADOX_IDB_STORE);
+      existingStoreNames.add(PARADOX_IDB_CHECKPOINTS_STORE);
+      existingStoreNames.add(PARADOX_IDB_BRANCHES_STORE);
+      existingStoreNames.add(PARADOX_IDB_SEGMENTS_STORE);
+      dbVersion = Math.max(dbVersion, 3);
+      const expId = bundle.baseExperiment.metadata.id;
+      stores.get(PARADOX_IDB_STORE)!.set(expId, {
+        id: expId,
+        name: bundle.baseExperiment.metadata.name,
+        schemaVersion: bundle.baseExperiment.schemaVersion,
+        updatedAtIso,
+        byteSize: 1024,
+        definition: structuredClone(bundle.baseExperiment),
+        hasWorkspaceTree:
+          bundle.checkpoints.length > 0 || bundle.branches.length > 1 || bundle.traceSegments.length > 0,
+        branchCount: bundle.branches.length,
+        checkpointCount: bundle.checkpoints.length
+      });
+      for (const c of bundle.checkpoints) {
+        const storageKey = encodeScopedStorageKey(c.experimentId, c.checkpointId);
+        stores.get(PARADOX_IDB_CHECKPOINTS_STORE)!.set(storageKey, structuredClone({ ...c, storageKey }));
+      }
+      for (const b of bundle.branches) {
+        const storageKey = encodeScopedStorageKey(b.experimentId, b.branchId);
+        stores.get(PARADOX_IDB_BRANCHES_STORE)!.set(storageKey, structuredClone({ ...b, storageKey }));
+      }
+      for (const s of bundle.traceSegments) {
+        const storageKey = encodeScopedStorageKey(s.experimentId, s.segmentId);
+        stores.get(PARADOX_IDB_SEGMENTS_STORE)!.set(storageKey, structuredClone({ ...s, storageKey }));
+      }
     }
   };
 }
@@ -545,7 +621,7 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     };
     const fake = createMultiStoreFakeIdbFactory();
     const repo = new IndexedDbExperimentRepository(fake.factory);
-    await repo.saveWorkspace({
+    fake.seedRawWorkspace({
       ...bundle,
       checkpoints: [corruptedCkpt]
     });
@@ -733,9 +809,9 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
       }
     });
     const repo = new IndexedDbExperimentRepository(fake.factory);
-    await repo.saveWorkspace(incompatibleV2Bundle, "2026-12-01T12:00:00.000Z");
-    await repo.saveWorkspace(incompatibleV3Bundle, "2026-12-03T12:00:00.000Z");
-    await repo.saveWorkspace(incompatibleV4Bundle, "2026-12-08T12:00:00.000Z");
+    fake.seedRawWorkspace(incompatibleV2Bundle, "2026-12-01T12:00:00.000Z");
+    fake.seedRawWorkspace(incompatibleV3Bundle, "2026-12-03T12:00:00.000Z");
+    fake.seedRawWorkspace(incompatibleV4Bundle, "2026-12-08T12:00:00.000Z");
 
     const store = createStudioStore({ repository: repo });
     await store.getState().refreshSavedExperiments();
@@ -1428,7 +1504,7 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
         snapshot: { ...c.snapshot, engineVersion: "0.4.0" }
       }))
     };
-    await repo.saveWorkspace(staleBundle, staleBundle.exportedAtIso);
+    fake.seedRawWorkspace(staleBundle, staleBundle.exportedAtIso);
 
     let thrown: unknown;
     try {
