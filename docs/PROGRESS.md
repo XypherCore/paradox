@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-29  
-**Active Version:** `v0.8.0` — Hardening (`P8.3` Complete — **STOPPED at `P8.3` for Human Code Review**)  
+**Active Version:** `v0.8.0` — Hardening (`P8.0`–`P8.6` Complete Locally — Conditional NO-GO on `UQ-040` 2h Soak & `R-06` Dev Audit)  
 **Active Branch:** `release/v0.8.0` (branched off synchronized `main` / tag `v0.7.0` @ `6812215447e0dd0be939b55a06723cd477e3d982`)  
 **Repository Baseline:** `v0.6.1` — Integrity (`f1b0d2a`) + `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
@@ -27,7 +27,19 @@
 
 ## Active Milestone Log: `v0.8.0` (`release/v0.8.0` — Hardening)
 
-### Phase P8.3 — Persistence, Atomicity & Recovery (`Complete — STOPPED for Human Review`)
+### Phase P8.6 — Final Verification & Release Readiness (`Complete Locally — Conditional NO-GO Pending 2 Open Gates`)
+- [x] `pnpm install --frozen-lockfile --offline`, `pnpm build` (`0` `.js.map`), `pnpm typecheck`, `pnpm lint` (`0`/`0`), `pnpm test` (`87/87` files, `379/379` tests, `30.06 s`), `pnpm validation:deep` (`allPassed: true`, `11` files / `15` edges / `0` violations, `59/59` mutants, `400/400` Raft safe), `verify-dist --write-evidence validation/evidence` (`sdk` `252,286 B`, `cli` `36,662 B`, `13`-component CycloneDX `1.5`, `3` checksums), `pnpm verify:examples` (`10/10`), `pnpm verify:parity` (`29/29 × 6`), `22/22` Chromium E2E, `SECRET_SCAN_PASS`, `LICENSE`/`NOTICE`/`pnpm-lock.yaml` zero diff vs `v0.7.0`.
+- [x] Re-benchmarked vs fresh `v0.7.0` baseline ([`v0.8.0-benchmark.json`](../validation/evidence/v0.8.0-benchmark.json)): CLI `--version` `58.18 ms`, 32-run batch `159.46 MiB` OS `maxRSS`, SDK E2E `-7.88%` to `+4.25%`, Studio `index-BExVYJFL.js` `320,143 B` (`+143 B` above `320,000 B` decimal target, `-7,537 B` below `327,680 B` binary gate).
+- [x] Authored [`VERIFICATION_REPORT_v0.8.0.md`](./VERIFICATION_REPORT_v0.8.0.md) and synchronized `README.md`, `RELEASES.md`, `ROADMAP.md`, `KNOWN_LIMITATIONS.md`, `HARDENING_SPEC.md`, `CHANGELOG.md`, and `PROGRESS.md`.
+- **Open Gates (Conditional NO-GO):** (1) Full 2-hour local wall-clock soak `pnpm hardening:soak` (`UQ-040`) not yet executed; (2) `4` transitive `devDependencies` advisories under `eslint` (`cross-spawn@7.0.6` Windows-only + `minimatch@11.0.9`; **`0` runtime vulnerabilities**) awaiting maintainer disposition (`R-06`).
+
+### Phase P8.5 — Studio Reliability & Accessibility (`Complete`)
+- [x] Fixed **`H-02`** (`ImportExportModal.tsx` pre-read `16 MiB` limit, stale-read seq guard, fatal UTF-8, `.catch()`), **`H-03`** (`StudioErrorBoundary.tsx`), **`H-04`** (`worker-client.ts` + `simulation.worker.ts` generation IDs, `onmessageerror`, detach, shape checks, `postMessage` try/catch, `3`-crash cap), **`H-12`** (`--text-muted: #8e98a6` + `prefers-reduced-motion`), **`H-13`** (`Escape` `selectLink(null)` + `Space` terminal guard), **`R-05`** (`64`-node/`128`-link `21 ms` headless check), and Playwright Test `#22`.
+
+### Phase P8.4 — SDK, CLI & Supply Chain (`Complete`)
+- [x] Fixed **`H-09`** (`O_NONBLOCK`+`fstatSync`, `UQ-041` `OUTPUT_IS_SYMLINK`, `UQ-042` fatal UTF-8 exit `5`, hardlink/inode aliasing, `0o600` temp files), **`H-14`** (secret regex parity + deterministic CycloneDX `1.5` SBOM + `SHA256SUMS.txt`), documented **`R-04`**, and ran **`R-06`** `pnpm audit` (`0` runtime / `4` dev-only advisories recorded in [`v0.8.0-pnpm-audit.json`](../validation/evidence/v0.8.0-pnpm-audit.json)).
+
+### Phase P8.3 — Persistence, Atomicity & Recovery (`Complete — Approved`)
 - [x] Reproduced all 5 defects failing-first (`5/7` failed before fix) in [`v080-persistence-recovery.test.ts`](../packages/studio/tests/v080-persistence-recovery.test.ts): **`H-05`** (`decodeScopedStorageKey` `"0::x"`, `"01:a:b"`, `"1:a:"`), **`H-06`** (`saveExperiment` single-`readwrite`-tx TOCTOU fix + corrupt/invalid overwrite guard), **`H-07`** (`listExperiments` + `purgeOrphanedWorkspaceRecords` `openCursor()` primary-key handling, `ValidSavedExperimentRecord`, `definition: null` on corrupt rows), **`H-08`** (`saveWorkspace` duplicate-ID + staged `M-02`/digest/version validation before write + cross-experiment guard in `loadWorkspace`), and **`R-02`** (malformed legacy `v2 -> v3` rows abort and roll back cleanly to `v2` without calling `deleteObjectStore`).
 - [x] Fixed fake-IDB single-store transaction rollback bug in [`studio-store.test.ts`](../packages/studio/tests/studio-store.test.ts) and added `seedRawWorkspace()` helper for legacy/corrupt seed fixtures.
 - [x] Kept IndexedDB strictly at **`v3`** (no `v4` migration) and authored [`docs/RECOVERY_RUNBOOK.md`](./RECOVERY_RUNBOOK.md).

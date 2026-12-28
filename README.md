@@ -1,11 +1,11 @@
 # PARADOX
 
-**Last Updated:** 2026-12-27  
+**Last Updated:** 2026-12-29  
 **PARADOX — Engineered by XypherCore**
 
 A deterministic, local-first distributed systems simulation laboratory for modeling infrastructure topologies, injecting directional faults, inspecting causal execution traces, checkpointing and forking counterfactual timelines, studying replication and consistency, modeling resilience patterns, verifying fixed-membership Raft consensus, and running reproducible CI experiments via TypeScript SDK and CLI.
 
-> **Release Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), `v0.3.0` (`97a42c0`), Apache-2.0 adoption (`7e1168f`), `v0.3.1` IndexedDB `v3` persistence patch (`8174797`), `v0.4.0` — Resilience (`5652f7e`), `v0.5.0` — Consensus (`f4e4885`), `v0.6.0` — Extensibility (`0a93f2a`), and `v0.6.1` — Integrity (`f1b0d2a`) are merged on `main`. **`release/v0.7.0`** (**Validation**) is complete locally and awaiting maintainer review before merge, tagging, and release. All tracked source manifests keep `"private": true`, and provisional `@xyphercore/paradox` / `@xyphercore/paradox-cli` tarballs are verified strictly offline (`0` packages published to npm).
+> **Release Status:** `v0.1.0` (`3d284eb`), `v0.2.0` (`497bac3`), `v0.3.0` (`97a42c0`), Apache-2.0 adoption (`7e1168f`), `v0.3.1` IndexedDB `v3` persistence patch (`8174797`), `v0.4.0` — Resilience (`5652f7e`), `v0.5.0` — Consensus (`f4e4885`), `v0.6.0` — Extensibility (`0a93f2a`), `v0.6.1` — Integrity (`f1b0d2a`), and `v0.7.0` — Validation (`6812215`) are merged on `main`. **`release/v0.8.0`** (**Hardening**) is complete locally and awaiting maintainer review (including `UQ-040` 2-hour wall-clock soak and `R-06` dev-only audit disposition) before merge, tagging, and release. All tracked source manifests keep `"private": true`, and provisional `@xyphercore/paradox` / `@xyphercore/paradox-cli` tarballs are verified strictly offline (`0` packages published to npm).
 >
 > **License:** Copyright 2026 XypherCore. Licensed under the **Apache License, Version 2.0** — see [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
 
@@ -27,7 +27,8 @@ PARADOX is an **engineering simulation instrument** — not a diagramming tool, 
 | **`v0.5.0`** | Consensus | Fixed-membership Ongaro/Ousterhout Raft (`{3,5,7}` nodes, `DURABLE_ATOMIC_FSYNC`, `READ_AS_LOG_ENTRY` / `STALE_LOCAL_READ`), independent 5-safety invariant checkers, and bounded state exploration |
 | **`v0.6.0`** | Extensibility | `@paradox/sdk` (cooperative async execution, `SdkReproducibilityArtifactV1`), `@paradox/cli` (`5>1>4>3>2>0` exit codes), sequential batch sweeps, fail-closed 5-state assertions, `29` reference labs, and offline bundle staging |
 | **`v0.6.1`** | Integrity | Confirmed `P0`/`P1` correctness fixes (`D-01`–`D-10`, `D-12a/b/c/d`, `D-13`, confirmed `D-14` items), non-destructive workspace recovery UX, and closed CI verification gaps (`f1b0d2a`) |
-| **`v0.7.0`** | Validation *(RC)* | Independent non-circular `validation/` oracles (`59/59` mutation fixtures), `D-11` exact analytics, `D-12e`/`D-14c/d`/`D-15` fixes, `400`-seed Raft deep campaign, optimization (`< 5%` SDK E2E overhead, `58 ms` CLI cold start), deep CI gates, and `STABILITY_POLICY.md` Draft |
+| **`v0.7.0`** | Validation | Independent non-circular `validation/` oracles (`59/59` mutation fixtures), `D-11` exact analytics, `D-12e`/`D-14c/d`/`D-15` fixes, `400`-seed Raft deep campaign, optimization (`< 5%` SDK E2E overhead, `58 ms` CLI cold start), deep CI gates, and `STABILITY_POLICY.md` Draft (`6812215`) |
+| **`v0.8.0`** | Hardening *(RC)* | Threat model, `main` deep CI (`H-01`), `10,000`-case fuzzing (`F-01`–`F-04`), `R-01` bomb defense, bounded stress (`8/8`) & 2h soak harness, IDB `v3` (`H-05`–`H-08`, `R-02`) & CLI IO (`H-09`, `UQ-041`/`UQ-042`) hardening, CycloneDX SBOM (`H-14`), Studio `ErrorBoundary`/worker/import/a11y (`H-02`–`H-04`, `H-12`–`H-13`), and [`RECOVERY_RUNBOOK.md`](./docs/RECOVERY_RUNBOOK.md) |
 
 ### What PARADOX Is Not
 

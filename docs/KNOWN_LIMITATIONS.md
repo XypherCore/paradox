@@ -1,7 +1,7 @@
 # PARADOX `v0.7.0` (`Validation`) — Known Limitations & Scope Boundaries
 
-**Applies To:** `release/v0.7.0` (`Validation` release candidate, Apache-2.0) building on `main` (`v0.6.1` @ `f1b0d2a`)  
-**Last Updated:** 2026-12-27
+**Applies To:** `release/v0.8.0` (`Hardening` release candidate, Apache-2.0) building on `main` (`v0.7.0` @ `6812215`)  
+**Last Updated:** 2026-12-29
 
 ---
 
@@ -71,4 +71,9 @@
 4. **Deferred Trace-Lineage Sealing Trade-off:** `P7.4` lazy sealing eliminated `v0.6.1`'s `+38%`–`+60%` immediate SDK `runToCompletion()` overhead (`-4.70%` to `+1.65%` now), shifting segment sealing to the first explicit checkpoint/fork/compare/export call (`1,005.13 ms` on `157,675`-event Core checkpoint; `scaled1000ReqSdkCompareAsyncMs` `324.79 -> 477.25 ms`). See [`docs/BENCHMARK_METHODOLOGY.md`](./BENCHMARK_METHODOLOGY.md) §5.2.
 5. **Pre-`1.0.0` Surface & Offline Notes:** [`docs/STABILITY_POLICY.md`](./STABILITY_POLICY.md) is **`Draft — Pre-1.0.0`**; `@xyphercore` npm scope remains unpublished/unverified; `gh` CLI was unavailable locally to API-query `v0.6.1` CI `#51978578778` or `v0.7.0` CI `#52371434190`/`#52370417795`; Rolldown emits one benign notice that `react-compiler-runtime` `"use no memo"` may not be preserved.
 6. **Historical `D-15` Affected-Version Range (`UQ-045`):** Raft defect `D-15` (`startElection()` / `RequestVote` could observe unpersisted `volatileLog` while a prior-term `LOG_APPEND` was in-flight on disk under clock skew) was discovered and fixed **before** `v0.7.0` merged (`1fbcf67`). **`v0.7.0` and `v0.8.0` are not affected**; historical published releases `v0.5.0`–`v0.6.1` *were* affected. Users running `v0.5.0`–`v0.6.1` should upgrade to `>= v0.7.0`.
-7. **Security & Hardening Non-Guarantees (`v0.8.0`):** No protection is claimed against compromised operating systems, browsers, Node.js runtimes, or arbitrary malicious JS / hostile `Proxy` objects in the same process. Cryptographic digests verify consistency only (not authenticity). POSIX symlink/rename operations retain a documented residual TOCTOU window (`R-04`), and unsigned local SBOMs/checksums are not signed SLSA Level 3 provenance.
+7. **Security & Hardening Non-Guarantees (`v0.8.0`):** No protection is claimed against compromised operating systems, browsers, Node.js runtimes, or arbitrary malicious JS / hostile `Proxy` objects in the same process. Cryptographic digests verify consistency only (not authenticity). POSIX symlink/rename operations retain a documented residual TOCTOU window (`R-04`), parent-directory `fsync` is not guaranteed portably across filesystems, and unsigned local SBOMs/checksums are not signed SLSA Level 3 provenance.
+8. **Open `v0.8.0` Release Gates & Empirical Notes:**
+   - **2-hour wall-clock soak (`UQ-040`):** Harness [`validation/stress/run-soak.mjs`](../validation/stress/run-soak.mjs) (`pnpm hardening:soak`) is implemented and smoke-verified (`HARNESS_VERIFICATION_ONLY`, `9.1 s` / `357,712` events), but the full 2-hour wall-clock run has **not** yet been executed.
+   - **Transitive `devDependencies` audit (`R-06`):** `pnpm audit --prod` reports **`0` runtime vulnerabilities**. Full audit (`246` packages) reports `4` transitive `devDependencies` advisories (`eslint` -> `cross-spawn@7.0.6` `1 critical` + `2 high` Windows-only, `minimatch@11.0.9` `1 low`); `pnpm-lock.yaml` was not modified pending maintainer approval ([`v0.8.0-pnpm-audit.json`](../validation/evidence/v0.8.0-pnpm-audit.json)).
+   - **Studio non-worker chunk size:** `index-BExVYJFL.js` measures **`320,143 B`** (`+143 B` above the `320,000 B` decimal target, `-7,537 B` below `verify-dist`'s `327,680 B` binary `320 KiB` gate; worker `729,662 B`; `0` `.js.map`).
+   - **WCAG AA:** `--text-muted` was raised to `#8e98a6` (`5.41–6.66:1`) and `prefers-reduced-motion` was added, but automated checks do not claim full WCAG 2.1 AA conformance.
