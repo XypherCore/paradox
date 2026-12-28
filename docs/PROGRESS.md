@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-29  
-**Active Version:** `v0.8.0` — Hardening (`P8.0` Complete — Proceeding through `P8.3` Review Gate)  
+**Active Version:** `v0.8.0` — Hardening (`P8.1` Complete — Advancing to `P8.2`)  
 **Active Branch:** `release/v0.8.0` (branched off synchronized `main` / tag `v0.7.0` @ `6812215447e0dd0be939b55a06723cd477e3d982`)  
 **Repository Baseline:** `v0.6.1` — Integrity (`f1b0d2a`) + `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
@@ -26,6 +26,13 @@
 ---
 
 ## Active Milestone Log: `v0.8.0` (`release/v0.8.0` — Hardening)
+
+### Phase P8.1 — Input Security & Deterministic Fuzzing (`Complete`)
+- [x] Fixed **`H-11`** (`packages/core/src/canonical.ts`): `canonicalStringify()` enforces `maxDepth = 32` + cycle `seen` guard (allowing shared non-cyclic siblings); `deepCloneJson()` rejects non-plain objects (`Date`/`Map`/`Set`) and wraps throwing getters as `ParadoxError`.
+- [x] Fixed **`H-10`** (`packages/cli/src/safe-json.ts` across `compare`, `replay`, `validate`): pre-parse complexity/depth + prototype-pollution + non-finite checks and `Object.hasOwn()` guards.
+- [x] Mitigated **`R-01`** (`packages/schema/src/security.ts` `assertRawJsonComplexity()`): `16 MiB` empty-object bomb dropped from `1,827 ms` / `+732.9 MiB` RSS to **`82.15 ms` / `+15.93 MiB` RSS** (`maxContainers = max(100_000, floor(maxBytes / 32))`).
+- [x] Built [`validation/fuzz/run-fuzz.mjs`](../validation/fuzz/run-fuzz.mjs) + [`bomb-probe.mjs`](../validation/fuzz/bomb-probe.mjs) (`10,000/10,000` stratified cases, `0` unexpected accept/reject, `0` crashes, `0` timeouts, `20` unique rejection codes; evidence in [`v0.8.0-fuzz-report.json`](../validation/evidence/v0.8.0-fuzz-report.json)).
+- [x] Caught & fixed **`4` real fuzz defects** (`F-01` JSON `1e309` -> `Infinity`, `F-02` throwing/non-finite host `nowMs()` escaping SDK, `F-03` unbounded `PositionSchema` `1e20`, `F-04` sparse-array hole invalid JSON in `canonicalStringify`); promoted to permanent tests (`v080-p81-canonical.test.ts`, `v080-p81-json-safety.test.ts`, `v080-p81-fuzz-regressions.test.ts`). Verified `84/84` files / `364/364` tests.
 
 ### Phase P8.0 — Synchronization, Threat Model, Compatibility & CI Fix (`Complete`)
 - [x] Synchronized local `main` (`ff-only`), fetched `v0.7.0` (`6812215447e0dd0be939b55a06723cd477e3d982`), pruned deleted `origin/release/v0.7.0`, created `release/v0.8.0`.

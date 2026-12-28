@@ -1,0 +1,226 @@
+{
+  "schemaVersion": "1.0.0",
+  "phase": "P8.1",
+  "masterSeed": "0x50415244",
+  "durationMs": 704057.22,
+  "passed": true,
+  "bombProbe": {
+    "probe": "R-01-post-fix",
+    "results": [
+      {
+        "label": "2MiB_array_empty_obj_699k",
+        "bytes": 2097004,
+        "ms": 12.29,
+        "heapDeltaMiB": 2.03,
+        "rssDeltaMiB": 2.35,
+        "outcome": "REJECTED:INVALID_EXPERIMENT_SCHEMA",
+        "errMessage": "JSON structural complexity exceeds maximum allowed containers (100000)"
+      },
+      {
+        "label": "16MiB_array_empty_obj_5.59M",
+        "bytes": 16770004,
+        "ms": 82.15,
+        "heapDeltaMiB": 13.28,
+        "rssDeltaMiB": 15.93,
+        "outcome": "REJECTED:INVALID_EXPERIMENT_SCHEMA",
+        "errMessage": "JSON structural complexity exceeds maximum allowed containers (524288)"
+      },
+      {
+        "label": "depth32_valid_json",
+        "bytes": 65,
+        "ms": 0.19,
+        "heapDeltaMiB": 0.01,
+        "rssDeltaMiB": 0,
+        "outcome": "ACCEPTED",
+        "errMessage": null
+      },
+      {
+        "label": "depth33_rejected_json",
+        "bytes": 67,
+        "ms": 0.08,
+        "heapDeltaMiB": 0.01,
+        "rssDeltaMiB": 0,
+        "outcome": "REJECTED:INVALID_EXPERIMENT_SCHEMA",
+        "errMessage": "JSON nesting depth exceeds maximum allowed (32)"
+      },
+      {
+        "label": "string_with_fake_braces",
+        "bytes": 120011,
+        "ms": 2.05,
+        "heapDeltaMiB": 0.15,
+        "rssDeltaMiB": 0.32,
+        "outcome": "ACCEPTED",
+        "errMessage": null
+      }
+    ]
+  },
+  "overall": {
+    "attempted": 10000,
+    "completed": 10000,
+    "acceptedAsExpected": 1304,
+    "rejectedAsExpected": 8696,
+    "unexpectedAcceptance": 0,
+    "unexpectedRejection": 0,
+    "crashed": 0,
+    "timedOut": 0,
+    "skipped": 0,
+    "uniqueRejectionCodes": {
+      "REJECTED:INVALID_EXPERIMENT_SCHEMA": 3,
+      "INVALID_EXPERIMENT_SCHEMA": 3476,
+      "INVALID_STATE": 839,
+      "SURROGATE_NORMALIZED_OK": 137,
+      "DUPLICATE_ID": 188,
+      "SELF_LOOP_LINK": 188,
+      "DANGLING_LINK_ENDPOINT": 188,
+      "UNSUPPORTED_ENGINE_COMPATIBILITY": 143,
+      "INCOMPATIBLE_SCHEMA": 378,
+      "NON_MONOTONIC_COMMAND_SEQ": 140,
+      "SNAPSHOT_INTEGRITY_FAILED": 510,
+      "INCOMPATIBLE_SNAPSHOT_VERSION": 160,
+      "INCOMPATIBLE_SNAPSHOT": 95,
+      "INVALID_ARGUMENT": 1428,
+      "MISSING_FLAG_VALUE": 135,
+      "INVALID_JSON": 134,
+      "UNKNOWN_FLAG": 134,
+      "DUPLICATE_FLAG": 134,
+      "CONFLICTING_FLAGS": 134,
+      "INTERNAL_ERROR": 152
+    }
+  },
+  "bySurface": {
+    "1-json-utf8-canonical": {
+      "attempted": 1500,
+      "completed": 1500,
+      "acceptedAsExpected": 122,
+      "rejectedAsExpected": 1378,
+      "unexpectedAcceptance": 0,
+      "unexpectedRejection": 0,
+      "crashed": 0,
+      "timedOut": 0,
+      "skipped": 0,
+      "uniqueRejectionCodes": {
+        "REJECTED:INVALID_EXPERIMENT_SCHEMA": 3,
+        "INVALID_EXPERIMENT_SCHEMA": 551,
+        "INVALID_STATE": 687,
+        "SURROGATE_NORMALIZED_OK": 137
+      }
+    },
+    "2-schema-topology": {
+      "attempted": 2000,
+      "completed": 2000,
+      "acceptedAsExpected": 120,
+      "rejectedAsExpected": 1880,
+      "unexpectedAcceptance": 0,
+      "unexpectedRejection": 0,
+      "crashed": 0,
+      "timedOut": 0,
+      "skipped": 0,
+      "uniqueRejectionCodes": {
+        "DUPLICATE_ID": 188,
+        "SELF_LOOP_LINK": 188,
+        "DANGLING_LINK_ENDPOINT": 188,
+        "UNSUPPORTED_ENGINE_COMPATIBILITY": 143,
+        "INCOMPATIBLE_SCHEMA": 188,
+        "INVALID_EXPERIMENT_SCHEMA": 985
+      }
+    },
+    "3-faults-commands": {
+      "attempted": 1200,
+      "completed": 1200,
+      "acceptedAsExpected": 80,
+      "rejectedAsExpected": 1120,
+      "unexpectedAcceptance": 0,
+      "unexpectedRejection": 0,
+      "crashed": 0,
+      "timedOut": 0,
+      "skipped": 0,
+      "uniqueRejectionCodes": {
+        "INVALID_EXPERIMENT_SCHEMA": 980,
+        "NON_MONOTONIC_COMMAND_SEQ": 140
+      }
+    },
+    "4-snapshots-bundles": {
+      "attempted": 1500,
+      "completed": 1500,
+      "acceptedAsExpected": 60,
+      "rejectedAsExpected": 1440,
+      "unexpectedAcceptance": 0,
+      "unexpectedRejection": 0,
+      "crashed": 0,
+      "timedOut": 0,
+      "skipped": 0,
+      "uniqueRejectionCodes": {
+        "SNAPSHOT_INTEGRITY_FAILED": 320,
+        "INVALID_EXPERIMENT_SCHEMA": 960,
+        "INCOMPATIBLE_SNAPSHOT_VERSION": 160
+      }
+    },
+    "5-artifacts-batches": {
+      "attempted": 1000,
+      "completed": 1000,
+      "acceptedAsExpected": 50,
+      "rejectedAsExpected": 950,
+      "unexpectedAcceptance": 0,
+      "unexpectedRejection": 0,
+      "crashed": 0,
+      "timedOut": 0,
+      "skipped": 0,
+      "uniqueRejectionCodes": {
+        "SNAPSHOT_INTEGRITY_FAILED": 190,
+        "INCOMPATIBLE_SCHEMA": 190,
+        "INCOMPATIBLE_SNAPSHOT": 95,
+        "INVALID_ARGUMENT": 475
+      }
+    },
+    "6-cli-args-io": {
+      "attempted": 1000,
+      "completed": 1000,
+      "acceptedAsExpected": 60,
+      "rejectedAsExpected": 940,
+      "unexpectedAcceptance": 0,
+      "unexpectedRejection": 0,
+      "crashed": 0,
+      "timedOut": 0,
+      "skipped": 0,
+      "uniqueRejectionCodes": {
+        "INVALID_ARGUMENT": 269,
+        "MISSING_FLAG_VALUE": 135,
+        "INVALID_JSON": 134,
+        "UNKNOWN_FLAG": 134,
+        "DUPLICATE_FLAG": 134,
+        "CONFLICTING_FLAGS": 134
+      }
+    },
+    "7-sdk-lifecycle": {
+      "attempted": 800,
+      "completed": 800,
+      "acceptedAsExpected": 192,
+      "rejectedAsExpected": 608,
+      "unexpectedAcceptance": 0,
+      "unexpectedRejection": 0,
+      "crashed": 0,
+      "timedOut": 0,
+      "skipped": 0,
+      "uniqueRejectionCodes": {
+        "INVALID_STATE": 152,
+        "INVALID_ARGUMENT": 304,
+        "INTERNAL_ERROR": 152
+      }
+    },
+    "8-trace-contract-boundaries": {
+      "attempted": 1000,
+      "completed": 1000,
+      "acceptedAsExpected": 620,
+      "rejectedAsExpected": 380,
+      "unexpectedAcceptance": 0,
+      "unexpectedRejection": 0,
+      "crashed": 0,
+      "timedOut": 0,
+      "skipped": 0,
+      "uniqueRejectionCodes": {
+        "INVALID_ARGUMENT": 380
+      }
+    }
+  },
+  "failures": []
+}

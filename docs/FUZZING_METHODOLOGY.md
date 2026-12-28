@@ -47,6 +47,19 @@ Machine-readable report (`validation/evidence/v0.8.0-fuzz-report.json`) reports 
 
 ---
 
-## 4. `P8.1` Execution Findings
+## 4. `P8.1` Execution Findings (`validation/evidence/v0.8.0-fuzz-report.json`)
 
-*(Populated at conclusion of `P8.1`, including empirical `R-01` shallow JSON bomb heap/CPU measurements.)*
+- **Campaign Result:** **`10,000 / 10,000` passed** (`masterSeed = 0x50415244`):
+  - `attempted: 10000`, `completed: 10000`, `acceptedAsExpected: 1304`, `rejectedAsExpected: 8696`, `unexpectedAcceptance: 0`, `unexpectedRejection: 0`, `crashed: 0`, `timedOut: 0`, `skipped: 0`.
+  - **`20` unique rejection codes** exercised across all 8 surfaces (e.g., `INVALID_EXPERIMENT_SCHEMA`, `INVALID_STATE`, `DUPLICATE_ID`, `SELF_LOOP_LINK`, `DANGLING_LINK_ENDPOINT`, `UNSUPPORTED_ENGINE_COMPATIBILITY`, `INCOMPATIBLE_SCHEMA`, `NON_MONOTONIC_COMMAND_SEQ`, `SNAPSHOT_INTEGRITY_FAILED`, `INCOMPATIBLE_SNAPSHOT_VERSION`, `INCOMPATIBLE_SNAPSHOT`, `INVALID_ARGUMENT`, `INVALID_JSON`, `INTERNAL_ERROR`).
+  - *Wall-clock note:* Run `task-1071` reported `durationMs = 704,057 ms` (host sleep/pause occurred mid-run; active execution on the immediately preceding run over `9,975/10,000` cases completed in `8.53 s`).
+- **`R-01` Shallow JSON Allocation Amplification (Before vs After `assertRawJsonComplexity`):**
+  - `2 MiB` empty-object array (`699,001` objects): `304.25 ms` / `+193.44 MiB` RSS / `+85.69 MiB` heap -> **`12.29 ms` / `+2.35 MiB` RSS / `+2.03 MiB` heap** (`98.8%` RSS drop).
+  - `16 MiB` empty-object array (`5,590,001` objects): `1,827.4 ms` / `+732.9 MiB` RSS / `+391.1 MiB` heap -> **`82.15 ms` / `+15.93 MiB` RSS / `+13.28 MiB` heap** (`97.9%` RSS drop).
+  - Legitimate bundle baseline (`lab-01` `1.88 MiB`): `12,068` containers (`156.2 B/container`), so `maxContainers = Math.max(100_000, Math.floor(maxBytes / 32))` (`524,288` at `16 MiB`) retains ~`5×` headroom.
+- **Four Genuine Defects Caught & Promoted to Regression Tests:**
+  - **`F-01`:** `assertSafeParsedJson()` and `safeParseCliJson()` accepted `1e309` (`Infinity` from `JSON.parse`). Fixed to reject non-finite numbers cleanly.
+  - **`F-02`:** Throwing/non-finite host `nowMs()` in `SimulationSession` escaped as raw `Error`. Wrapped into `ParadoxSdkError("INTERNAL_ERROR")`.
+  - **`F-03`:** `PositionSchema` accepted `1e20` canvas coordinates. Bounded to `[-1_000_000, 1_000_000]`.
+  - **`F-04`:** `canonicalStringify([1, , 3])` emitted invalid JSON `"[1,,3]"` because `Array.prototype.map` skips sparse holes. Fixed via indexed `for` loop (`"[1,null,3]"`).
+- **Non-Sandboxed Proxy Boundary:** Arbitrary hostile JS `Proxy` objects in the same process remain explicitly outside the threat model.

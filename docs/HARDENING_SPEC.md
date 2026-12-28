@@ -33,13 +33,13 @@
 | **`H-07`** | Medium | `packages/studio/src/storage/indexeddb.ts:572` | CONFIRMED | `listExperiments()` silently skips rows missing `.definition` or non-objects. | `P8.3` |
 | **`H-08`** | Medium | `packages/studio/src/storage/indexeddb.ts:449-480` | CONFIRMED | `saveWorkspace()` omits `M-02` cross-entity reference/cycle validation. | `P8.3` |
 | **`H-09`** | Medium | `packages/cli/src/io.ts` | CONFIRMED | Non-regular input files, lossy UTF-8 (`Exit 5` per `UQ-042`), `0o644` temp files, symlink output reject (`UQ-041`). | `P8.4` |
-| **`H-10`** | Medium | `packages/cli/src/commands/{compare,replay,validate}.ts` | CONFIRMED | Raw `JSON.parse()` prior to prototype/depth sanitization (`validate.ts` double-parse + `in` check). | `P8.1` |
-| **`H-11`** | Medium | `packages/core/src/canonical.ts:125-143` | CONFIRMED | `canonicalStringify()` lacks `maxDepth` and cycle (`seen`) guard. | `P8.1` |
+| **`H-10`** | Medium | `packages/cli/src/commands/{compare,replay,validate}.ts` | **FIXED (`P8.1`)** | Added `packages/cli/src/safe-json.ts` (pre-parse complexity/depth + prototype + non-finite check) and `Object.hasOwn()` guards. | `P8.1` |
+| **`H-11`** | Medium | `packages/core/src/canonical.ts` | **FIXED (`P8.1`)** | Added `maxDepth = 32` + cycle `seen` guard + sparse-array fix (`F-04`) to `canonicalStringify()`, and plain-object + throwing-getter guards to `deepCloneJson()`. | `P8.1` |
 | **`H-12`** | Medium | `packages/studio/src/styles/{tokens,studio}.css` | CONFIRMED | `--text-muted` contrast fails WCAG AA (`~3.25–3.44:1`); add defensive `prefers-reduced-motion`. | `P8.5` |
 | **`H-13`** | Low-Med | `packages/studio/src/App.tsx:29-78` | CONFIRMED | `Escape` omits `selectLink(null)`; `Space` triggers `runSimulation()` on terminal state. | `P8.5` |
 | **`H-14`** | Low-Med | `scripts/lib/dist-staging.mjs:55-60` | CONFIRMED | Secret regex list lags `ci.yml`; add zero-dep CycloneDX SBOM + `SHA256SUMS.txt`. | `P8.4` |
 | **`H-15`** | Low | `packages/sdk/src/{batch,validation}.ts` | CONFIRMED | Redundant `assertSafeJsonStructure()` immediately before single-pass `deepCloneJson()`. | `P8.2` |
-| **`R-01`** | Suspected | `packages/schema/src/security.ts`, `canonical.ts` | TO MEASURE | Shallow `2 MiB` / `16 MiB` JSON object-bomb allocation amplification (`UQ-043`). | `P8.1` |
+| **`R-01`** | Confirmed & Mitigated | `packages/schema/src/security.ts`, `canonical.ts` | **MITIGATED (`P8.1`)** | `16 MiB` empty-object bomb spiked `+732.9 MiB` RSS / `1,827 ms`; `assertRawJsonComplexity()` cut it to `+15.93 MiB` RSS / `82 ms` (`maxContainers = max(100k, floor(maxBytes/32))`). | `P8.1` |
 | **`R-02`** | Suspected | `packages/studio/src/storage/indexeddb.ts:269-275` | TO REPRODUCE | Malformed legacy `v2 -> v3` rows skipped prior to `deleteObjectStore`. | `P8.3` |
 | **`R-03`** | Suspected | `packages/sdk/src/session.ts` | TO MEASURE | Deferred lazy trace-sealing memory retention across repeated branch churn. | `P8.2` |
 | **`R-04`** | Residual | `packages/cli/src/io.ts` | DOCUMENTED | POSIX symlink/rename TOCTOU without portable `openat(O_NOFOLLOW)`. | `P8.4` |
