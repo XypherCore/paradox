@@ -1,70 +1,65 @@
 # PARADOX — Security & Resource Safety Specification
 
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-29  
+**Applies To:** PARADOX `v0.8.0` — Hardening (`release/v0.8.0`; built on `v0.7.0` @ `6812215`)  
+**Companion Docs:** [THREAT_MODEL.md](./THREAT_MODEL.md) · [HARDENING_SPEC.md](./HARDENING_SPEC.md) · [FUZZING_METHODOLOGY.md](./FUZZING_METHODOLOGY.md) · [SECURITY.md](../SECURITY.md)
 
 ---
 
-## 1. Threat Model & Core Security Guarantees
+## 1. Execution Model & Threat Boundaries
 
-PARADOX runs client-side on untrusted experiment JSON files. Its primary threats are:
-1. Arbitrary code execution or prototype pollution via imported JSON files.
-2. Unauthorized data exfiltration or unexpected network requests during simulation runs.
-3. Browser tab denial-of-service (OOM, infinite loops, UI freeze) caused by pathological topologies or zero-time event cycles.
-4. Misunderstanding public static bundle visibility or accidentally entering confidential production secrets.
+PARADOX executes simulations locally across **two** host planes:
+1. **Browser Studio (`@paradox/studio`):** Static client bundle, isolated ES module Web Worker (`simulation.worker.ts`), and origin-scoped IndexedDB `v3`.
+2. **Headless Node.js (`@paradox/sdk`, `@paradox/cli`):** Programmatic ES2022 library and local subprocess CLI with bounded streaming IO and atomic file replacement.
 
----
+Threats are strictly separated between **untrusted declarative inputs** (in scope) and **arbitrary malicious code running inside the same Node.js process or browser origin** (out of scope — no sandbox claimed against compromised OS, browser, runtime, or hostile JS `Proxy` traps).
 
-## 2. Network Isolation Architecture (CSP Primary + Worker Defense in Depth)
-
-### Legitimate Static Asset Loading vs. Prohibited Simulation Network Activity
-PARADOX strictly distinguishes:
-- **Legitimate App Hydration:** The browser fetching static application HTML, compiled Vite JS/CSS chunks, and the static simulation worker script from `'self'` origin.
-- **Prohibited Runtime / Simulation Network Activity:** Any `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator.sendBeacon`, external font/CDN load, user-supplied URL fetch, or hidden telemetry emitted during application runtime or simulation execution.
-
-### Primary Isolation Mechanism: Content Security Policy (CSP)
-Production builds enforce strict W3C CSP Level 3 headers (deployed via Cloudflare Pages `_headers`, plus `<meta http-equiv="Content-Security-Policy">` fallback for non-HTTP-header contexts—noting that browsers enforce `frame-ancestors` strictly via HTTP response headers rather than `<meta>` tags):
-
-```http
-Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';
-```
-
-*Note on local development only:* Vite HMR development mode requires local dev-server WebSocket (`connect-src 'self' ws://localhost:* http://localhost:*`) strictly in dev mode, whereas **production builds and Playwright E2E security verification run with `connect-src 'none'`**.
-
-### Defense in Depth: Web Worker API Lockdown
-Before initializing `@paradox/core` inside `simulation.worker.ts`, bootstrap code shadows/disables network interfaces (`fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator.sendBeacon`) on `globalThis` so any unexpected call fails deterministically even if an execution environment lacks strict CSP headers.
+> **Integrity Consistency ≠ Authenticity:** SHA-256 digests (`snapshotDigest`, `segmentDigest`, `configDigest`, `recordedCommandsDigest`, `traceDigest`, `batchDigest`) check internal consistency only, not author authenticity. Correctly hashed but semantically invalid snapshots or bundles are still rejected.
 
 ---
 
-## 3. Input Validation & Safe Parsing
+## 2. Browser Network Isolation (CSP Primary + Worker Defense in Depth)
 
-- **Zero Dynamic Code Execution:** Never use `eval()`, `new Function()`, `setTimeout(string)`, `z.config({ jitless: true })` disabled probes, or `innerHTML` with unescaped experiment metadata.
-- **Bounded Payload Ceilings:** Reject Experiment v1 JSON exceeding **`2 MiB` (`2_097_152` bytes)** and Workspace Bundle v2 JSON exceeding **`16 MiB` (`16_777_216` bytes)** prior to `JSON.parse`.
-- **Prototype Pollution Guard:** Recursively reject keys `__proto__`, `constructor`, and `prototype` up to `maxJsonDepth = 32` via `assertSafeJsonStructure`.
-- **Snapshot & Segment Integrity Verification:** Verify SHA-256 `snapshotDigest` and `segmentDigest` on bundle import and IndexedDB workspace load (`SNAPSHOT_INTEGRITY_FAILED` / `INVALID_STATE` on tampering).
-- **Version Gate (`v0.3.0`):** Accept schema `"1.0.0"` and `"1.1.0"` only (explicitly enforcing `"1.1.0"` and `>=0.3.0` engine range for replication models; incompatible persisted workspaces stay intact in IndexedDB without silent erasure).
-- **Primary Vulnerability Disclosure:** See root [`SECURITY.md`](../SECURITY.md) for pre-public-release vulnerability reporting and bundle hygiene rules.
+- **HTTP Header Policy (`packages/studio/public/_headers` + Vite preview):**
+  ```http
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';
+  ```
+- **Build-Time `<meta>` Fallback:** `productionCspMetaPlugin()` in [`packages/studio/vite.config.ts`](../packages/studio/vite.config.ts) injects the `<meta http-equiv="Content-Security-Policy">` tag (excluding `frame-ancestors`, which browsers enforce strictly via HTTP headers) into `packages/studio/dist/index.html`.
+- **Defense in Depth:** [`packages/studio/src/worker/network-lockdown.ts`](../packages/studio/src/worker/network-lockdown.ts) shadows `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, and `navigator.sendBeacon` before hydrating `@paradox/core`.
+- **Zero Dynamic Code:** Zero `eval`, `new Function`, string `setTimeout`, or `innerHTML`; Zod v4 uses `z.config({ jitless: true })` in both `@paradox/schema` and `@paradox/branching`.
 
 ---
 
-## 4. Concrete Resource Bounds & Denial-of-Service Protection
+## 3. Input Validation, Serialization & CLI/SDK Safety
 
-| Resource | Ceiling | Protection Mechanism |
+- **Declarative Schemas:** `"1.0.0"`–`"1.3.0"` accepted (`>=0.1.0 <0.9.0`, with legacy compatibility rungs `"v0.1.0"`–`"v0.7.0"`). No schema `"1.4.0"` exists in `v0.8.0`.
+- **Payload Caps:** `2 MiB` (`2_097_152 B`) experiment/reproducibility artifact; `16 MiB` (`16_777_216 B`) `WorkspaceBundleV2`; `1 MiB` batch spec.
+- **Structural Sanitization:** `MAX_JSON_DEPTH = 32`, recursive rejection of `__proto__`, `constructor`, `prototype`, non-finite numbers, circular references, and unsupported non-JSON types.
+- **SDK Isolation:** Private `#` encapsulation, defensive ingress/egress cloning, single-flight async operation guards (`OPERATION_IN_PROGRESS`), cooperative slicing, and `FAILED_INTERNAL` separation from deterministic limit halts.
+- **CLI Security (`P8.4` Hardening Targets):** Exit-code precedence `5 > 1 > 4 > 3 > 2 > 0`; strict JSON `stdout` isolation; streaming chunk byte-limit enforcement; regular-file input checks; strict UTF-8 rejection (`INVALID_INPUT_OR_COMPATIBILITY`, exit `5`, per `UQ-042`); symlink output target rejection (`UQ-041`); `0o600` temp files with cleanup & atomic rename; explicit disclosure of residual POSIX TOCTOU (`R-04`) and atomic visibility vs filesystem durability.
+
+---
+
+## 4. Concrete Resource Bounds
+
+| Resource | Default / Hard Ceiling | Enforcement Mechanism |
 | :--- | :--- | :--- |
-| Import JSON Size | `2 MiB` (Experiment v1) / `16 MiB` (Workspace Bundle v2) | Checked prior to parsing (`safeParseExperimentJson`). |
-| Topology Size | `32` nodes, `64` links default (`64` nodes, `128` links max configurable) | `DEFAULT_RESOURCE_LIMITS` / `HARD_RESOURCE_CEILINGS` validator rejection. |
-| Checkpoints & Branches | `100` checkpoints (`maxAuto = 20`/branch), `16` default / `32` hard branches/experiment, `4 MiB` warning / `8 MiB` hard max per snapshot | `CheckpointManager` FIFO unpinned eviction + `BranchManager` hard caps. |
-| Event Heap | `50_000` default / `100_000` hard max pending events | Indexed min-heap check (`RESOURCE_LIMIT_EXCEEDED`). |
-| Same-Timestamp Chain | `10_000` consecutive events at identical `virtualTimeUs` | Deterministic `ZERO_TIME_CYCLE_LIMIT_EXCEEDED` halt. |
-| Total Simulation Events | `250_000` default / `1_000_000` hard max | Deterministic `RESOURCE_LIMIT_EXCEEDED` halt. |
-| Component Queue Depth | `1_000` default / `10_000` hard max items/node | Bounded FIFO queue + schema validation ceiling. |
-| Trace Buffer | `50_000` default / `100_000` hard max events | Bounded buffer/segments + explicit `traceTruncated` indicator. |
-| Worker CPU Slice | `8 ms` per slice (execution & comparison) + watchdog abort | Yields cleanly for Pause/Cancel; watchdog kills hung worker and recreates fresh instance. |
+| Import JSON Size | `2 MiB` exp/artifact · `16 MiB` bundle · `1 MiB` batch | Pre-parse UTF-8 & streaming byte checks |
+| JSON Nesting Depth | `32` | `assertSafeParsedJson`, `deepCloneJson`, `canonicalStringify` (`P8.1`) |
+| Topology Size | `32` nodes / `64` links default (`64` / `128` hard) | Validator + `HARD_RESOURCE_CEILINGS` |
+| Event Heap & Total Events | `50k` / `100k` pending · `250k` / `1M` total | `RESOURCE_LIMIT_EXCEEDED` deterministic halt |
+| Same-Timestamp Chain | `10,000` events | `ZERO_TIME_CYCLE_LIMIT_EXCEEDED` deterministic halt |
+| Component Queue & Trace Buffer | `1k` / `10k` queue · `50k` / `100k` trace events | Bounded FIFO + `RING_BUFFER` (`traceTruncated`) or `HALT_ON_LIMIT` |
+| Checkpoints & Branches | `100` ckpts (`maxAuto = 20`/branch) · `16` / `32` branches | FIFO unpinned eviction + `BranchManager` hard caps |
+| Consensus Ceilings | `{3,5,7}` odd clusters · `<= 4` clusters · `2 MiB` snapshot cap | `CONSENSUS_SPEC.md` §7.2 + runtime snapshot budget |
+| Batch Sweeps | `concurrency: 1` · `<= 4` axes · `<= 128` runs · `<= 10M` events · `8/16 MiB` report cutoffs | Pre-execution Cartesian guard + progressive cutoff |
+| Worker CPU Slice | `8 ms` target slice + command timeout + heartbeat watchdog | Yielding + hard `terminate()` recovery |
 
 ---
 
-## 5. Privacy, Telemetry & Public Bundle Disclosure Risk
+## 5. Supply Chain, Privacy & Historical Vulnerability Notes
 
-- **Zero Telemetry / Zero Auth / Zero Payments:** `v0.1.0` collects zero analytics, zero PII, zero cookies, and makes zero backend API calls.
-- **Static Browser Bundles & Zero Secrets:** Both this Apache-2.0 open-source repository and static browser deployments (e.g., Cloudflare Pages) expose inspectable source and compiled JavaScript assets. Therefore:
-  - **Never** embed credentials, API keys, internal XypherCore hostnames, or confidential data in source files, comments, or reference labs.
-  - Display clear in-app warnings advising users **never** to enter confidential production architecture details or credentials into PARADOX Studio or exported JSON files.
+- **Dependencies:** `13` workspace packages (`10` zero-external-dep), exact pinned versions, `--frozen-lockfile`, `"private": true` on all `14` source manifests, `sourcemap: false` on Studio production builds, `0` npm packages published.
+- **CI Controls:** SHA-pinned GitHub Actions (`permissions: contents: read`, `persist-credentials: false`), `verify` + `deep-validation` (including `main` pushes per `H-01` & `UQ-044`), license/pin/zero-ext-dep/secret checks. Local SBOM (`sbom.cdx.json`) and `SHA256SUMS.txt` (`P8.4`) are unsigned local inventory/checksums — **not** signed SLSA Level 3 provenance.
+- **Historical `D-15` Notice (`UQ-045`):** Fixed before `v0.7.0` shipped (`1fbcf67`); historical releases `v0.5.0`–`v0.6.1` were affected. Upgrade to `>= v0.7.0`.
+- **Static Bundle Visibility:** Public repositories and static deployments expose compiled JavaScript; never put credentials, tokens, or internal endpoints into code, fixtures, labs, or exported JSON.

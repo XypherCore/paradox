@@ -18,8 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: paradox-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: paradox-ci-${{ github.ref }}-${{ (github.ref == 'refs/heads/main' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || 'latest' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
 
 jobs:
   verify:
@@ -114,7 +114,7 @@ jobs:
 
   deep-validation:
     name: Deep Independent Validation & 400-Seed Raft Campaign
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/release/') || github.base_ref == 'main'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -141,3 +141,27 @@ jobs:
 
       - name: Run deep independent validation (P7.1–P7.3 + 400-seed Raft campaign)
         run: pnpm validation:deep
+
+  ci-gate:
+    name: Verify Job & Deep-Validation Conclusions
+    needs: [verify, deep-validation]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      VERIFY_RESULT: ${{ needs.verify.result }}
+      DEEP_RESULT: ${{ needs.deep-validation.result }}
+      DEEP_REQUIRED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || github.base_ref == 'main' }}
+    steps:
+      - name: Enforce required job conclusions
+        run: |
+          set -euo pipefail
+          echo "verify=${VERIFY_RESULT} deep-validation=${DEEP_RESULT} deep-required=${DEEP_REQUIRED}"
+          test "${VERIFY_RESULT}" = "success"
+          if [ "${DEEP_REQUIRED}" = "true" ]; then
+            test "${DEEP_RESULT}" = "success"
+          else
+            test "${DEEP_RESULT}" = "success" -o "${DEEP_RESULT}" = "skipped"
+          fi

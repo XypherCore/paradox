@@ -6,7 +6,17 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ---
 
-## [Unreleased — `release/v0.7.0` (`Validation`)]
+## [Unreleased — `release/v0.8.0` (`Hardening`)]
+
+### Added / Changed (`v0.8.0` — Phase P8.0 Baseline Sync, Threat Model, Compatibility & CI Fix)
+- **Baseline Sync & Fresh `v0.7.0` Benchmark:** Fast-forwarded local `main` to published `v0.7.0` (`6812215447e0dd0be939b55a06723cd477e3d982`), pruned stale remote `origin/release/v0.7.0`, branched `release/v0.8.0`, and recorded fresh pre-hardening benchmarks in [`validation/evidence/v0.7.0-baseline-benchmark.json`](./validation/evidence/v0.7.0-baseline-benchmark.json).
+- **`main` Deep CI & Conclusion Gate (`H-01`, `UQ-044`, `.github/workflows/ci.yml`):** Updated `deep-validation` to execute on `refs/heads/main` pushes, switched `main`/`schedule`/`workflow_dispatch` concurrency to per-run non-cancelling groups, and added `ci-gate` verifying both `verify` and `deep-validation` conclusions explicitly.
+- **Version `"0.8.0"` & `<0.9.0` Ceilings:** Bumped root + all `13` workspace manifests and version constants to `"0.8.0"` (`"private": true`, `Apache-2.0`), extended compatibility ceilings to `<0.9.0`, and added the `"v0.7.0"` legacy rung (`>=0.7.0 <0.8.0`).
+- **Hardening Docs & Security Sync:** Created [`docs/THREAT_MODEL.md`](./docs/THREAT_MODEL.md), [`docs/HARDENING_SPEC.md`](./docs/HARDENING_SPEC.md), and [`docs/FUZZING_METHODOLOGY.md`](./docs/FUZZING_METHODOLOGY.md); updated [`SECURITY.md`](./SECURITY.md) (incl. `D-15` historical `v0.5.0`–`v0.6.1` notice per `UQ-045`), [`docs/SECURITY.md`](./docs/SECURITY.md), `docs/VERSIONING.md`, `docs/DECISIONS.md` (`DEC-039`, `UQ-039`–`UQ-045`), `docs/KNOWN_LIMITATIONS.md`, `docs/RELEASES.md`, `docs/ROADMAP.md`, and `docs/PROGRESS.md`.
+
+---
+
+## [0.7.0] — 2026-12-27 (Validation — Merged & Tagged @ `6812215`)
 
 ### Added / Changed (`v0.7.0` — Phase P7.6 Final Verification, Deep CI Gates & Evidence)
 - **Unified Validation Runner & Deep CI Job (`validation/run-all.mjs`, `.github/workflows/ci.yml`, `package.json`):** Added `pnpm validation:all` (standard CI in `verify`) and `pnpm validation:deep` (`deep-validation` job triggered on `schedule` `cron: "17 3 * * 0"`, `workflow_dispatch`, `release/**`, and PRs targeting `main`, reusing existing pinned SHAs with `permissions: contents: read`); extended CI secret scan to `validation/`; captured machine-readable output in [`validation/evidence/v0.7.0-validation-evidence.json`](./validation/evidence/v0.7.0-validation-evidence.json).

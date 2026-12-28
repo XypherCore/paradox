@@ -1,8 +1,8 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-12-27  
-**Active Version:** `v0.7.0` — Validation (`P7.0`–`P7.6` Complete — Release Candidate Ready on `release/v0.7.0`)  
-**Active Branch:** `release/v0.7.0` (branched off synchronized `main` / tag `v0.6.1` @ `f1b0d2a56ba2b024bffa1dd027ec28e5713e7c7d`)  
+**Last Updated:** 2026-12-29  
+**Active Version:** `v0.8.0` — Hardening (`P8.0` Complete — Proceeding through `P8.3` Review Gate)  
+**Active Branch:** `release/v0.8.0` (branched off synchronized `main` / tag `v0.7.0` @ `6812215447e0dd0be939b55a06723cd477e3d982`)  
 **Repository Baseline:** `v0.6.1` — Integrity (`f1b0d2a`) + `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
 ---
@@ -20,7 +20,19 @@
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **Merged & Tagged (`v0.5.0` @ `f4e4885`)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: Figure 2 Raft (`@paradox/protocols`), Schema `"1.3.0"`, consensus branching, Studio Consensus Workbench, labs `20`–`29`, `raft-explorer` + `100`-seed matrix, and [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md). |
 | **`v0.6.0`** | `release/v0.6.0` | Extensibility (SDK, CLI, Batch, Dist Staging) | **Merged & Tagged (`v0.6.0` @ `0a93f2a`)** | PR #8 merged cleanly; see [`VERIFICATION_REPORT_v0.6.0.md`](./VERIFICATION_REPORT_v0.6.0.md) (with `v0.6.1` addendum). |
 | **`v0.6.1`** | `release/v0.6.1` | Integrity Correctness & CI Patch | **Merged & Tagged (`v0.6.1` @ `f1b0d2a`)** | Remediated `D-01`–`D-10` (incl. `D-01b/c/d`), `D-12a/b/c/d`, `D-13`, confirmed `D-14` (`duplicate replicaIds` disproven); non-destructive IDB `v3` recovery; closed mandatory CI gaps; `74/74` Vitest (`335/335`), `21/21` E2E, `29/29×6` parity; see [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md). |
-| **`v0.7.0`** | `release/v0.7.0` | Validation, Oracles, Optimization & Reliability | **`P7.0`–`P7.6` Complete — Release Candidate Ready** | Independent `validation/` oracles (`59/59` fixtures, `0` audit violations), `D-11`/`D-12e`/`D-14c/d`/`D-15` + `M-01`–`M-07` fixes, `400/400` Raft seeds safe, `< 5%` SDK E2E overhead, `58.01 ms` CLI cold start, deep CI gates, fresh-checkout `paradox-gate.yml`, `STABILITY_POLICY.md`, and [`VERIFICATION_REPORT_v0.7.0.md`](./VERIFICATION_REPORT_v0.7.0.md). |
+| **`v0.7.0`** | `release/v0.7.0` | Validation, Oracles, Optimization & Reliability | **Merged & Tagged (`v0.7.0` @ `6812215`)** | Independent `validation/` oracles (`59/59` fixtures, `0` audit violations), `D-11`/`D-12e`/`D-14c/d`/`D-15` + `M-01`–`M-07` fixes, `400/400` Raft seeds safe, `< 5%` SDK E2E overhead, `58.01 ms` CLI cold start, deep CI gates, fresh-checkout `paradox-gate.yml`, `STABILITY_POLICY.md`, and [`VERIFICATION_REPORT_v0.7.0.md`](./VERIFICATION_REPORT_v0.7.0.md). |
+| **`v0.8.0`** | `release/v0.8.0` | Security, Reliability, Recovery & Fuzz Hardening | **`P8.0` In Progress (Stop at `P8.3` for review)** | Threat model, `main` deep CI (`H-01`), deterministic fuzzing (`10,000+` cases), runtime stress & 2h soak, IDB `v3` & CLI IO hardening, CycloneDX SBOM, Studio `ErrorBoundary`/worker/a11y. |
+
+---
+
+## Active Milestone Log: `v0.8.0` (`release/v0.8.0` — Hardening)
+
+### Phase P8.0 — Synchronization, Threat Model, Compatibility & CI Fix (`Complete`)
+- [x] Synchronized local `main` (`ff-only`), fetched `v0.7.0` (`6812215447e0dd0be939b55a06723cd477e3d982`), pruned deleted `origin/release/v0.7.0`, created `release/v0.8.0`.
+- [x] Captured fresh unmodified `v0.7.0` baseline benchmark in [`validation/evidence/v0.7.0-baseline-benchmark.json`](../validation/evidence/v0.7.0-baseline-benchmark.json) (`59.64 ms` bundled CLI, `160.3 MiB` batch RSS, `index` `312,043 B`, Core `-2.88%` / Repl `-4.60%` / Resil `-3.28%` / Cons `+1.84%`).
+- [x] Fixed **`H-01`** + **`UQ-044`** in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml): `deep-validation` now executes on `refs/heads/main`, per-run concurrency prevents `main`/scheduled/dispatch cancellations, and `ci-gate` checks both `verify` and `deep-validation` job conclusions explicitly.
+- [x] Bumped all `14` manifests and version constants to `"0.8.0"` (`"private": true`, `Apache-2.0`), extended compatibility ceilings to `<0.9.0`, and added `"v0.7.0"` legacy compatibility rung (`>=0.7.0 <0.8.0`).
+- [x] Authored [`THREAT_MODEL.md`](./THREAT_MODEL.md), [`HARDENING_SPEC.md`](./HARDENING_SPEC.md), and [`FUZZING_METHODOLOGY.md`](./FUZZING_METHODOLOGY.md); updated [`SECURITY.md`](../SECURITY.md), [`docs/SECURITY.md`](./SECURITY.md) (incl. `D-15` historical `v0.5.0`–`v0.6.1` range per `UQ-045`), [`VERSIONING.md`](./VERSIONING.md), [`DECISIONS.md`](./DECISIONS.md) (`DEC-039`, `UQ-039`–`UQ-045`), [`KNOWN_LIMITATIONS.md`](./KNOWN_LIMITATIONS.md), [`RELEASES.md`](./RELEASES.md), [`ROADMAP.md`](./ROADMAP.md), and [`CHANGELOG.md`](../CHANGELOG.md).
 
 ---
 

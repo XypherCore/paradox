@@ -1,6 +1,6 @@
 # PARADOX — Product Release Charters
 
-**Last Updated:** 2026-12-27  
+**Last Updated:** 2026-12-29  
 This document defines the authoritative release charters across PARADOX's planned version sequence. No version begins implementation until the preceding release gate is approved and its explicit scope, non-goals, dependencies, phases, and release criteria are locked.
 
 ---
@@ -18,7 +18,8 @@ This document defines the authoritative release charters across PARADOX's planne
 | **`v0.5.0`** | `release/v0.5.0` | Feature Release | Fixed-membership Figure 2 Raft consensus, Schema `"1.3.0"`, consensus invariants, Studio Workbench, labs `20`–`29` | Merged & Tagged (`v0.5.0` @ `f4e4885`) |
 | **`v0.6.0`** | `release/v0.6.0` | Extensibility Release | Environment-neutral `@paradox/sdk`, Node `@paradox/cli`, cooperative async, sequential sweeps, fail-closed assertions, bundled dist candidates & Studio interop | Merged & Tagged (`v0.6.0` @ `0a93f2a`) |
 | **`v0.6.1`** | `release/v0.6.1` | Maintenance / Integrity Patch | Remediate reproduced `D-01`–`D-10`, `D-12a/b/c/d`, `D-13`, confirmed `D-14` defects; non-destructive IDB `v3` recovery; close mandatory CI gaps | Merged & Tagged (`v0.6.1` @ `f1b0d2a`) |
-| **`v0.7.0`** | `release/v0.7.0` | Validation & Reliability Release | Independent `validation/` oracles, exact analytics (`D-11`), `D-12e`/`D-14c/d`/`D-15` fixes, `400`-seed Raft campaign, profiling & optimization (`P7.4`), compatibility & `STABILITY_POLICY.md`, deep CI gates | **Release Candidate Ready (`release/v0.7.0` — Pending Maintainer Merge Approval)** |
+| **`v0.7.0`** | `release/v0.7.0` | Validation & Reliability Release | Independent `validation/` oracles, exact analytics (`D-11`), `D-12e`/`D-14c/d`/`D-15` fixes, `400`-seed Raft campaign, profiling & optimization (`P7.4`), compatibility & `STABILITY_POLICY.md`, deep CI gates | **Merged & Tagged (`v0.7.0` @ `6812215`)** |
+| **`v0.8.0`** | `release/v0.8.0` | Hardening Release | Threat model, `main` deep CI fix (`H-01`), deterministic fuzzing (`10,000+` cases), runtime stress & 2h soak, IDB `v3` & CLI IO hardening, CycloneDX SBOM, Studio `ErrorBoundary`/worker/a11y | **In Progress (`P8.0`–`P8.3` Authorized — Stop at `P8.3`)** |
 
 ---
 

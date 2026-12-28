@@ -1,0 +1,73 @@
+# PARADOX `v0.8.0` — Hardening Specification & Pre-Registered Criteria
+
+**Last Updated:** 2026-12-29  
+**Branch:** `release/v0.8.0` (branched from published `v0.7.0` @ `6812215447e0dd0be939b55a06723cd477e3d982`)  
+**Engine & Product Version:** `0.8.0` (`<0.9.0`, `"v0.7.0"` legacy compatibility rung; schemas `"1.0.0"`–`"1.3.0"`, Snapshot V2, WorkspaceBundle V2, IndexedDB `v3` preserved)
+
+---
+
+## 1. Approved Architectural Decisions (`UQ-039`–`UQ-045`)
+
+| ID | Decision |
+| :--- | :--- |
+| **`UQ-039`** | Option B architecture authorization — modified by maintainer stop directive to **stop after `P8.3` for human Code Review** before proceeding to `P8.4`–`P8.6`. |
+| **`UQ-040`** | Option A — Bounded CI stress suite (`<= 3 min`) **plus** actual local 2-hour wall-clock soak (`pnpm hardening:soak`). A missing 2-hour soak remains an unresolved release gate at `P8.6`. |
+| **`UQ-041`** | Option B — Explicitly reject symlink output targets in `@paradox/cli` (`OUTPUT_IS_SYMLINK`) while documenting residual POSIX TOCTOU limitations (`R-04`). |
+| **`UQ-042`** | Modified Option A — Strict UTF-8 decoding (`TextDecoder("utf-8", { fatal: true })`) in `@paradox/cli`, returning **`INVALID_INPUT_OR_COMPATIBILITY` (exit code `5`)**, NOT exit code `2`. |
+| **`UQ-043`** | Option A — Measure shallow JSON allocation amplification (`R-01`) empirically in `P8.1` before deciding whether structural complexity/node-count bounds are warranted. |
+| **`UQ-044`** | Modified Option A — Ensure merged `main` commits execute **both** standard and deep CI validation; use per-commit/per-run concurrency groups on `main` pushes so pending release evidence is never cancelled by subsequent pushes. |
+| **`UQ-045`** | Option A — Preserve historical verification reports verbatim; disclose `D-15`'s affected-version range (`v0.5.0`–`v0.6.1`, fixed prior to `v0.7.0` merge) inside `SECURITY.md` and `docs/KNOWN_LIMITATIONS.md`. |
+
+---
+
+## 2. Hardening Defect & Risk Ledger (`H-01`–`H-15`, `R-01`–`R-06`)
+
+| ID | Severity | Location | Status (`P8.0`) | Summary & Planned Resolution | Target Phase |
+| :--- | :---: | :--- | :---: | :--- | :---: |
+| **`H-01`** | High | `.github/workflows/ci.yml` | **IN PROGRESS (`P8.0`)** | `deep-validation` skipped `push` to `refs/heads/main`; `concurrency` cancelled `main` pushes. | `P8.0` |
+| **`H-02`** | High | `packages/studio/src/components/modals/ImportExportModal.tsx:213-215` | CONFIRMED | Unguarded `file.text()` with no `file.size` ceiling and no `.catch()`. | `P8.5` |
+| **`H-03`** | High | `packages/studio/src/App.tsx`, `main.tsx` | CONFIRMED | No React `ErrorBoundary` / non-destructive recovery fallback. | `P8.5` |
+| **`H-04`** | High | `packages/studio/src/worker/worker-client.ts` | CONFIRMED | Missing `onmessageerror`, `postMessage` try/catch cleanup, listener detach, generation ID, shape check. | `P8.5` |
+| **`H-05`** | Medium | `packages/studio/src/storage/indexeddb.ts:39-52` | CONFIRMED | `decodeScopedStorageKey("0::x")` allows empty `experimentId` (and leading zeros). | `P8.3` |
+| **`H-06`** | Medium | `packages/studio/src/storage/indexeddb.ts:421-437` | CONFIRMED | `saveExperiment()` TOCTOU across separate `readonly` and `readwrite` transactions. | `P8.3` |
+| **`H-07`** | Medium | `packages/studio/src/storage/indexeddb.ts:572` | CONFIRMED | `listExperiments()` silently skips rows missing `.definition` or non-objects. | `P8.3` |
+| **`H-08`** | Medium | `packages/studio/src/storage/indexeddb.ts:449-480` | CONFIRMED | `saveWorkspace()` omits `M-02` cross-entity reference/cycle validation. | `P8.3` |
+| **`H-09`** | Medium | `packages/cli/src/io.ts` | CONFIRMED | Non-regular input files, lossy UTF-8 (`Exit 5` per `UQ-042`), `0o644` temp files, symlink output reject (`UQ-041`). | `P8.4` |
+| **`H-10`** | Medium | `packages/cli/src/commands/{compare,replay,validate}.ts` | CONFIRMED | Raw `JSON.parse()` prior to prototype/depth sanitization (`validate.ts` double-parse + `in` check). | `P8.1` |
+| **`H-11`** | Medium | `packages/core/src/canonical.ts:125-143` | CONFIRMED | `canonicalStringify()` lacks `maxDepth` and cycle (`seen`) guard. | `P8.1` |
+| **`H-12`** | Medium | `packages/studio/src/styles/{tokens,studio}.css` | CONFIRMED | `--text-muted` contrast fails WCAG AA (`~3.25–3.44:1`); add defensive `prefers-reduced-motion`. | `P8.5` |
+| **`H-13`** | Low-Med | `packages/studio/src/App.tsx:29-78` | CONFIRMED | `Escape` omits `selectLink(null)`; `Space` triggers `runSimulation()` on terminal state. | `P8.5` |
+| **`H-14`** | Low-Med | `scripts/lib/dist-staging.mjs:55-60` | CONFIRMED | Secret regex list lags `ci.yml`; add zero-dep CycloneDX SBOM + `SHA256SUMS.txt`. | `P8.4` |
+| **`H-15`** | Low | `packages/sdk/src/{batch,validation}.ts` | CONFIRMED | Redundant `assertSafeJsonStructure()` immediately before single-pass `deepCloneJson()`. | `P8.2` |
+| **`R-01`** | Suspected | `packages/schema/src/security.ts`, `canonical.ts` | TO MEASURE | Shallow `2 MiB` / `16 MiB` JSON object-bomb allocation amplification (`UQ-043`). | `P8.1` |
+| **`R-02`** | Suspected | `packages/studio/src/storage/indexeddb.ts:269-275` | TO REPRODUCE | Malformed legacy `v2 -> v3` rows skipped prior to `deleteObjectStore`. | `P8.3` |
+| **`R-03`** | Suspected | `packages/sdk/src/session.ts` | TO MEASURE | Deferred lazy trace-sealing memory retention across repeated branch churn. | `P8.2` |
+| **`R-04`** | Residual | `packages/cli/src/io.ts` | DOCUMENTED | POSIX symlink/rename TOCTOU without portable `openat(O_NOFOLLOW)`. | `P8.4` |
+| **`R-05`** | Suspected | `@paradox/studio` | TO TEST | Responsiveness at `HARD_RESOURCE_CEILINGS` (`64` nodes, `128` links). | `P8.5` |
+| **`R-06`** | Audit | `pnpm-lock.yaml` | TO AUDIT | Networked `pnpm audit` advisory verification across runtime & dev dependencies. | `P8.4` |
+
+---
+
+## 3. Pre-Registered Stress & 2-Hour Local Soak Methodology (`P8.2`, `UQ-040`)
+
+Fixed **before** executing `P8.2` stress/soak workloads:
+
+### 3.1 Bounded CI Stress Suite (`validation/stress/run-stress.mjs`, target `<= 3 min`)
+1. **Event-queue & zero-time cycle ceilings:** Verify deterministic `RESOURCE_LIMIT_EXCEEDED` at `maxPendingEvents` / `maxSimulationEvents` and `ZERO_TIME_CYCLE_LIMIT_EXCEEDED` at `maxSameTimestampEvents`.
+2. **Trace retention & eviction:** Verify both `RING_BUFFER` (exact `traceTruncated` / `truncatedCount` accounting) and `HALT_ON_LIMIT` (deterministic limit halt).
+3. **Checkpoint & workspace limits:** Verify `maxAuto = 20` FIFO eviction protecting pinned/manual/branch-base checkpoints, `hardMaxCheckpointsPerExperiment`, and `hardMaxBranchesPerExperiment = 32`.
+4. **Batch expansion & progressive report cutoffs:** Reject `> 128` Cartesian runs pre-execution; verify `8 MiB`/`16 MiB` progressive serialization bounds and `0` retained trace arrays.
+5. **Async single-flight, cancellation, timeout & disposal:** Verify `OPERATION_IN_PROGRESS` lock, `ABORTED_USER_CANCEL` vs `ABORTED_SAFETY_TIMEOUT` vs `FAILED_INTERNAL`, lock release on throwing callbacks, and zero lingering timers/handles.
+6. **Repeated run/fork/compare/delete + deferred sealing churn (`R-03`):** `100` consecutive cycles measuring post-warmup heap delta and verifying deleted branches release references cleanly.
+7. **Worker-like subprocess lifecycle churn:** Repeated spawn/message/abort/terminate verifying zero zombie handles.
+
+### 3.2 Two-Hour Local Wall-Clock Soak (`validation/stress/run-soak.mjs --duration-ms 7200000`)
+- **Workload Mix (continuous sequential loop):**
+  - Core 3-Tier (`100k+` events), Replication (`100k+`), Resilience (`100k+`), Consensus 3-Node (`100k+`), Lab `29` checkpoint -> fork -> mutate -> compare -> delete cycle, `WorkspaceBundleV2` export/parse/load round-trip, and `16`-run consensus batch sweep.
+- **Sampling Cadence:** Every `60 s` wall-clock (and after optional `global.gc()` when launched with `--expose-gc`), emit JSONL sample containing `elapsedMs`, `cycle`, `rssBytes`, `heapUsedBytes`, `heapTotalBytes`, `externalBytes`, `arrayBuffersBytes`, `maxRssBytes`, `activeResources` (`process.getActiveResourcesInfo()`), and cumulative `throughputEvPerSec`.
+- **Pre-Registered Acceptance Criteria (Post-Warmup = after first `15 min`):**
+  - **Zero** uncaught errors, assertion failures, integrity mismatches, or hung cycles.
+  - **Active handle stability:** Final handle count `<= warmupHandleCount + 2` (no unbounded timer/stream/worker leaks).
+  - **RSS / Heap Plateau:** Post-warmup linear regression slope on `heapUsed` `<= 0.25 MiB / min` (and total post-warmup `heapUsed` growth `<= 64 MiB` across the remaining `105 min`), distinguishing JIT/allocator warmup plateaus from sustained retention leaks.
+  - **Peak RSS:** `< 768 MiB` throughout local soak.
+- **Honesty Rule:** Short smoke runs verify harness mechanics only and are **never** substituted for the actual 2-hour wall-clock soak (`elapsedMs >= 7_200_000`). Finite soak results never prove universal absence of memory leaks.
