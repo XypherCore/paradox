@@ -38,6 +38,7 @@ import {
   preflightOutputPaths,
   readInputWithByteLimit
 } from "../io.js";
+import { safeParseCliJson } from "../safe-json.js";
 
 const REPLAY_FLAG_SPECS: readonly FlagSpec[] = [
   ...RUN_FLAG_SPECS,
@@ -98,25 +99,16 @@ export async function runReplayCommand(argv: readonly string[], io: CliIoStreams
     ...(io.stdinStream !== undefined ? { stdinStream: io.stdinStream } : {})
   });
 
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(rawText);
-  } catch (err) {
-    throw new CliFailureError(
-      EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
-      "INVALID_JSON",
-      `Invalid JSON in replay input: ${err instanceof Error ? err.message : String(err)}`
-    );
-  }
+  const parsedJson = safeParseCliJson(rawText, "replay input", maxPrimaryBytes);
 
   const isObj = Boolean(parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson));
   const record = isObj ? (parsedJson as Record<string, unknown>) : {};
   const detectedKind: "artifact" | "bundle" | "experiment" =
     kind !== "auto"
       ? kind
-      : "reproducibilityFormatVersion" in record
+      : Object.hasOwn(record, "reproducibilityFormatVersion")
         ? "artifact"
-        : "bundleVersion" in record
+        : Object.hasOwn(record, "bundleVersion")
           ? "bundle"
           : "experiment";
 

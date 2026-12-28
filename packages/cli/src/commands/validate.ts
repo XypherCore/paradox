@@ -15,6 +15,7 @@ import {
 } from "../args.js";
 import { buildOutputPreflightEntries, writePrimaryOutput } from "../execution.js";
 import { CliFailureError, EXIT_CODES, type ExitCode } from "../exit-codes.js";
+import { safeParseCliJson } from "../safe-json.js";
 import {
   formatCommandHelpText,
   formatJson,
@@ -79,8 +80,13 @@ export async function runValidateCommand(argv: readonly string[], io: CliIoStrea
   } else {
     let isBundleObject = false;
     try {
-      const quickObj = JSON.parse(rawText) as Record<string, unknown> | null;
-      if (quickObj && typeof quickObj === "object" && !Array.isArray(quickObj) && "bundleVersion" in quickObj) {
+      const quickObj = safeParseCliJson(rawText, "validation input", streamLimit);
+      if (
+        quickObj &&
+        typeof quickObj === "object" &&
+        !Array.isArray(quickObj) &&
+        Object.hasOwn(quickObj, "bundleVersion")
+      ) {
         isBundleObject = true;
       }
     } catch {

@@ -52,8 +52,8 @@ const FiniteNonNegative = z.number().finite().min(0);
 const FinitePositive = z.number().finite().gt(0);
 
 export const PositionSchema = z.strictObject({
-  x: z.number().finite(),
-  y: z.number().finite()
+  x: z.number().finite().min(-1_000_000).max(1_000_000),
+  y: z.number().finite().min(-1_000_000).max(1_000_000)
 });
 
 export const ExperimentMetadataSchema = z.strictObject({
