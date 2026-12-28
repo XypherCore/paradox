@@ -1,7 +1,7 @@
 # PARADOX — Implementation Progress Ledger
 
 **Last Updated:** 2026-12-29  
-**Active Version:** `v0.8.0` — Hardening (`P8.1` Complete — Advancing to `P8.2`)  
+**Active Version:** `v0.8.0` — Hardening (`P8.2` Complete — Advancing to `P8.3`, Stop at `P8.3` for review)  
 **Active Branch:** `release/v0.8.0` (branched off synchronized `main` / tag `v0.7.0` @ `6812215447e0dd0be939b55a06723cd477e3d982`)  
 **Repository Baseline:** `v0.6.1` — Integrity (`f1b0d2a`) + `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
@@ -26,6 +26,11 @@
 ---
 
 ## Active Milestone Log: `v0.8.0` (`release/v0.8.0` — Hardening)
+
+### Phase P8.2 — Runtime, Resource & Soak Hardening (`Complete — 2h Soak Open Gate per UQ-040`)
+- [x] Fixed **`H-15`** (`packages/sdk/src/batch.ts`, `validation.ts`): removed redundant `assertSafeJsonStructure()` immediately before single-pass `deepCloneJson()`.
+- [x] Built bounded CI stress suite [`validation/stress/run-stress.mjs`](../validation/stress/run-stress.mjs) (`pnpm validation:stress`, evidence [`v0.8.0-stress-report.json`](../validation/evidence/v0.8.0-stress-report.json)): **`8/8` checks `PASS`** in `31.29 s` (`zero-time-cycle-guard`, `event-queue-pending-ceiling`, `trace-retention-ring-vs-halt` `ringEvicted: 5984`, `checkpoint-and-branch-ceilings` default `16`/hard `32`, `batch-128-ceiling-and-no-trace-retention` `maxRssMiB: 101.58 MiB` / `327,110 B`, `async-lock-cancel-timeout-failure`, `branch-churn-100-deferred-sealing` **`R-03`** `-0.34 MiB` post-warmup heap delta / `3 -> 3` handles, `subprocess-lifecycle-churn` `10/10` cleanly exited; `endMem.activeResources: 4` vs `startMem.activeResources: 3` after subprocess phase disclosed).
+- [x] Built runnable 2-hour local soak harness [`validation/stress/run-soak.mjs`](../validation/stress/run-soak.mjs) (`pnpm hardening:soak`). Verified harness mechanics only (`--verify-harness`, `9,119 ms`, `6` cycles, `357,712` events, `peakRssMiB: 242.78 MiB`, `handleDelta: 0`, `twoHourSoakCompleted: false` — **NOT** a substitute for the required 2-hour wall-clock soak, which remains an open `P8.6` gate per `UQ-040`).
 
 ### Phase P8.1 — Input Security & Deterministic Fuzzing (`Complete`)
 - [x] Fixed **`H-11`** (`packages/core/src/canonical.ts`): `canonicalStringify()` enforces `maxDepth = 32` + cycle `seen` guard (allowing shared non-cyclic siblings); `deepCloneJson()` rejects non-plain objects (`Date`/`Map`/`Set`) and wraps throwing getters as `ParadoxError`.

@@ -24,7 +24,7 @@
 
 | ID | Severity | Location | Status (`P8.0`) | Summary & Planned Resolution | Target Phase |
 | :--- | :---: | :--- | :---: | :--- | :---: |
-| **`H-01`** | High | `.github/workflows/ci.yml` | **IN PROGRESS (`P8.0`)** | `deep-validation` skipped `push` to `refs/heads/main`; `concurrency` cancelled `main` pushes. | `P8.0` |
+| **`H-01`** | High | `.github/workflows/ci.yml` | **FIXED (`P8.0`)** | `deep-validation` runs on `refs/heads/main`; per-run concurrency prevents cancellations; `ci-gate` checks both job conclusions. | `P8.0` |
 | **`H-02`** | High | `packages/studio/src/components/modals/ImportExportModal.tsx:213-215` | CONFIRMED | Unguarded `file.text()` with no `file.size` ceiling and no `.catch()`. | `P8.5` |
 | **`H-03`** | High | `packages/studio/src/App.tsx`, `main.tsx` | CONFIRMED | No React `ErrorBoundary` / non-destructive recovery fallback. | `P8.5` |
 | **`H-04`** | High | `packages/studio/src/worker/worker-client.ts` | CONFIRMED | Missing `onmessageerror`, `postMessage` try/catch cleanup, listener detach, generation ID, shape check. | `P8.5` |
@@ -38,10 +38,10 @@
 | **`H-12`** | Medium | `packages/studio/src/styles/{tokens,studio}.css` | CONFIRMED | `--text-muted` contrast fails WCAG AA (`~3.25–3.44:1`); add defensive `prefers-reduced-motion`. | `P8.5` |
 | **`H-13`** | Low-Med | `packages/studio/src/App.tsx:29-78` | CONFIRMED | `Escape` omits `selectLink(null)`; `Space` triggers `runSimulation()` on terminal state. | `P8.5` |
 | **`H-14`** | Low-Med | `scripts/lib/dist-staging.mjs:55-60` | CONFIRMED | Secret regex list lags `ci.yml`; add zero-dep CycloneDX SBOM + `SHA256SUMS.txt`. | `P8.4` |
-| **`H-15`** | Low | `packages/sdk/src/{batch,validation}.ts` | CONFIRMED | Redundant `assertSafeJsonStructure()` immediately before single-pass `deepCloneJson()`. | `P8.2` |
+| **`H-15`** | Low | `packages/sdk/src/{batch,validation}.ts` | **FIXED (`P8.2`)** | Removed redundant `assertSafeJsonStructure()` immediately before single-pass `deepCloneJson()`. | `P8.2` |
 | **`R-01`** | Confirmed & Mitigated | `packages/schema/src/security.ts`, `canonical.ts` | **MITIGATED (`P8.1`)** | `16 MiB` empty-object bomb spiked `+732.9 MiB` RSS / `1,827 ms`; `assertRawJsonComplexity()` cut it to `+15.93 MiB` RSS / `82 ms` (`maxContainers = max(100k, floor(maxBytes/32))`). | `P8.1` |
 | **`R-02`** | Suspected | `packages/studio/src/storage/indexeddb.ts:269-275` | TO REPRODUCE | Malformed legacy `v2 -> v3` rows skipped prior to `deleteObjectStore`. | `P8.3` |
-| **`R-03`** | Suspected | `packages/sdk/src/session.ts` | TO MEASURE | Deferred lazy trace-sealing memory retention across repeated branch churn. | `P8.2` |
+| **`R-03`** | Measured (Bounded) | `packages/sdk/src/session.ts` | **BOUNDED (`P8.2`)** | `100` run/fork/compare/delete + deferred lazy trace-sealing cycles: `warmupHeapMiB 17.03` -> `endHeapMiB 16.70` (`-0.34 MiB`, handles `3 -> 3`). Full 2h soak (`UQ-040`) remains an open `P8.6` gate. | `P8.2` |
 | **`R-04`** | Residual | `packages/cli/src/io.ts` | DOCUMENTED | POSIX symlink/rename TOCTOU without portable `openat(O_NOFOLLOW)`. | `P8.4` |
 | **`R-05`** | Suspected | `@paradox/studio` | TO TEST | Responsiveness at `HARD_RESOURCE_CEILINGS` (`64` nodes, `128` links). | `P8.5` |
 | **`R-06`** | Audit | `pnpm-lock.yaml` | TO AUDIT | Networked `pnpm audit` advisory verification across runtime & dev dependencies. | `P8.4` |

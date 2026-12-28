@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0.0",
+  "phase": "P8.2",
+  "durationMs": 31290.87,
+  "gcExposed": true,
+  "startMem": {
+    "rssMiB": 60.22,
+    "heapUsedMiB": 16.16,
+    "heapTotalMiB": 28.45,
+    "maxRssMiB": 60.22,
+    "activeResources": 3
+  },
+  "endMem": {
+    "rssMiB": 289.05,
+    "heapUsedMiB": 17.27,
+    "heapTotalMiB": 151.95,
+    "maxRssMiB": 293.38,
+    "activeResources": 4
+  },
+  "allPassed": true,
+  "checks": [
+    {
+      "id": "zero-time-cycle-guard",
+      "ok": true,
+      "details": {
+        "status": "ABORTED_LIMIT_EXCEEDED",
+        "eventsProcessed": 50,
+        "errCode": "ZERO_TIME_CYCLE_LIMIT_EXCEEDED"
+      }
+    },
+    {
+      "id": "event-queue-pending-ceiling",
+      "ok": true,
+      "details": {
+        "errCode": "RESOURCE_LIMIT_EXCEEDED"
+      }
+    },
+    {
+      "id": "trace-retention-ring-vs-halt",
+      "ok": true,
+      "details": {
+        "ringStatus": "COMPLETED_BY_CONDITION",
+        "ringTruncated": true,
+        "ringEvicted": 5984,
+        "haltStatus": "ABORTED_LIMIT_EXCEEDED"
+      }
+    },
+    {
+      "id": "checkpoint-and-branch-ceilings",
+      "ok": true,
+      "details": {
+        "hitBranchCap": true,
+        "pinnedStillPresent": true,
+        "branchCount": 16,
+        "checkpointCount": 16
+      }
+    },
+    {
+      "id": "batch-128-ceiling-and-no-trace-retention",
+      "ok": true,
+      "details": {
+        "rejected129": true,
+        "completedRunCount": 128,
+        "zeroTraceRetained": true,
+        "maxRssMiB": 101.58,
+        "reportBytes": 327110
+      }
+    },
+    {
+      "id": "async-lock-cancel-timeout-failure",
+      "ok": true,
+      "details": {
+        "lockErr": "OPERATION_IN_PROGRESS",
+        "cancelStatus": "ABORTED_USER_CANCEL",
+        "timeoutStatus": "ABORTED_SAFETY_TIMEOUT",
+        "failErr": "INTERNAL_ERROR",
+        "disposedLockReleased": true
+      }
+    },
+    {
+      "id": "branch-churn-100-deferred-sealing",
+      "ok": true,
+      "details": {
+        "warmupHeapMiB": 17.03,
+        "endHeapMiB": 16.7,
+        "postWarmupGrowthMiB": -0.34,
+        "beforeHandles": 3,
+        "afterHandles": 3
+      }
+    },
+    {
+      "id": "subprocess-lifecycle-churn",
+      "ok": true,
+      "details": {
+        "spawned": 10,
+        "cleanlyExited": 10,
+        "ok": true
+      }
+    }
+  ]
+}
