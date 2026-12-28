@@ -12,5 +12,5 @@ export type { TraceEvent, TraceFilter, TraceOverflowPolicy, TraceStoreSnapshot }
 
 export const TRACE_PACKAGE_INFO = {
   packageName: "@paradox/trace",
-  version: "0.7.0"
+  version: "0.8.0"
 } as const;

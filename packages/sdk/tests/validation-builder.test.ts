@@ -107,9 +107,15 @@ describe("@paradox/sdk validation, SemVer compatibility & ExperimentBuilder", ()
     expect(compatNextPre.parsedCurrentVersion).not.toBeNull();
     expect(compatNextPre.compatible).toBe(false);
 
-    const compatOutOfRange = assessEngineCompatibility(">=0.7.0 <0.8.0", "0.8.0");
+    const compatOutOfRange = assessEngineCompatibility(">=0.8.0 <0.9.0", "0.9.0");
     expect(compatOutOfRange.parsedCurrentVersion).not.toBeNull();
     expect(compatOutOfRange.compatible).toBe(false);
+
+    const v070Legacy = assessEngineCompatibility(">=0.7.0 <0.8.0", "0.8.0");
+    expect(v070Legacy.compatible).toBe(true);
+    expect(v070Legacy.legacyRangeMatch).toBe(true);
+    expect(v070Legacy.exactRuntimeMatch).toBe(false);
+    expect(v070Legacy.advisoryNotice).toContain("v0.7.0");
 
     const v060Legacy = assessEngineCompatibility(">=0.6.0 <0.7.0", "0.7.0");
     expect(v060Legacy.compatible).toBe(true);
@@ -181,7 +187,7 @@ describe("@paradox/sdk validation, SemVer compatibility & ExperimentBuilder", ()
       })
       .build();
     expect(raftDef.schemaVersion).toBe("1.3.0");
-    expect(raftDef.engineCompatibility).toBe(">=0.5.0 <0.8.0");
+    expect(raftDef.engineCompatibility).toBe(">=0.5.0 <0.9.0");
     expect(validateExperimentSpec(raftDef).valid).toBe(true);
 
     // Reject prototype pollution / invalid JSON strings safely

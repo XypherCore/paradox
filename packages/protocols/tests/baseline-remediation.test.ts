@@ -153,7 +153,7 @@ describe("@paradox/protocols P6.0 baseline remediation regressions", () => {
 
     const links = new LinkDirectory();
     const engine = new SimulationEngine({
-      engineVersion: "0.7.0",
+      engineVersion: "0.8.0",
       experimentSchemaVersion: "1.0.0",
       masterSeed: "send-link-err"
     });
