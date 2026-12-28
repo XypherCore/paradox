@@ -79,7 +79,7 @@ or `... missing valid experimentId/<entityField> ...`.
 When `@paradox/cli` terminates abnormally (for example, `SIGKILL` or power loss) during atomic file output:
 - Look in the target output directory for sibling temporary files written alongside the intended target path.
 - Inspect any existing destination file before replacing it; atomic rename preserves either the complete previous file or the complete new file, never a half-written blend.
-- Note: Detailed symlink rejection (`OUTPUT_IS_SYMLINK`), strict UTF-8 exit-`5` decoding, and `0o600` temp-file permissions are scheduled in **`P8.4`**.
+- Note: As of `v0.8.0` (`P8.4`), symlink output targets are explicitly rejected (`OUTPUT_IS_SYMLINK`), inputs use strict UTF-8 decoding (exit `5`), and temp files are created with mode `0o600`. `fsyncSync(fd)` flushes file contents; parent-directory `fsync` durability is not guaranteed portably across all filesystems.
 
 ---
 

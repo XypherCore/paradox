@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0.0",
+  "phase": "P8.4",
+  "auditSource": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+  "tool": "pnpm audit --json / pnpm audit --prod --json",
+  "executedDate": "2026-12-29",
+  "runtimeProduction": {
+    "dependencies": 27,
+    "optionalDependencies": 16,
+    "totalDependencies": 43,
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0
+    }
+  },
+  "fullWorkspaceIncludingDev": {
+    "dependencies": 27,
+    "devDependencies": 203,
+    "optionalDependencies": 45,
+    "totalDependencies": 246,
+    "vulnerabilities": {
+      "info": 0,
+      "low": 1,
+      "moderate": 0,
+      "high": 2,
+      "critical": 1
+    },
+    "advisories": [
+      {
+        "id": 1250823,
+        "ghsa": "GHSA-ghv9-86vm-4v8m",
+        "severity": "critical",
+        "module": "cross-spawn",
+        "installedVersion": "7.0.6",
+        "vulnerableVersions": ">=7.0.0 <7.1.0",
+        "patchedVersions": ">=7.1.0",
+        "cwe": "CWE-78",
+        "devOnly": true,
+        "platformScope": "Windows batch file spawning (via eslint)",
+        "title": "cross-spawn: Command injection on Windows when spawning batch files"
+      },
+      {
+        "id": 1251546,
+        "ghsa": "GHSA-m6qr-m48x-3xhh",
+        "severity": "high",
+        "module": "cross-spawn",
+        "installedVersion": "7.0.6",
+        "vulnerableVersions": ">=7.0.4 <7.1.0",
+        "patchedVersions": ">=7.1.0",
+        "cwe": "CWE-88",
+        "devOnly": true,
+        "platformScope": "Windows argument quoting (via eslint)",
+        "title": "cross-spawn: Argument injection on Windows via backslashes before a double quote"
+      },
+      {
+        "id": 1251581,
+        "ghsa": "GHSA-w3gc-668g-rf8f",
+        "severity": "high",
+        "module": "cross-spawn",
+        "installedVersion": "7.0.6",
+        "vulnerableVersions": ">=7.0.0 <7.1.1",
+        "patchedVersions": ">=7.1.1",
+        "cwe": "CWE-78",
+        "devOnly": true,
+        "platformScope": "Windows command resolution (via eslint)",
+        "title": "cross-spawn: Command injection on Windows when the command is not a plain program name or path"
+      },
+      {
+        "id": 1251593,
+        "ghsa": "GHSA-3924-r96c-gp9w",
+        "severity": "low",
+        "module": "minimatch",
+        "installedVersion": "11.0.9",
+        "vulnerableVersions": ">=11.0.6 <=11.0.9",
+        "patchedVersions": ">=11.0.10",
+        "cwe": "CWE-1321",
+        "devOnly": true,
+        "platformScope": "eslint / typescript-eslint matcher cache",
+        "title": "minimatch: Proto Key Bypasses Cache-Key Weighting in minimatch's Shared Matcher Cache"
+      }
+    ]
+  },
+  "lockfileModified": false,
+  "maintainerActionRequired": "No runtime dependency vulnerabilities exist. Upgrading transitive devDependencies requires explicit maintainer approval (e.g., pnpm overrides for cross-spawn>=7.1.1 and minimatch>=11.0.10 or upstream eslint update). Per v0.8.0 governance, lockfile was not modified unilaterally."
+}
