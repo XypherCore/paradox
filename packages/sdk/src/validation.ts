@@ -1,4 +1,4 @@
-import { PARADOX_CORE_VERSION, assertSafeJsonStructure, deepCloneJson } from "@paradox/core";
+import { PARADOX_CORE_VERSION, deepCloneJson } from "@paradox/core";
 import { BRANCHING_LIMITS, parseAndValidateWorkspaceBundleJson } from "@paradox/branching";
 import {
   MAX_IMPORT_BYTES,
@@ -104,8 +104,10 @@ export function validateExperimentSpec(input: unknown): SdkExperimentValidationR
     };
   }
 
+  // H-15: Single-pass validate+clone (avoids double traversal and double getter reads).
+  let cloned: unknown;
   try {
-    assertSafeJsonStructure(input);
+    cloned = deepCloneJson(input);
   } catch (err) {
     const sdkErr = normalizeToSdkError(err, "INVALID_EXPERIMENT");
     return {
@@ -116,8 +118,6 @@ export function validateExperimentSpec(input: unknown): SdkExperimentValidationR
       issues: [{ severity: "error", code: sdkErr.code, message: sdkErr.message }]
     };
   }
-
-  const cloned = deepCloneJson(input);
   const res = validateExperiment(cloned);
   const rawCompat =
     typeof (cloned as { readonly engineCompatibility?: unknown }).engineCompatibility === "string"

@@ -433,13 +433,13 @@ export function validateBatchSpec(
   if (!rawSpec || typeof rawSpec !== "object" || Array.isArray(rawSpec)) {
     throw new ParadoxSdkError("INVALID_ARGUMENT", "BatchExperimentSpecV1 must be a non-null JSON object");
   }
+  // H-15: Single-pass validate+clone (avoids double traversal and double getter reads).
+  let cloned: Partial<BatchExperimentSpecV1>;
   try {
-    assertSafeJsonStructure(rawSpec);
+    cloned = deepCloneJson(rawSpec);
   } catch (err) {
     throw normalizeToSdkError(err, "INVALID_ARGUMENT");
   }
-
-  const cloned = deepCloneJson(rawSpec) as Partial<BatchExperimentSpecV1>;
   if (cloned.batchSchemaVersion !== BATCH_SCHEMA_VERSION) {
     throw new ParadoxSdkError(
       "INCOMPATIBLE_SCHEMA",
