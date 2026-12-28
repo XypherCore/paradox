@@ -211,6 +211,7 @@ export function assessExperimentEngineCompatibility(
     readonly minEngine: ParsedSemver;
     readonly maxBoundToken: string;
   }[] = [
+    { label: "v0.6.0", probeVersion: stableSemver(0, 6, 0), minEngine: stableSemver(0, 7, 0), maxBoundToken: "<0.7.0" },
     { label: "v0.5.0", probeVersion: stableSemver(0, 5, 0), minEngine: stableSemver(0, 6, 0), maxBoundToken: "<0.6.0" },
     { label: "v0.4.0", probeVersion: stableSemver(0, 4, 0), minEngine: stableSemver(0, 5, 0), maxBoundToken: "<0.5.0" },
     { label: "v0.3.0", probeVersion: stableSemver(0, 3, 0), minEngine: stableSemver(0, 4, 0), maxBoundToken: "<0.4.0" },

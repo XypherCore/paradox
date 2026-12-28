@@ -114,6 +114,7 @@ export interface SerializedClusterLedger {
   readonly leaderLogs: readonly SerializedLeaderLogEntry[];
   readonly latestNodeLogs: ReadonlyArray<readonly [string, readonly RaftLogEntry[]]>;
   readonly committedEntries: readonly CommittedEntryRecord[];
+  readonly evictedCommittedUpTo?: number | undefined;
   readonly appliedEntries: readonly AppliedEntryRecord[];
   readonly nodeTrackers: readonly SerializedNodeRuntimeTracker[];
   readonly violations: readonly RaftInvariantViolation[];
@@ -175,6 +176,7 @@ interface MutableClusterLedger {
   leaderLogs: Map<string, RaftLogEntry[]>;
   latestNodeLogs: Map<string, RaftLogEntry[]>;
   committedEntries: Map<number, CommittedEntryRecord>;
+  evictedCommittedUpTo: number;
   appliedEntries: Map<number, AppliedEntryRecord>;
   nodeTrackers: Map<string, MutableNodeRuntimeTracker>;
   violations: RaftInvariantViolation[];
@@ -779,8 +781,43 @@ export class RaftInvariantMonitor implements SimulationComponent {
     if (obs.voterIds === undefined || obs.quorumSize === undefined) {
       return;
     }
+    const minMajority =
+      ledger.nodeTrackers.size >= 3 ? Math.floor(ledger.nodeTrackers.size / 2) + 1 : obs.quorumSize;
+    if (obs.quorumSize < minMajority) {
+      this.pushViolation(ledger, stepViolations, {
+        invariant: "ELECTION_SAFETY",
+        code: "FORGED_QUORUM_SIZE",
+        clusterId: obs.clusterId,
+        branchId: obs.branchId,
+        term: obs.term,
+        nodeId: obs.leaderId,
+        message: `Leader "${obs.leaderId}" claimed quorumSize=${String(obs.quorumSize)} < majority ${String(minMajority)} for ${String(ledger.nodeTrackers.size)}-node cluster`,
+        timestampUs: obs.timestampUs,
+        eventSeq: obs.eventSeq
+      });
+    }
     const uniqueVoters = new Set(obs.voterIds);
-    if (uniqueVoters.size < obs.quorumSize) {
+    for (const voterId of uniqueVoters) {
+      const voterTracker = ledger.nodeTrackers.get(voterId);
+      if (voterTracker?.durable.hasVoteRecord === true) {
+        const durableVote = voterTracker.votedForByTerm.get(obs.term);
+        if (durableVote !== obs.leaderId) {
+          this.pushViolation(ledger, stepViolations, {
+            invariant: "ELECTION_SAFETY",
+            code: "UNVERIFIED_QUORUM_VOTER",
+            clusterId: obs.clusterId,
+            branchId: obs.branchId,
+            term: obs.term,
+            nodeId: obs.leaderId,
+            peerNodeId: voterId,
+            message: `Leader "${obs.leaderId}" claimed voter "${voterId}" in term ${String(obs.term)}, but durable vote ledger shows "${String(durableVote ?? "NONE")}"`,
+            timestampUs: obs.timestampUs,
+            eventSeq: obs.eventSeq
+          });
+        }
+      }
+    }
+    if (uniqueVoters.size < Math.max(obs.quorumSize, minMajority)) {
       this.pushViolation(ledger, stepViolations, {
         invariant: "ELECTION_SAFETY",
         code: "NON_MAJORITY_QUORUM_ELECTION",
@@ -788,7 +825,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
         branchId: obs.branchId,
         term: obs.term,
         nodeId: obs.leaderId,
-        message: `Leader "${obs.leaderId}" elected in term ${String(obs.term)} with ${String(uniqueVoters.size)} unique voters (< quorum ${String(obs.quorumSize)})`,
+        message: `Leader "${obs.leaderId}" elected in term ${String(obs.term)} with ${String(uniqueVoters.size)} unique voters (< quorum ${String(Math.max(obs.quorumSize, minMajority))})`,
         timestampUs: obs.timestampUs,
         eventSeq: obs.eventSeq
       });
@@ -982,19 +1019,64 @@ export class RaftInvariantMonitor implements SimulationComponent {
           timestampUs: obs.timestampUs,
           eventSeq: obs.eventSeq
         });
-      } else if (obs.quorumSize !== undefined && new Set(obs.matchedNodeIds).size < obs.quorumSize) {
-        this.pushViolation(ledger, stepViolations, {
-          invariant: "LEADER_COMPLETENESS",
-          code: "COMMIT_WITHOUT_MAJORITY_QUORUM",
-          clusterId: obs.clusterId,
-          branchId: obs.branchId,
-          nodeId: obs.nodeId,
-          index: obs.index,
-          term: obs.commitTerm,
-          message: `Entry index ${String(obs.index)} committed in term ${String(obs.commitTerm)} without quorum (${String(new Set(obs.matchedNodeIds).size)} < ${String(obs.quorumSize)})`,
-          timestampUs: obs.timestampUs,
-          eventSeq: obs.eventSeq
-        });
+      } else {
+        const minMajority =
+          ledger.nodeTrackers.size >= 3 ? Math.floor(ledger.nodeTrackers.size / 2) + 1 : obs.quorumSize;
+        if (obs.quorumSize !== undefined && minMajority !== undefined && obs.quorumSize < minMajority) {
+          this.pushViolation(ledger, stepViolations, {
+            invariant: "LEADER_COMPLETENESS",
+            code: "FORGED_QUORUM_SIZE",
+            clusterId: obs.clusterId,
+            branchId: obs.branchId,
+            nodeId: obs.nodeId,
+            index: obs.index,
+            term: obs.commitTerm,
+            message: `Commit of index ${String(obs.index)} claimed quorumSize=${String(obs.quorumSize)} < majority ${String(minMajority)}`,
+            timestampUs: obs.timestampUs,
+            eventSeq: obs.eventSeq
+          });
+        }
+        const uniqueMatched = new Set(obs.matchedNodeIds);
+        for (const peerId of uniqueMatched) {
+          const peerTracker = ledger.nodeTrackers.get(peerId);
+          if (peerTracker?.durable.hasLogRecord === true) {
+            const peerEntry = peerTracker.durable.log[obs.index - 1];
+            if (
+              !peerEntry ||
+              peerEntry.term !== obs.entryTerm ||
+              peerEntry.commandDigest !== obs.commandDigest
+            ) {
+              this.pushViolation(ledger, stepViolations, {
+                invariant: "LEADER_COMPLETENESS",
+                code: "UNVERIFIED_COMMIT_MATCH",
+                clusterId: obs.clusterId,
+                branchId: obs.branchId,
+                nodeId: obs.nodeId,
+                peerNodeId: peerId,
+                index: obs.index,
+                term: obs.commitTerm,
+                message: `Commit of index ${String(obs.index)} claimed peer "${peerId}" matched (term=${String(obs.entryTerm)}), but durable log disagrees`,
+                timestampUs: obs.timestampUs,
+                eventSeq: obs.eventSeq
+              });
+            }
+          }
+        }
+        const requiredQ = minMajority ?? obs.quorumSize;
+        if (requiredQ !== undefined && uniqueMatched.size < requiredQ) {
+          this.pushViolation(ledger, stepViolations, {
+            invariant: "LEADER_COMPLETENESS",
+            code: "COMMIT_WITHOUT_MAJORITY_QUORUM",
+            clusterId: obs.clusterId,
+            branchId: obs.branchId,
+            nodeId: obs.nodeId,
+            index: obs.index,
+            term: obs.commitTerm,
+            message: `Entry index ${String(obs.index)} committed in term ${String(obs.commitTerm)} without quorum (${String(uniqueMatched.size)} < ${String(requiredQ)})`,
+            timestampUs: obs.timestampUs,
+            eventSeq: obs.eventSeq
+          });
+        }
       }
     }
 
@@ -1002,6 +1084,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
       const oldestKey = ledger.committedEntries.keys().next().value;
       if (oldestKey !== undefined) {
         ledger.committedEntries.delete(oldestKey);
+        ledger.evictedCommittedUpTo = Math.max(ledger.evictedCommittedUpTo, oldestKey);
       }
       this.markIncompleteEvidence(obs.clusterId, obs.branchId, "COMMIT_HISTORY_CAP_EXCEEDED");
     }
@@ -1076,18 +1159,22 @@ export class RaftInvariantMonitor implements SimulationComponent {
 
     const committed = ledger.committedEntries.get(obs.index);
     if (committed === undefined) {
-      this.pushViolation(ledger, stepViolations, {
-        invariant: "STATE_MACHINE_SAFETY",
-        code: "UNCOMMITTED_ENTRY_APPLIED",
-        clusterId: obs.clusterId,
-        branchId: obs.branchId,
-        nodeId: obs.nodeId,
-        index: obs.index,
-        term: obs.term,
-        message: `Node "${obs.nodeId}" applied uncommitted index ${String(obs.index)} (term=${String(obs.term)})`,
-        timestampUs: obs.timestampUs,
-        eventSeq: obs.eventSeq
-      });
+      if (ledger.evictedCommittedUpTo > 0 && obs.index <= ledger.evictedCommittedUpTo) {
+        this.markIncompleteEvidence(obs.clusterId, obs.branchId, "COMMIT_HISTORY_EVICTED_FOR_APPLY");
+      } else {
+        this.pushViolation(ledger, stepViolations, {
+          invariant: "STATE_MACHINE_SAFETY",
+          code: "UNCOMMITTED_ENTRY_APPLIED",
+          clusterId: obs.clusterId,
+          branchId: obs.branchId,
+          nodeId: obs.nodeId,
+          index: obs.index,
+          term: obs.term,
+          message: `Node "${obs.nodeId}" applied uncommitted index ${String(obs.index)} (term=${String(obs.term)})`,
+          timestampUs: obs.timestampUs,
+          eventSeq: obs.eventSeq
+        });
+      }
     } else if (committed.commandDigest !== obs.commandDigest) {
       this.pushViolation(ledger, stepViolations, {
         invariant: "STATE_MACHINE_SAFETY",
@@ -1258,6 +1345,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
       leaderLogs: new Map<string, RaftLogEntry[]>(),
       latestNodeLogs: new Map<string, RaftLogEntry[]>(),
       committedEntries: new Map<number, CommittedEntryRecord>(),
+      evictedCommittedUpTo: 0,
       appliedEntries: new Map<number, AppliedEntryRecord>(),
       nodeTrackers: new Map<string, MutableNodeRuntimeTracker>(),
       violations: [],
@@ -1378,6 +1466,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
       leaderLogs,
       latestNodeLogs: [...ledger.latestNodeLogs.entries()].map(([n, log]) => [n, deepCloneJson(log)] as const),
       committedEntries: deepCloneJson([...ledger.committedEntries.values()]),
+      ...(ledger.evictedCommittedUpTo > 0 ? { evictedCommittedUpTo: ledger.evictedCommittedUpTo } : {}),
       appliedEntries: deepCloneJson([...ledger.appliedEntries.values()]),
       nodeTrackers,
       violations: deepCloneJson(ledger.violations),
@@ -1404,6 +1493,7 @@ export class RaftInvariantMonitor implements SimulationComponent {
         raw.latestNodeLogs.map(([nodeId, log]) => [nodeId, deepCloneJson([...log])])
       ),
       committedEntries: new Map(raw.committedEntries.map((c) => [c.index, deepCloneJson(c)])),
+      evictedCommittedUpTo: raw.evictedCommittedUpTo ?? 0,
       appliedEntries: new Map(raw.appliedEntries.map((a) => [a.index, deepCloneJson(a)])),
       nodeTrackers: new Map(),
       violations: deepCloneJson([...raw.violations]),

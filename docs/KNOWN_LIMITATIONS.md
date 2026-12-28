@@ -1,7 +1,7 @@
-# PARADOX `v0.6.1` (`Integrity`) — Known Limitations & Scope Boundaries
+# PARADOX `v0.7.0` (`Validation`) — Known Limitations & Scope Boundaries
 
-**Applies To:** `release/v0.6.1` (`Integrity` patch, Apache-2.0) building on `main` (`v0.6.0` @ `0a93f2a`)  
-**Last Updated:** 2026-12-26
+**Applies To:** `release/v0.7.0` (`Validation` release candidate, Apache-2.0) building on `main` (`v0.6.1` @ `f1b0d2a`)  
+**Last Updated:** 2026-12-27
 
 ---
 
@@ -52,11 +52,21 @@
 
 ---
 
-## 6. Deferred Items & Known Analytics Caveats (`v0.6.1` -> `v0.7.0`)
+## 6. Historical `v0.6.1` Deferred Items — Status in `v0.7.0`
 
-1. **Latency Percentile Prefix-Truncation Bias (`D-11`, Deferred to `v0.7.0`):** `MetricsCollector` records exact completed latencies up to `maxTrackedRequestLatencies` (default `50,000`) and stops recording thereafter while flagging `completedLatency.sampleTruncated: true`. Because `count`, `minMs`, `meanMs`, and `maxMs` cover **all** completions, `p50`/`p95`/`p99` reflect only the early prefix when truncated and can understate late-run spikes (including `p99Ms < meanMs`). No approximate histogram or reservoir sampler was added in `v0.6.1`.
-2. **Historical `MetricsCollector.getSummary(atTimeUs)` & `timeSeries` Decimation (`D-11`):** Passing `atTimeUs < currentTimeUs` does not rewind already-recorded future completions or accrued component busy time; `timeSeries` stride-decimates past `maxTimeSeriesPoints` (`2,000`) without an explicit `timeSeriesTruncated` flag.
-3. **Unpaired UTF-16 Surrogates in `IncrementalSha256`:** Internal hashing uses pure-TS FIPS 180-4 SHA-256 across all runtimes (100% consistent internally), but unpaired UTF-16 surrogates encode as 3-byte WTF-8 rather than `U+FFFD` replacement bytes. Valid UTF-8/Unicode strings match standard SHA-256 exactly.
-4. **Non-Destructive Recovery Scope for Incompatible Snapshots:** `SimulationSnapshotV2` requires exact `engineVersion` equality (`"0.6.1"`). Prior `"0.6.0"` (and older) IndexedDB `v3` workspaces remain preserved untouched and can now be backed up via **Export Raw** (`exportRawWorkspaceJson`) or loaded declaratively via **Open Def Only** (`loadExperimentDefinitionOnly`). Flat `saveExperiment()` calls now refuse to overwrite an existing `hasWorkspaceTree` row.
-5. **Studio Chunk Size Update (`v0.6.1`):** Adding Raft integrity guards (`D-01`/`D-05`/`D-06`) moved `paradox-protocols` from `316,019 B` to **`321,327 B`** (`+5.3 kB`, well below Vite's `500 kB` threshold and Cloudflare Pages' `25 MiB` ceiling; `0` `.js.map` files).
-6. **Deferred to `v0.7.0 — Validation`:** Independent non-circular `validation/` oracle harness, deeper `raft-explorer` fault actions, `300`-seed held-out campaigns, `OPT-1`–`OPT-6` performance work (`deepCloneJson` single-pass, lazy `syncBranchProgress`, CLI lazy subcommand imports), and `STABILITY_POLICY.md` draft.
+1. **Latency Percentile Prefix-Truncation Bias (`D-11a`):** **RESOLVED in `v0.7.0` (`P7.2`).** `MetricsCollector` now reports `p50Ms`/`p95Ms`/`p99Ms = null` and `percentilesValid: false` when `sampleTruncated === true` (no approximate histograms or reservoir sampling added); dependent SDK assertions evaluate to `INCONCLUSIVE` (`LATENCY_SAMPLE_TRUNCATED`).
+2. **Historical `MetricsCollector.getSummary(atTimeUs)` & `timeSeries` Decimation (`D-11b/c/d`):** **RESOLVED in `v0.7.0` (`P7.2`).** Calling `getSummary(atTimeUs < currentTimeUs)` throws `INVALID_STATE`; stride decimation explicitly discloses `timeSeriesTruncated` / `timeSeriesDecimatedCount`; negative latency throws `CAUSAL_TIME_VIOLATION`; `restore()` enforces array/scalar bounds.
+3. **Unpaired UTF-16 Surrogates in `IncrementalSha256` (`D-14c`):** **RESOLVED in `v0.7.0` (`P7.1`).** Unpaired surrogates now encode as RFC 3629 `U+FFFD` (`0xEF 0xBF 0xBD`), matching `node:crypto` + `TextEncoder` across `30/30` vectors and chunk splits.
+4. **Non-Destructive Recovery Scope for Incompatible Snapshots (`M-07`):** **VERIFIED in `v0.7.0` (`P7.5`).** `SimulationSnapshotV2` requires exact `engineVersion` equality (`"0.7.0"`). Prior `"0.6.1"` (and older) workspaces remain preserved untouched and remain recoverable via **Export Raw** (`exportRawWorkspaceJson`) or **Open Def Only** (`loadExperimentDefinitionOnly`). No cross-engine snapshot restoration is claimed.
+5. **Studio Chunk Size Update (`M-06`, `v0.7.0`):** Splitting `schema`/`branching` into `paradox-branching` (`132,649 B` post-`P7.5` `M-02` checks) reduced `paradox-protocols` from `322,824 B` to **`194,175 B`**. Largest non-worker client JS chunk is now `index-BwzYnR6F.js` at **`312,043 B`** (`312.04 kB` SI / `304.73 KiB`, `< 320 kB` SI; `simulation.worker-BHM5VnZ0.js` = `728,719 B`; `0` `.js.map` files).
+6. **Resolved `v0.7.0` Validation & Optimization Items:** Independent `validation/` harness (`59/59` mutation fixtures, `0` dep-audit violations), `D-12e` durable MQ slow-disk ACK, `D-05b`/`D-06b`/`D-15` Raft hardening (`p73-deep-seed-44` promoted to regression), `M-01`–`M-05`, `M-07`, and `docs/STABILITY_POLICY.md` (`Draft — Pre-1.0.0`) are complete in `v0.7.0`.
+
+---
+
+## 7. Ongoing `v0.7.0` Limitations & Non-Guarantees
+
+1. **Finite Validation Campaigns (No Formal Proof):** `100`-seed regression + `300`-seed deep Raft campaigns (`400` total) and `120`-state bounded explorer runs do **not** establish formal proof, exhaustive state-space verification, universal reliability, or independent external human evaluation (`M-08`).
+2. **`RaftInvariantObservation.eventSeq` Ordering:** Records event-creation `seq` rather than execution order; `validation/run-p73.mjs` stamps monotonic `obsSeq` inside its passive observation tap for raw execution-order checking.
+3. **Bounded Explorer Abstractions:** Discloses finite `stepEpochMs`/`maxEventsPerStep` caps, timestamp-only pending timer summaries in `protocolSignature`, representative fault-target selection, and fixed odd `{3,5}` `DURABLE_ATOMIC_FSYNC` clusters.
+4. **Deferred Trace-Lineage Sealing Trade-off:** `P7.4` lazy sealing eliminated `v0.6.1`'s `+38%`–`+60%` immediate SDK `runToCompletion()` overhead (`-4.70%` to `+1.65%` now), shifting segment sealing to the first explicit checkpoint/fork/compare/export call (`1,005.13 ms` on `157,675`-event Core checkpoint; `scaled1000ReqSdkCompareAsyncMs` `324.79 -> 477.25 ms`). See [`docs/BENCHMARK_METHODOLOGY.md`](./BENCHMARK_METHODOLOGY.md) §5.2.
+5. **Pre-`1.0.0` Surface & Offline Notes:** [`docs/STABILITY_POLICY.md`](./STABILITY_POLICY.md) is **`Draft — Pre-1.0.0`**; `@xyphercore` npm scope remains unpublished/unverified; `gh` CLI was unavailable locally to API-query `v0.6.1` CI `#51978578778`; Rolldown emits one benign notice that `react-compiler-runtime` `"use no memo"` may not be preserved.

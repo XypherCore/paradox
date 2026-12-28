@@ -50,6 +50,8 @@ export interface CollectorSerializedState {
   recentFailedUs: readonly SimTimeUs[];
   components: readonly (readonly [string, ComponentIntegrationState])[];
   timeSeries: readonly TimeSeriesPoint[];
+  timeSeriesTruncated?: boolean;
+  timeSeriesDecimatedCount?: number;
 }
 
 export interface MetricsCollectorOptions {
@@ -98,6 +100,8 @@ export class MetricsCollector implements MetricsHook {
 
   private readonly components = new Map<string, ComponentIntegrationState>();
   private timeSeries: TimeSeriesPoint[] = [];
+  private timeSeriesTruncated = false;
+  private timeSeriesDecimatedCount = 0;
   private resilienceProvider: (() => ResilienceSummaryView) | undefined;
   private consensusProvider: (() => ConsensusSummaryView) | undefined;
 
@@ -141,10 +145,16 @@ export class MetricsCollector implements MetricsHook {
     if (sentAtUs === undefined) {
       return false;
     }
+    if (completedAtUs < sentAtUs) {
+      throw new ParadoxError(
+        "CAUSAL_TIME_VIOLATION",
+        `Request "${requestId}" completed at ${String(completedAtUs)}us before sentAtUs=${String(sentAtUs)}us`
+      );
+    }
     this.inFlightStartUs.delete(requestId);
     this.completedRequests += 1;
 
-    const latencyUs = Math.max(0, completedAtUs - sentAtUs);
+    const latencyUs = completedAtUs - sentAtUs;
     this.sumLatencyUs += latencyUs;
     this.minLatencyUs = this.minLatencyUs === null ? latencyUs : Math.min(this.minLatencyUs, latencyUs);
     this.maxLatencyUs = this.maxLatencyUs === null ? latencyUs : Math.max(this.maxLatencyUs, latencyUs);
@@ -285,6 +295,8 @@ export class MetricsCollector implements MetricsHook {
     this.recentFailedHead = 0;
     this.components.clear();
     this.timeSeries = [];
+    this.timeSeriesTruncated = false;
+    this.timeSeriesDecimatedCount = 0;
   }
 
   public sample(atTimeUs: SimTimeUs): void {
@@ -324,13 +336,22 @@ export class MetricsCollector implements MetricsHook {
     }
 
     if (this.timeSeries.length >= this.maxTimeSeriesPoints) {
-      // Deterministic stride decimation retaining chronological anchors
+      // Deterministic stride decimation retaining chronological anchors with explicit disclosure (D-11c).
+      const beforeLen = this.timeSeries.length;
       this.timeSeries = this.timeSeries.filter((_, idx) => idx % 2 === 0);
+      this.timeSeriesTruncated = true;
+      this.timeSeriesDecimatedCount += beforeLen - this.timeSeries.length;
     }
     this.timeSeries.push(point);
   }
 
   public getSummary(atTimeUs: SimTimeUs = this.currentTimeUs): MetricsSnapshot {
+    if (atTimeUs < this.currentTimeUs) {
+      throw new ParadoxError(
+        "INVALID_STATE",
+        `MetricsCollector cannot rewind historical summary to atTimeUs=${String(atTimeUs)}us (< currentTimeUs=${String(this.currentTimeUs)}us)`
+      );
+    }
     return this.buildSummary(atTimeUs, true);
   }
 
@@ -355,16 +376,19 @@ export class MetricsCollector implements MetricsHook {
     const completedInWindow = this.recentCompletedUs.length - completedHead;
     const failedInWindow = this.recentFailedUs.length - failedHead;
 
-    const sortedLatencies = [...this.completedLatenciesUs].sort((a, b) => a - b);
+    // D-11a: Never emit biased prefix quantiles as full-run percentiles when truncated (no approximate histograms).
+    const percentilesValid = !this.latencySampleTruncated && this.completedRequests > 0;
+    const sortedLatencies = percentilesValid ? [...this.completedLatenciesUs].sort((a, b) => a - b) : [];
     const completedLatency: LatencySummary = {
       count: this.completedRequests,
       minMs: this.minLatencyUs !== null ? this.minLatencyUs / 1000 : null,
       meanMs: this.completedRequests > 0 ? this.sumLatencyUs / this.completedRequests / 1000 : null,
-      p50Ms: nearestRankPercentile(sortedLatencies, 50),
-      p95Ms: nearestRankPercentile(sortedLatencies, 95),
-      p99Ms: nearestRankPercentile(sortedLatencies, 99),
+      p50Ms: percentilesValid ? nearestRankPercentile(sortedLatencies, 50) : null,
+      p95Ms: percentilesValid ? nearestRankPercentile(sortedLatencies, 95) : null,
+      p99Ms: percentilesValid ? nearestRankPercentile(sortedLatencies, 99) : null,
       maxMs: this.maxLatencyUs !== null ? this.maxLatencyUs / 1000 : null,
-      sampleTruncated: this.latencySampleTruncated
+      sampleTruncated: this.latencySampleTruncated,
+      percentilesValid
     };
 
     const componentsOut: Record<string, ComponentMetricSummary> = {};
@@ -415,6 +439,8 @@ export class MetricsCollector implements MetricsHook {
       completedLatency,
       components: componentsOut,
       timeSeries: includeTimeSeries ? this.timeSeries.map((pt) => deepCloneJson(pt)) : [],
+      timeSeriesTruncated: this.timeSeriesTruncated,
+      timeSeriesDecimatedCount: this.timeSeriesDecimatedCount,
       ...(resilience !== undefined ? { resilience: deepCloneJson(resilience) } : {}),
       ...(consensus !== undefined ? { consensus: deepCloneJson(consensus) } : {})
     };
@@ -442,7 +468,9 @@ export class MetricsCollector implements MetricsHook {
       components: [...this.components.entries()]
         .sort((a, b) => a[0].localeCompare(b[0]))
         .map(([k, v]) => [k, deepCloneJson(v)]),
-      timeSeries: this.timeSeries.map((pt) => deepCloneJson(pt))
+      timeSeries: this.timeSeries.map((pt) => deepCloneJson(pt)),
+      timeSeriesTruncated: this.timeSeriesTruncated,
+      timeSeriesDecimatedCount: this.timeSeriesDecimatedCount
     };
   }
 
@@ -477,6 +505,66 @@ export class MetricsCollector implements MetricsHook {
     }
 
     const nextTimeUs = asSimTimeUs(s.currentTimeUs);
+    if (s.windowUs !== undefined && (!Number.isSafeInteger(s.windowUs) || s.windowUs < 1)) {
+      throw new ParadoxError("INVALID_STATE", "Invalid windowUs in MetricsCollector snapshot");
+    }
+    if (
+      s.maxTrackedRequestLatencies !== undefined &&
+      (!Number.isSafeInteger(s.maxTrackedRequestLatencies) || s.maxTrackedRequestLatencies < 1)
+    ) {
+      throw new ParadoxError("INVALID_STATE", "Invalid maxTrackedRequestLatencies in MetricsCollector snapshot");
+    }
+    if (
+      s.maxTimeSeriesPoints !== undefined &&
+      (!Number.isSafeInteger(s.maxTimeSeriesPoints) || s.maxTimeSeriesPoints < 1)
+    ) {
+      throw new ParadoxError("INVALID_STATE", "Invalid maxTimeSeriesPoints in MetricsCollector snapshot");
+    }
+    if (s.completedLatenciesUs.length > this.maxTrackedRequestLatencies) {
+      throw new ParadoxError(
+        "INVALID_STATE",
+        `MetricsCollector snapshot completedLatenciesUs (${String(s.completedLatenciesUs.length)}) exceeds maxTrackedRequestLatencies (${String(this.maxTrackedRequestLatencies)})`
+      );
+    }
+    if (s.minLatencyUs !== null && s.minLatencyUs !== undefined && (typeof s.minLatencyUs !== "number" || !Number.isFinite(s.minLatencyUs) || s.minLatencyUs < 0)) {
+      throw new ParadoxError("INVALID_STATE", "Invalid minLatencyUs in MetricsCollector snapshot");
+    }
+    if (s.maxLatencyUs !== null && s.maxLatencyUs !== undefined && (typeof s.maxLatencyUs !== "number" || !Number.isFinite(s.maxLatencyUs) || s.maxLatencyUs < 0)) {
+      throw new ParadoxError("INVALID_STATE", "Invalid maxLatencyUs in MetricsCollector snapshot");
+    }
+    if (
+      typeof s.minLatencyUs === "number" &&
+      typeof s.maxLatencyUs === "number" &&
+      s.minLatencyUs > s.maxLatencyUs
+    ) {
+      throw new ParadoxError("INVALID_STATE", "MetricsCollector snapshot minLatencyUs exceeds maxLatencyUs");
+    }
+    if (s.timeSeriesTruncated !== undefined && typeof s.timeSeriesTruncated !== "boolean") {
+      throw new ParadoxError("INVALID_STATE", "Invalid timeSeriesTruncated in MetricsCollector snapshot");
+    }
+    if (
+      s.timeSeriesDecimatedCount !== undefined &&
+      (!Number.isSafeInteger(s.timeSeriesDecimatedCount) || s.timeSeriesDecimatedCount < 0)
+    ) {
+      throw new ParadoxError("INVALID_STATE", "Invalid timeSeriesDecimatedCount in MetricsCollector snapshot");
+    }
+    for (const rawPt of s.timeSeries as readonly unknown[]) {
+      if (!rawPt || typeof rawPt !== "object" || Array.isArray(rawPt)) {
+        throw new ParadoxError("INVALID_STATE", "Malformed timeSeries point in MetricsCollector snapshot");
+      }
+      const pt = rawPt as Partial<TimeSeriesPoint>;
+      if (
+        typeof pt.timestampUs !== "number" ||
+        !Number.isSafeInteger(pt.timestampUs) ||
+        pt.timestampUs < 0 ||
+        typeof pt.generatedRequests !== "number" ||
+        typeof pt.completedRequests !== "number" ||
+        typeof pt.failedRequests !== "number" ||
+        typeof pt.pendingRequests !== "number"
+      ) {
+        throw new ParadoxError("INVALID_STATE", "Malformed timeSeries point fields in MetricsCollector snapshot");
+      }
+    }
     const nextInFlight = new Map<string, SimTimeUs>();
     for (const rawEntry of s.inFlightStartEntries as readonly unknown[]) {
       if (!Array.isArray(rawEntry) || rawEntry.length !== 2) {
@@ -564,6 +652,8 @@ export class MetricsCollector implements MetricsHook {
       this.components.set(k, v);
     }
     this.timeSeries = (s.timeSeries as readonly TimeSeriesPoint[]).map((pt) => deepCloneJson(pt));
+    this.timeSeriesTruncated = s.timeSeriesTruncated ?? false;
+    this.timeSeriesDecimatedCount = s.timeSeriesDecimatedCount ?? 0;
   }
 
   private trimWindowQueues(nowUs: SimTimeUs): void {

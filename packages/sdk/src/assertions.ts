@@ -579,6 +579,16 @@ export function resolveMetricValueFromRun(
           message: `Cannot evaluate ${metric} cleanly when completedLatency.count === 0`
         };
       }
+      if (
+        (metric === "latencyP50Ms" || metric === "latencyP95Ms" || metric === "latencyP99Ms") &&
+        (m.completedLatency.sampleTruncated || m.completedLatency.percentilesValid === false)
+      ) {
+        return {
+          status: "INCONCLUSIVE",
+          code: "LATENCY_SAMPLE_TRUNCATED",
+          message: `Cannot evaluate full-run percentile "${metric}" because latency samples truncated at maxTrackedRequestLatencies`
+        };
+      }
       const val =
         metric === "latencyMeanMs"
           ? m.completedLatency.meanMs

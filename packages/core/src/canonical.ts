@@ -56,27 +56,73 @@ export function assertSafeJsonStructure(
   seen.delete(value);
 }
 
-/**
- * Produces a deep, non-aliased structural copy of JSON-compatible values while rejecting prototype keys/cycles.
- */
-export function deepCloneJson<T>(value: T, maxDepth = 32): T {
-  assertSafeJsonStructure(value, maxDepth);
-  if (value === null || typeof value !== "object") {
+function cloneValidatedJson<T>(
+  value: T,
+  maxDepth: number,
+  seen: Set<object>,
+  depth: number
+): T {
+  if (depth > maxDepth) {
+    throw new ParadoxError(
+      "INVALID_STATE",
+      `Snapshot structure exceeded max nesting depth (${String(maxDepth)})`
+    );
+  }
+  if (value === null || value === undefined) {
     return value;
   }
-  if (Array.isArray(value)) {
-    const items = value as readonly unknown[];
-    return items.map((item) => deepCloneJson(item, maxDepth)) as unknown as T;
+  if (typeof value === "string" || typeof value === "boolean") {
+    return value;
   }
-  const src = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(src)) {
-    const v = src[key];
-    if (v !== undefined) {
-      out[key] = deepCloneJson(v, maxDepth);
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new ParadoxError("INVALID_STATE", `Non-finite numeric value in snapshot: ${String(value)}`);
     }
+    return value;
   }
-  return out as T;
+  if (typeof value !== "object") {
+    throw new ParadoxError("INVALID_STATE", `Unsupported non-JSON type "${typeof value}" in snapshot`);
+  }
+
+  if (seen.has(value)) {
+    throw new ParadoxError("INVALID_STATE", "Circular reference detected in snapshot structure");
+  }
+  seen.add(value);
+
+  try {
+    if (Array.isArray(value)) {
+      const items = value as readonly unknown[];
+      const outArr = new Array<unknown>(items.length);
+      for (let i = 0; i < items.length; i += 1) {
+        outArr[i] = cloneValidatedJson(items[i], maxDepth, seen, depth + 1);
+      }
+      return outArr as unknown as T;
+    }
+    const src = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    const keys = Object.keys(src);
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i]!;
+      if (FORBIDDEN_KEYS.has(key)) {
+        throw new ParadoxError("INVALID_STATE", `Forbidden prototype key "${key}" in snapshot`);
+      }
+      const v = src[key];
+      if (v !== undefined) {
+        out[key] = cloneValidatedJson(v, maxDepth, seen, depth + 1);
+      }
+    }
+    return out as T;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+/**
+ * Produces a deep, non-aliased structural copy of JSON-compatible values in a single pass
+ * while rejecting prototype keys, non-finite numbers, unsupported types, depth overflows, and cycles.
+ */
+export function deepCloneJson<T>(value: T, maxDepth = 32): T {
+  return cloneValidatedJson(value, maxDepth, new Set<object>(), 0);
 }
 
 /**
@@ -227,17 +273,17 @@ export class IncrementalSha256 {
 
   private flushPendingSurrogate(): void {
     if (this.pendingHighSurrogate !== null) {
-      const high = this.pendingHighSurrogate;
       this.pendingHighSurrogate = null;
-      this.emitCodePointUtf8(high);
+      // Standard RFC 3629 / WHATWG UTF-8 encodes unpaired UTF-16 surrogates as U+FFFD (EF BF BD).
+      this.emitCodePointUtf8(0xfffd);
     }
   }
 
   public updateBytes(bytes: Uint8Array): this {
-    this.flushPendingSurrogate();
     if (bytes.length === 0) {
       return this;
     }
+    this.flushPendingSurrogate();
     let pos = 0;
     this.totalBytes += bytes.length;
     if (this.blockOffset > 0 && this.blockOffset + bytes.length >= 64) {
@@ -272,7 +318,7 @@ export class IncrementalSha256 {
         this.emitCodePointUtf8(cp);
         i = 1;
       } else {
-        this.emitCodePointUtf8(high);
+        this.emitCodePointUtf8(0xfffd);
       }
     }
 
@@ -291,11 +337,15 @@ export class IncrementalSha256 {
             i += 1;
             continue;
           }
-          this.emitCodePointUtf8(code);
+          this.emitCodePointUtf8(0xfffd);
           continue;
         }
         // Hold trailing high surrogate so chunked surrogate pairs match unchunked UTF-8 bytes identically.
         this.pendingHighSurrogate = code;
+        continue;
+      }
+      if (code >= 0xdc00 && code <= 0xdfff) {
+        this.emitCodePointUtf8(0xfffd);
         continue;
       }
       this.emitCodePointUtf8(code);

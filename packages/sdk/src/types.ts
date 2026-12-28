@@ -1,4 +1,4 @@
-export const SDK_VERSION = "0.6.1" as const;
+export const SDK_VERSION = "0.7.0" as const;
 export const RESULT_FORMAT_VERSION = "1.0.0" as const;
 export const REPRODUCIBILITY_FORMAT_VERSION = "1.0.0" as const;
 export const BATCH_REPORT_VERSION = "1.0.0" as const;
@@ -579,6 +579,7 @@ export interface SdkLatencySummary {
   readonly p99Ms: number | null;
   readonly maxMs: number | null;
   readonly sampleTruncated: boolean;
+  readonly percentilesValid?: boolean | undefined;
 }
 
 export interface SdkComponentMetricSummary {
@@ -712,6 +713,8 @@ export interface SdkMetricsSnapshot {
   readonly completedLatency: SdkLatencySummary;
   readonly components: Readonly<Record<string, SdkComponentMetricSummary>>;
   readonly timeSeries: readonly SdkTimeSeriesPoint[];
+  readonly timeSeriesTruncated?: boolean | undefined;
+  readonly timeSeriesDecimatedCount?: number | undefined;
   readonly resilience?: SdkResilienceSummaryView | undefined;
   readonly consensus?: SdkConsensusSummaryView | undefined;
 }

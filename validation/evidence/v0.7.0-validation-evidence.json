@@ -1,0 +1,560 @@
+{
+  "schemaVersion": "1.0.0",
+  "release": "v0.7.0",
+  "mode": "deep",
+  "allPassed": true,
+  "exhaustiveVerificationClaimed": false,
+  "externalHumanAuditClaimed": false,
+  "dependencyAudit": {
+    "passed": true,
+    "filesAudited": 11,
+    "edgesChecked": 15,
+    "violations": []
+  },
+  "oracleMutationFixtures": {
+    "totalFixtures": 59,
+    "detectedCount": 59,
+    "allDetected": true
+  },
+  "phases": {
+    "p71": {
+      "phase": "P7.1",
+      "engineVersion": "0.7.0",
+      "dependencyAudit": {
+        "passed": true,
+        "filesAudited": 11,
+        "edgesChecked": 15,
+        "violations": []
+      },
+      "defectiveFixtures": {
+        "totalFixtures": 26,
+        "detectedCount": 26,
+        "allDetected": true
+      },
+      "liveOracles": {
+        "outcome": "PASS",
+        "allMandatoryPassed": true,
+        "totalChecks": 12,
+        "mandatoryFailures": 0,
+        "counts": {
+          "PASS": 12,
+          "FAIL": 0,
+          "INCONCLUSIVE": 0,
+          "NOT_APPLICABLE": 0,
+          "ERROR": 0
+        },
+        "results": [
+          {
+            "oracleId": "digest-oracle",
+            "checkId": "sha256-and-unicode-conformance",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "All 30 SHA-256 / UTF-8 / canonical-JSON samples matched node:crypto + TextEncoder",
+            "findings": [],
+            "metrics": {
+              "checked": 30,
+              "failed": 0
+            }
+          },
+          {
+            "oracleId": "digest-oracle",
+            "checkId": "canonical-json-equivalence",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Canonical JSON serialization and SHA-256 digest matched for \"mixed-object\"",
+            "findings": [],
+            "metrics": {
+              "serializedBytes": 69
+            }
+          },
+          {
+            "oracleId": "des-ordering-oracle",
+            "checkId": "event-total-order-and-clock",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "All 3280 events satisfied SimTimeUs bounds, monotonicity, (timestampUs, priority, seq) order, and cycle guard",
+            "findings": [],
+            "metrics": {
+              "eventsChecked": 3280,
+              "maxObservedSameTs": 2
+            }
+          },
+          {
+            "oracleId": "des-ordering-oracle",
+            "checkId": "event-total-order-and-clock",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "All 2872 events satisfied SimTimeUs bounds, monotonicity, (timestampUs, priority, seq) order, and cycle guard",
+            "findings": [],
+            "metrics": {
+              "eventsChecked": 2872,
+              "maxObservedSameTs": 2
+            }
+          },
+          {
+            "oracleId": "des-ordering-oracle",
+            "checkId": "event-total-order-and-clock",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "All 1183 events satisfied SimTimeUs bounds, monotonicity, (timestampUs, priority, seq) order, and cycle guard",
+            "findings": [],
+            "metrics": {
+              "eventsChecked": 1183,
+              "maxObservedSameTs": 3
+            }
+          },
+          {
+            "oracleId": "des-ordering-oracle",
+            "checkId": "zero-time-cycle-guard",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Zero-time cycle halted deterministically at exactly 25 events",
+            "findings": [],
+            "metrics": {
+              "eventsProcessed": 25
+            }
+          },
+          {
+            "oracleId": "prng-oracle",
+            "checkId": "sfc32-determinism-isolation-uniformity",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "SFC32 matched independent reference across 500 draws with isolation, restore parity, and uniformity",
+            "findings": [],
+            "metrics": {
+              "drawsChecked": 500,
+              "chiSquare": 10.9034
+            }
+          },
+          {
+            "oracleId": "trace-oracle",
+            "checkId": "trace-ledger-integrity",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Trace ledger intact (6184 events, truncated=false, evicted=0)",
+            "findings": [],
+            "metrics": {
+              "events": 6184,
+              "truncatedCount": 0,
+              "missingEvictedParents": 0
+            }
+          },
+          {
+            "oracleId": "trace-oracle",
+            "checkId": "trace-ledger-integrity",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Trace ledger intact (50 events, truncated=true, evicted=14698)",
+            "findings": [],
+            "metrics": {
+              "events": 50,
+              "truncatedCount": 14698,
+              "missingEvictedParents": 9
+            }
+          },
+          {
+            "oracleId": "trace-oracle",
+            "checkId": "trace-anchor-and-segment-integrity",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Anchor idempotence and 1 trace segment(s) verified",
+            "findings": [],
+            "metrics": {
+              "segmentsVerified": 1,
+              "anySegTruncated": true
+            }
+          },
+          {
+            "oracleId": "fault-resource-oracle",
+            "checkId": "fault-scheduling-and-resource-accounting",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Fault scoping, directional semantics, auto-restore fencing, command order, and resource ceilings verified",
+            "findings": [],
+            "metrics": {
+              "faultsChecked": 2,
+              "commandsChecked": 1,
+              "directionChecks": 2
+            }
+          },
+          {
+            "oracleId": "checkpoint-branch-oracle",
+            "checkId": "checkpoint-and-branch-invariants",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Verified 7 checkpoint(s) and 4 branch(es) with independent digest, immutability, and ancestry checks",
+            "findings": [],
+            "metrics": {
+              "checkpointsChecked": 7,
+              "branchesChecked": 4
+            }
+          }
+        ]
+      }
+    },
+    "p72": {
+      "phase": "P7.2",
+      "engineVersion": "0.7.0",
+      "dependencyAudit": {
+        "passed": true,
+        "filesAudited": 11,
+        "edgesChecked": 15,
+        "violations": []
+      },
+      "defectiveFixtures": {
+        "totalFixtures": 15,
+        "detectedCount": 15,
+        "allDetected": true
+      },
+      "liveOracles": {
+        "outcome": "NOT_APPLICABLE",
+        "allMandatoryPassed": true,
+        "totalChecks": 12,
+        "mandatoryFailures": 0,
+        "counts": {
+          "PASS": 11,
+          "FAIL": 0,
+          "INCONCLUSIVE": 0,
+          "NOT_APPLICABLE": 1,
+          "ERROR": 0
+        },
+        "results": [
+          {
+            "oracleId": "metrics-queueing-oracle",
+            "checkId": "request-conservation-and-metrics-honesty",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Conservation, latency bounds, truncation honesty, and component metrics passed (gen=360, comp=360, fail=0, pend=0)",
+            "findings": [],
+            "metrics": {
+              "generatedRequests": 360,
+              "completedRequests": 360,
+              "failedRequests": 0,
+              "pendingRequests": 0
+            }
+          },
+          {
+            "oracleId": "metrics-queueing-oracle",
+            "checkId": "request-conservation-and-metrics-honesty",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Conservation, latency bounds, truncation honesty, and component metrics passed (gen=6, comp=6, fail=0, pend=0)",
+            "findings": [],
+            "metrics": {
+              "generatedRequests": 6,
+              "completedRequests": 6,
+              "failedRequests": 0,
+              "pendingRequests": 0
+            }
+          },
+          {
+            "oracleId": "metrics-queueing-oracle",
+            "checkId": "truncated-percentile-assertion-inconclusive",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Truncated p95 assertion returned INCONCLUSIVE (LATENCY_SAMPLE_TRUNCATED)",
+            "findings": []
+          },
+          {
+            "oracleId": "metrics-queueing-oracle",
+            "checkId": "poisson-arrival-statistics",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Poisson arrivals within +-3% mean (err=1.39%) and CV=0.9935",
+            "findings": [],
+            "metrics": {
+              "n": 20000,
+              "meanUs": 9861.26,
+              "expectedMeanUs": 10000,
+              "cv": 0.9935
+            }
+          },
+          {
+            "oracleId": "metrics-queueing-oracle",
+            "checkId": "queueing-D/D/1",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "D/D/1 matched exact latency (15000us +-1us) across 200 requests",
+            "findings": [],
+            "metrics": {
+              "expectedUs": 15000,
+              "maxDiff": 0,
+              "count": 200
+            }
+          },
+          {
+            "oracleId": "metrics-queueing-oracle",
+            "checkId": "littles-law-applicability",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Little's Law satisfied (L=0.762, lambda*W=0.762, err=0.00%)",
+            "findings": [],
+            "metrics": {
+              "observedL": 0.7623048138732372,
+              "expectedL": 0.7623048138732371,
+              "relErr": 1.1102230246251565e-16
+            }
+          },
+          {
+            "oracleId": "metrics-queueing-oracle",
+            "checkId": "queueing-M/D/1",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "M/D/1 Pollaczek-Khinchine within +-10% (err=1.33%, rho=0.500)",
+            "findings": [],
+            "metrics": {
+              "rho": 0.5,
+              "observedW": 0.0151997717,
+              "expectedW": 0.015,
+              "relErr": 0.013318113333333353
+            }
+          },
+          {
+            "oracleId": "metrics-queueing-oracle",
+            "checkId": "queueing-M/M/1",
+            "mandatory": false,
+            "outcome": "NOT_APPLICABLE",
+            "passed": true,
+            "summary": "M/M/1 rejected: implemented service distribution is \"DETERMINISTIC\" (requires EXPONENTIAL)",
+            "findings": [
+              {
+                "code": "DISTRIBUTION_ASSUMPTION_MISMATCH",
+                "message": "Do not apply M/M/1 to deterministic service times"
+              }
+            ]
+          },
+          {
+            "oracleId": "network-replication-oracle",
+            "checkId": "network-latency-direction-loss",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Network latency, directional connectivity, and Binomial 4-sigma loss bounds verified",
+            "findings": [],
+            "metrics": {
+              "latencySamples": 200,
+              "directionalChecks": 2,
+              "lossExperiments": 3
+            }
+          },
+          {
+            "oracleId": "network-replication-oracle",
+            "checkId": "replication-ack-durability-consistency",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Verified 3 replication & session-consistency scenario(s)",
+            "findings": [],
+            "metrics": {
+              "scenariosChecked": 3
+            }
+          },
+          {
+            "oracleId": "resilience-oracle",
+            "checkId": "token-bucket-bigint-conservation",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Exact BigInt token-bucket conservation matched across 9 step(s)",
+            "findings": [],
+            "metrics": {
+              "stepsChecked": 9
+            }
+          },
+          {
+            "oracleId": "resilience-oracle",
+            "checkId": "resilience-state-and-durability",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Circuit breaker, retry/timeout, MQ durability/slow-disk ACK, idempotency, and clock-skew isolation verified",
+            "findings": [],
+            "metrics": {
+              "breakerTransitions": 5,
+              "retryChecks": 1,
+              "queueChecks": 1,
+              "idempotencyChecks": 1,
+              "clockChecks": 1
+            }
+          }
+        ]
+      }
+    },
+    "p73": {
+      "phase": "P7.3",
+      "mode": "deep",
+      "engineVersion": "0.7.0",
+      "exhaustiveVerificationClaimed": false,
+      "dependencyAudit": {
+        "passed": true,
+        "filesAudited": 11,
+        "edgesChecked": 15,
+        "violations": []
+      },
+      "defectiveFixtures": {
+        "totalFixtures": 18,
+        "detectedCount": 18,
+        "allDetected": true
+      },
+      "liveOracles": {
+        "outcome": "PASS",
+        "allMandatoryPassed": true,
+        "totalChecks": 5,
+        "mandatoryFailures": 0,
+        "counts": {
+          "PASS": 5,
+          "FAIL": 0,
+          "INCONCLUSIVE": 0,
+          "NOT_APPLICABLE": 0,
+          "ERROR": 0
+        },
+        "results": [
+          {
+            "oracleId": "raft-history-oracle",
+            "checkId": "campaign-100-seed-safety",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "100-seed regression safety=0 failures, 0 inconclusive (conditional liveness: 100/100 converged)",
+            "findings": [],
+            "metrics": {
+              "label": "100-seed-regression-raw-oracle",
+              "totalSeeds": 100,
+              "safetyFailures": 0,
+              "inconclusive": 0,
+              "livenessConverged": 100,
+              "nonConvergedCount": 0,
+              "nonConvergedSample": [],
+              "firstFailures": []
+            }
+          },
+          {
+            "oracleId": "raft-history-oracle",
+            "checkId": "campaign-300-seed-deep-safety",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "300-seed deep safety=0 failures, 0 inconclusive (conditional liveness: 300/300 converged)",
+            "findings": [],
+            "metrics": {
+              "label": "300-seed-deep-raw-oracle",
+              "totalSeeds": 300,
+              "safetyFailures": 0,
+              "inconclusive": 0,
+              "livenessConverged": 300,
+              "nonConvergedCount": 0,
+              "nonConvergedSample": [],
+              "firstFailures": []
+            }
+          },
+          {
+            "oracleId": "raft-history-oracle",
+            "checkId": "fixed-n3-n5-n7-combined-faults",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "N={3,5,7} combined disk/network/clock/crash safety: N3=PASS(conv=true), N5=PASS(conv=true), N7=PASS(conv=true)",
+            "findings": [],
+            "metrics": {
+              "combinedResults": [
+                {
+                  "clusterSize": 3,
+                  "outcome": "PASS",
+                  "converged": true,
+                  "leaderCount": 1,
+                  "maxCommit": 6,
+                  "summary": "Verified Election Safety, Leader Append-Only, Log Matching, Figure 8 Commitment, Leader Completeness, Durable Voting, Persistence Boundaries, Ordered Apply & State Machine Safety from raw evidence"
+                },
+                {
+                  "clusterSize": 5,
+                  "outcome": "PASS",
+                  "converged": true,
+                  "leaderCount": 1,
+                  "maxCommit": 4,
+                  "summary": "Verified Election Safety, Leader Append-Only, Log Matching, Figure 8 Commitment, Leader Completeness, Durable Voting, Persistence Boundaries, Ordered Apply & State Machine Safety from raw evidence"
+                },
+                {
+                  "clusterSize": 7,
+                  "outcome": "PASS",
+                  "converged": true,
+                  "leaderCount": 1,
+                  "maxCommit": 3,
+                  "summary": "Verified Election Safety, Leader Append-Only, Log Matching, Figure 8 Commitment, Leader Completeness, Durable Voting, Persistence Boundaries, Ordered Apply & State Machine Safety from raw evidence"
+                }
+              ]
+            }
+          },
+          {
+            "oracleId": "raft-history-oracle",
+            "checkId": "bounded-explorer-d06b-enrichment",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "Explorer visited 120 states (maxEventsPerStep=120, epochTruncated=0, actions=CLIENT_READ_LOG,CLIENT_READ_STALE,CLIENT_WRITE,CRASH_NODE,DISCONNECT_LINK_BOTH,DISCONNECT_LINK_FORWARD,DISK_FAILURE_NODE,DISK_RECOVER_NODE,RECONNECT_LINK,RECOVER_NODE,STEP_NATURAL,TRIGGER_SPLIT_SKEW)",
+            "findings": [],
+            "metrics": {
+              "statesVisited": 120,
+              "uniqueProtocolStates": 120,
+              "epochEventsTruncatedCount": 0,
+              "distinctActionKindsExercised": [
+                "CLIENT_READ_LOG",
+                "CLIENT_READ_STALE",
+                "CLIENT_WRITE",
+                "CRASH_NODE",
+                "DISCONNECT_LINK_BOTH",
+                "DISCONNECT_LINK_FORWARD",
+                "DISK_FAILURE_NODE",
+                "DISK_RECOVER_NODE",
+                "RECONNECT_LINK",
+                "RECOVER_NODE",
+                "STEP_NATURAL",
+                "TRIGGER_SPLIT_SKEW"
+              ],
+              "abstractionsDisclosed": [
+                "Finite-horizon BFS/DFS over fixed stepEpochMs chunks and maxEventsPerStep cap (not exhaustive state-space verification)",
+                "Pending timer ordering summarized by next event timestamp only (not full priority-heap serialization inside protocolSignature)",
+                "Fault candidate generation selects representative target node/link per step rather than all combinatorial node/link subsets",
+                "Fixed odd cluster size {3,5} with DURABLE_ATOMIC_FSYNC only (no Byzantine or dynamic membership)"
+              ]
+            }
+          },
+          {
+            "oracleId": "raft-history-oracle",
+            "checkId": "ddmin-real-counterexample-minimization",
+            "mandatory": true,
+            "outcome": "PASS",
+            "passed": true,
+            "summary": "ddmin reduced 8-fault schedule to 2 minimal fault(s): [f2,f4] in 13 real runs",
+            "findings": [],
+            "metrics": {
+              "minimizedIds": [
+                "f2",
+                "f4"
+              ],
+              "checksExecuted": 13
+            }
+          }
+        ]
+      }
+    }
+  }
+}

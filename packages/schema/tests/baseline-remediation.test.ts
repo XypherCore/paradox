@@ -37,7 +37,13 @@ describe("@paradox/schema SemVer 2.0.0 parsing & compatibility bounds", () => {
     // Valid SemVer strings MUST NOT pass stable >=0.6.0 <0.7.0 implicitly
     expect(assessExperimentEngineCompatibility({ engineCompatibility: ">=0.6.0 <0.7.0" }, "0.6.0-rc.1").compatible).toBe(false);
     expect(assessExperimentEngineCompatibility({ engineCompatibility: ">=0.6.0 <0.7.0" }, "0.7.0-alpha.1").compatible).toBe(false);
-    expect(assessExperimentEngineCompatibility({ engineCompatibility: ">=0.6.0 <0.7.0" }, "0.7.0").compatible).toBe(false);
+    // Out-of-range active ceiling >=0.7.0 <0.8.0 rejects 0.8.0 and prereleases; v0.6.0 range triggers legacy rung on 0.7.0
+    expect(assessExperimentEngineCompatibility({ engineCompatibility: ">=0.7.0 <0.8.0" }, "0.8.0").compatible).toBe(false);
+    const v060LegacyOn070 = assessExperimentEngineCompatibility({ engineCompatibility: ">=0.6.0 <0.7.0" }, "0.7.0");
+    expect(v060LegacyOn070.compatible).toBe(true);
+    expect(v060LegacyOn070.legacyGenesisRange).toBe(true);
+    expect(v060LegacyOn070.exactRuntimeMatch).toBe(false);
+    expect(v060LegacyOn070.advisoryNotice).toContain("v0.6.0");
 
     // Explicit prerelease comparator opts in cleanly for the same major.minor.patch tuple
     const optIn = assessExperimentEngineCompatibility(

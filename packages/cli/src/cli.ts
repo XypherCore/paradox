@@ -1,11 +1,5 @@
-import { runBatchCommand } from "./commands/batch.js";
-import { runCompareCommand } from "./commands/compare.js";
-import { runLabsCommand } from "./commands/labs.js";
-import { runReplayCommand } from "./commands/replay.js";
-import { runRunCommand } from "./commands/run.js";
-import { runValidateCommand } from "./commands/validate.js";
 import { getBooleanFlag, getStringFlag, parseCommandArgs, resolveOutputFormat, type FlagSpec } from "./args.js";
-import { CliFailureError, EXIT_CODES, toCliErrorPayload, type ExitCode } from "./exit-codes.js";
+import { CliFailureError, EXIT_CODES, type ExitCode } from "./exit-codes-core.js";
 import {
   createDefaultCliIo,
   formatCommandHelpText,
@@ -27,6 +21,11 @@ const ROOT_FLAG_SPECS: readonly FlagSpec[] = [
 const STRING_VALUE_FLAGS = new Set([
   "--format",
   "--seed",
+  "--seed-a",
+  "--seed-b",
+  "--difficulty",
+  "--schema",
+  "--max-runs",
   "--max-time-ms",
   "--max-events",
   "--wall-timeout-ms",
@@ -133,18 +132,30 @@ export async function runCli(argv: readonly string[], io: CliIoStreams = createD
 
     const subArgv = argv.slice(1);
     switch (first) {
-      case "labs":
+      case "labs": {
+        const { runLabsCommand } = await import("./commands/labs.js");
         return await runLabsCommand(subArgv, io);
-      case "validate":
+      }
+      case "validate": {
+        const { runValidateCommand } = await import("./commands/validate.js");
         return await runValidateCommand(subArgv, io);
-      case "run":
+      }
+      case "run": {
+        const { runRunCommand } = await import("./commands/run.js");
         return await runRunCommand(subArgv, io);
-      case "replay":
+      }
+      case "replay": {
+        const { runReplayCommand } = await import("./commands/replay.js");
         return await runReplayCommand(subArgv, io);
-      case "compare":
+      }
+      case "compare": {
+        const { runCompareCommand } = await import("./commands/compare.js");
         return await runCompareCommand(subArgv, io);
-      case "batch":
+      }
+      case "batch": {
+        const { runBatchCommand } = await import("./commands/batch.js");
         return await runBatchCommand(subArgv, io);
+      }
       case "help": {
         const parsedHelp = parseCommandArgs(subArgv, [{ name: "format", kind: "string" }]);
         if (getStringFlag(parsedHelp.flags, "format") !== undefined) {
@@ -179,6 +190,7 @@ export async function runCli(argv: readonly string[], io: CliIoStreams = createD
         );
     }
   } catch (err) {
+    const { toCliErrorPayload } = await import("./exit-codes.js");
     const { exitCode, payload } = toCliErrorPayload(err);
     io.writeStderr(rawJsonMode ? `${JSON.stringify(payload)}\n` : formatDiagnosticLine(payload));
     return exitCode;

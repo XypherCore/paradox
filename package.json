@@ -1,6 +1,6 @@
 {
   "name": "paradox-monorepo",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -21,7 +21,14 @@
     "verify:dist": "node scripts/verify-dist.mjs",
     "verify:parity": "node scripts/verify-cross-runtime-parity.mjs",
     "verify:examples": "node scripts/verify-examples.mjs",
-    "benchmark:v060": "node scripts/benchmark-v060.mjs"
+    "benchmark:v060": "node scripts/benchmark-v060.mjs",
+    "validation:audit-deps": "node validation/audit-deps.test.mjs && node validation/audit-deps.mjs",
+    "validation:p1": "node validation/run-p71.mjs",
+    "validation:p2": "node validation/run-p72.mjs",
+    "validation:p3": "node validation/run-p73.mjs",
+    "validation:p3:deep": "node validation/run-p73.mjs --deep",
+    "validation:all": "node validation/run-all.mjs",
+    "validation:deep": "node validation/run-all.mjs --deep"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

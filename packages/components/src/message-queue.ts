@@ -111,6 +111,16 @@ export interface PendingDiskEnqueueOp {
   readonly fingerprint: string;
 }
 
+export interface PendingDiskAckOp {
+  readonly opId: string;
+  readonly generation: number;
+  readonly timerId: string;
+  readonly item: QueuedMessageItem;
+  readonly envelope: NetworkEnvelope;
+  readonly consumerId: string;
+  readonly deliveryAttemptId: string;
+}
+
 export interface PendingRedeliveryTimer {
   readonly queueItemId: string;
   readonly timerId: string;
@@ -147,6 +157,7 @@ export interface MessageQueueSerializedSnapshot {
   readonly inFlightDeliveries: readonly InFlightDeliveryEntry[];
   readonly dlq: readonly DeadLetterRecord[];
   readonly pendingDiskOps: readonly PendingDiskEnqueueOp[];
+  readonly pendingDiskAckOps?: readonly PendingDiskAckOp[];
   readonly redeliveryWaiters: readonly (readonly [QueuedMessageItem, PendingRedeliveryTimer])[];
   readonly rateDrainEventId: string | null;
   readonly localClock: LocalClockSnapshot;
@@ -159,6 +170,7 @@ export interface MessageQueueSerializedSnapshot {
 const MQ_LEASE_TIMEOUT_EVENT = "paradox.mq.lease_timeout" as const;
 const MQ_REDELIVERY_READY_EVENT = "paradox.mq.redelivery_ready" as const;
 const MQ_DISK_ENQUEUE_DONE_EVENT = "paradox.mq.disk_enqueue_done" as const;
+const MQ_DISK_ACK_DONE_EVENT = "paradox.mq.disk_ack_done" as const;
 const MQ_RATE_DRAIN_EVENT = "paradox.mq.rate_drain" as const;
 
 function producerReplyKind(reqKind: MessageKind): MessageKind {
@@ -219,6 +231,7 @@ export class MessageQueueComponent implements SimulationComponent {
   private readonly inFlightDeliveries = new Map<string, InFlightDeliveryEntry>();
   private dlq: DeadLetterRecord[] = [];
   private readonly pendingDiskOps = new Map<string, PendingDiskEnqueueOp>();
+  private readonly pendingDiskAckOps = new Map<string, PendingDiskAckOp>();
   private readonly redeliveryWaiters = new Map<string, { readonly item: QueuedMessageItem; readonly timer: PendingRedeliveryTimer }>();
   private rateDrainEventId: string | null = null;
   private readonly pendingCommandRestoreIds = new Set<string>();
@@ -315,6 +328,11 @@ export class MessageQueueComponent implements SimulationComponent {
       this.handleDiskEnqueueDone(p.opId, p.generation, event, ctx);
       return;
     }
+    if (event.kind === MQ_DISK_ACK_DONE_EVENT) {
+      const p = event.payload as { opId: string; generation: number };
+      this.handleDiskAckDone(p.opId, p.generation, event, ctx);
+      return;
+    }
     if (event.kind === MQ_RATE_DRAIN_EVENT) {
       this.handleRateLimiterDrain(ctx);
       return;
@@ -407,6 +425,9 @@ export class MessageQueueComponent implements SimulationComponent {
     for (const op of this.pendingDiskOps.values()) {
       ids.push(op.timerId);
     }
+    for (const ackOp of this.pendingDiskAckOps.values()) {
+      ids.push(ackOp.timerId);
+    }
     for (const w of this.redeliveryWaiters.values()) {
       ids.push(w.timer.timerId);
     }
@@ -424,6 +445,7 @@ export class MessageQueueComponent implements SimulationComponent {
       this.readyQueue.length === 0 &&
       this.inFlightDeliveries.size === 0 &&
       this.pendingDiskOps.size === 0 &&
+      this.pendingDiskAckOps.size === 0 &&
       this.redeliveryWaiters.size === 0 &&
       (this.rateLimiter?.getQueueLength() ?? 0) === 0
     );
@@ -483,6 +505,9 @@ export class MessageQueueComponent implements SimulationComponent {
       this.abortIdempotencyWithWaiters(op.envelope, op.fingerprint, "ENTITY_REMOVED", ctx.currentEventId, ctx);
       this.sendProducerReply(op.envelope, false, "ENTITY_REMOVED", undefined, ctx.currentEventId, ctx);
     }
+    for (const ackOp of this.pendingDiskAckOps.values()) {
+      this.failPendingProducerOnTermination(ackOp.item, "ENTITY_REMOVED", ctx);
+    }
     if (this.rateLimiter) {
       for (const dropped of this.rateLimiter.clearQueue()) {
         this.sendProducerReply(dropped.payload, false, "ENTITY_REMOVED", undefined, ctx.currentEventId, ctx);
@@ -496,6 +521,7 @@ export class MessageQueueComponent implements SimulationComponent {
     this.inFlightDeliveries.clear();
     this.redeliveryWaiters.clear();
     this.pendingDiskOps.clear();
+    this.pendingDiskAckOps.clear();
     this.metricsSink?.markComponentRemoved?.(this.id, ctx.virtualTimeUs);
     ctx.emitTrace({
       type: "BRANCH_MUTATION_ENTITY_REMOVED",
@@ -536,6 +562,20 @@ export class MessageQueueComponent implements SimulationComponent {
           ...op,
           envelope: deepCloneJson(op.envelope)
         })),
+      ...(this.pendingDiskAckOps.size > 0
+        ? {
+            pendingDiskAckOps: [...this.pendingDiskAckOps.values()]
+              .sort((a, b) => a.opId.localeCompare(b.opId))
+              .map((op) => ({
+                ...op,
+                item: {
+                  ...op.item,
+                  producerEnvelope: deepCloneJson(op.item.producerEnvelope)
+                },
+                envelope: deepCloneJson(op.envelope)
+              }))
+          }
+        : {}),
       redeliveryWaiters: [...this.redeliveryWaiters.values()]
         .sort((a, b) => a.item.queueSeq - b.item.queueSeq)
         .map((w) => [
@@ -653,6 +693,30 @@ export class MessageQueueComponent implements SimulationComponent {
         ...op,
         envelope: cloneAndValidateEnvelope(op.envelope, this.id)
       });
+    }
+    this.pendingDiskAckOps.clear();
+    if (Array.isArray(s.pendingDiskAckOps)) {
+      for (const ackOp of s.pendingDiskAckOps as readonly PendingDiskAckOp[]) {
+        if (
+          !ackOp ||
+          typeof ackOp !== "object" ||
+          typeof ackOp.opId !== "string" ||
+          typeof ackOp.timerId !== "string" ||
+          !ackOp.item ||
+          typeof ackOp.consumerId !== "string" ||
+          typeof ackOp.deliveryAttemptId !== "string"
+        ) {
+          throw new ParadoxError("INVALID_STATE", `Malformed pendingDiskAckOp in snapshot for ${this.id}`);
+        }
+        this.pendingDiskAckOps.set(ackOp.opId, {
+          ...ackOp,
+          item: {
+            ...ackOp.item,
+            producerEnvelope: cloneAndValidateEnvelope(ackOp.item.producerEnvelope, this.id)
+          },
+          envelope: cloneAndValidateEnvelope(ackOp.envelope, this.id)
+        });
+      }
     }
     this.redeliveryWaiters.clear();
     for (const pair of s.redeliveryWaiters as readonly (readonly [QueuedMessageItem, PendingRedeliveryTimer])[]) {
@@ -1157,48 +1221,109 @@ export class MessageQueueComponent implements SimulationComponent {
           return;
         }
         if (settleIo.extraDelayUs > 0) {
+          // D-12e: Schedule durable ACK settlement after slow disk I/O delay and re-check disk health on completion.
           this.monitor?.recordDiskSlowIo(settleIo.extraDelayUs);
+          const opId = ctx.nextEntityId("mqackdisk");
+          const gen = this.generation;
+          const timerId = ctx.schedule({
+            timestampUs: addSimTimeUs(ctx.virtualTimeUs, settleIo.extraDelayUs),
+            priority: EventPriority.COMPONENT_WORK,
+            kind: MQ_DISK_ACK_DONE_EVENT,
+            targetComponentId: this.id,
+            causalParentEventId: event.eventId,
+            payload: { opId, generation: gen }
+          });
+          this.pendingDiskAckOps.set(opId, {
+            opId,
+            generation: gen,
+            timerId,
+            item: entry.item,
+            envelope,
+            consumerId: entry.consumerId,
+            deliveryAttemptId: entry.deliveryAttemptId
+          });
+          this.reportMetrics(ctx);
+          return;
         }
       }
 
-      ctx.emitTrace({
-        type: "MQ_MESSAGE_ACKED",
-        componentId: this.id,
-        requestId: envelope.requestId,
-        causalParentEventId: event.eventId,
-        details: {
-          queueItemId,
-          deliveryAttemptId: entry.deliveryAttemptId,
-          consumerId: entry.consumerId
-        }
-      });
-
-      if (entry.item.awaitingProducerResponse) {
-        entry.item.awaitingProducerResponse = false;
-        const fp = buildRequestFingerprint(entry.item.producerEnvelope);
-        const ackMeta: NetworkEnvelope["meta"] = {
-          ...envelope.meta,
-          queueSeq: entry.item.queueSeq,
-          queueItemId: entry.item.queueItemId,
-          deliveryAttempt: entry.item.deliveryCount
-        };
-        this.commitIdempotencyWithWaiters(
-          entry.item.producerEnvelope,
-          fp,
-          ackMeta,
-          this.localClock.nowUs(ctx.virtualTimeUs),
-          event.eventId,
-          ctx
-        );
-        this.sendProducerReply(entry.item.producerEnvelope, true, undefined, ackMeta, event.eventId, ctx);
-      }
-      this.dispatchReadyDeliveries(ctx);
+      this.finalizeConsumerAck(entry.item, envelope, entry.consumerId, entry.deliveryAttemptId, event.eventId, ctx);
       return;
     }
 
     // Explicit MQ_NACK from consumer
     this.monitor?.recordConsumerExecution(false);
     this.handleDeliveryFailure(entry.item, envelope.failureReason ?? "CONSUMER_NACK", event.eventId, ctx);
+  }
+
+  private handleDiskAckDone(
+    opId: string,
+    generation: number,
+    event: SimulationEvent,
+    ctx: SimulationContext
+  ): void {
+    if (this.availability === "CRASHED" || generation !== this.generation) return;
+    const op = this.pendingDiskAckOps.get(opId);
+    if (!op) return;
+    this.pendingDiskAckOps.delete(opId);
+
+    if (this.diskModel.getFailureMode() !== "NONE") {
+      this.monitor?.recordDiskIoError();
+      ctx.emitTrace({
+        type: "MQ_SETTLEMENT_DISK_ERROR",
+        componentId: this.id,
+        requestId: op.envelope.requestId,
+        causalParentEventId: event.eventId,
+        failureReason: "DISK_IO_ERROR",
+        details: { queueItemId: op.item.queueItemId, deliveryAttemptId: op.deliveryAttemptId }
+      });
+      this.handleDeliveryFailure(op.item, "DISK_IO_ERROR", event.eventId, ctx);
+      return;
+    }
+
+    this.finalizeConsumerAck(op.item, op.envelope, op.consumerId, op.deliveryAttemptId, event.eventId, ctx);
+  }
+
+  private finalizeConsumerAck(
+    item: QueuedMessageItem,
+    envelope: NetworkEnvelope,
+    consumerId: string,
+    deliveryAttemptId: string,
+    causalEventId: string,
+    ctx: SimulationContext
+  ): void {
+    ctx.emitTrace({
+      type: "MQ_MESSAGE_ACKED",
+      componentId: this.id,
+      requestId: envelope.requestId,
+      causalParentEventId: causalEventId,
+      details: {
+        queueItemId: item.queueItemId,
+        deliveryAttemptId,
+        consumerId
+      }
+    });
+
+    if (item.awaitingProducerResponse) {
+      item.awaitingProducerResponse = false;
+      const fp = buildRequestFingerprint(item.producerEnvelope);
+      const ackMeta: NetworkEnvelope["meta"] = {
+        ...envelope.meta,
+        queueSeq: item.queueSeq,
+        queueItemId: item.queueItemId,
+        deliveryAttempt: item.deliveryCount
+      };
+      this.commitIdempotencyWithWaiters(
+        item.producerEnvelope,
+        fp,
+        ackMeta,
+        this.localClock.nowUs(ctx.virtualTimeUs),
+        causalEventId,
+        ctx
+      );
+      this.sendProducerReply(item.producerEnvelope, true, undefined, ackMeta, causalEventId, ctx);
+    }
+    this.dispatchReadyDeliveries(ctx);
   }
 
   private handleLeaseTimeout(
@@ -1491,6 +1616,7 @@ export class MessageQueueComponent implements SimulationComponent {
   private cancelAllTimers(ctx: SimulationContext): void {
     for (const d of this.inFlightDeliveries.values()) ctx.cancel(d.ackTimeoutEventId);
     for (const op of this.pendingDiskOps.values()) ctx.cancel(op.timerId);
+    for (const ackOp of this.pendingDiskAckOps.values()) ctx.cancel(ackOp.timerId);
     for (const w of this.redeliveryWaiters.values()) ctx.cancel(w.timer.timerId);
     if (this.rateDrainEventId !== null) {
       ctx.cancel(this.rateDrainEventId);
@@ -1541,21 +1667,27 @@ export class MessageQueueComponent implements SimulationComponent {
 
       if (this.durabilityMode === "IN_MEMORY") {
         const lostCount =
-          this.readyQueue.length + this.inFlightDeliveries.size + this.redeliveryWaiters.size;
+          this.readyQueue.length +
+          this.inFlightDeliveries.size +
+          this.pendingDiskAckOps.size +
+          this.redeliveryWaiters.size;
         this.messagesLostOnCrash += lostCount;
         this.monitor?.recordQueueMessagesLostOnCrash(lostCount);
         this.readyQueue = [];
         this.inFlightDeliveries.clear();
+        this.pendingDiskAckOps.clear();
         this.redeliveryWaiters.clear();
         this.dlq = [];
         this.backpressureActive = false;
       } else {
-        // DURABLE_LOG recovers un-settled IN_FLIGHT & redelivery items back to readyQueue in FIFO order
+        // DURABLE_LOG recovers un-settled IN_FLIGHT, pending slow-disk ACKs, & redelivery items back to readyQueue in FIFO order
         const recovered: QueuedMessageItem[] = [];
         for (const d of this.inFlightDeliveries.values()) recovered.push(d.item);
+        for (const ackOp of this.pendingDiskAckOps.values()) recovered.push(ackOp.item);
         for (const w of this.redeliveryWaiters.values()) recovered.push(w.item);
         recovered.sort((a, b) => a.queueSeq - b.queueSeq);
         this.inFlightDeliveries.clear();
+        this.pendingDiskAckOps.clear();
         this.redeliveryWaiters.clear();
         this.readyQueue = [...recovered, ...this.readyQueue];
         if (this.idempotencyCache) {

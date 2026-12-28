@@ -236,4 +236,96 @@ describe("@paradox/trace causal ledger & ring buffer", () => {
     (reqEvents[0]!.details as Record<string, unknown>).nested = "corrupted";
     expect((store.getRequestTrace("req-mut")[0]!.details as Record<string, unknown>).nested).toBe("original");
   });
+
+  it("enforces tracePrefixDigest hex format, digest-only restore idempotence, and duplicate/out-of-range traceSeq rejection", () => {
+    const validHex = "a".repeat(64);
+    const ts = new TraceStore({ maxTraceEvents: 10 });
+    expect(() =>
+      ts.restoreAnchor({
+        nextTraceSeq: 5,
+        evictedCount: 0,
+        traceTruncated: false,
+        tracePrefixDigest: "not-hex"
+      })
+    ).toThrowError(ParadoxError);
+
+    // Digest-only snapshot restore (without inheritedPrefixDigest/mixWords) stays idempotent across getAnchor()
+    ts.restore({
+      maxTraceEvents: 10,
+      overflowPolicy: "RING_BUFFER",
+      nextTraceSeq: 2,
+      traceTruncated: false,
+      truncatedCount: 0,
+      tracePrefixDigest: validHex,
+      events: [
+        {
+          traceId: "tr-1",
+          traceSeq: 1,
+          eventId: "ev-1",
+          seq: 1,
+          virtualTimeUs: asSimTimeUs(10),
+          type: "STEP",
+          componentId: "n1",
+          causalParentEventId: null
+        }
+      ]
+    });
+    expect(ts.getAnchor().tracePrefixDigest).toBe(validHex);
+
+    // Invalid hex tracePrefixDigest rejected
+    expect(() =>
+      ts.restore({
+        maxTraceEvents: 10,
+        overflowPolicy: "RING_BUFFER",
+        nextTraceSeq: 1,
+        traceTruncated: false,
+        truncatedCount: 0,
+        tracePrefixDigest: "bad-digest",
+        events: []
+      })
+    ).toThrowError(ParadoxError);
+
+    // Duplicate traceSeq rejected
+    expect(() =>
+      ts.restore({
+        maxTraceEvents: 10,
+        overflowPolicy: "RING_BUFFER",
+        nextTraceSeq: 5,
+        traceTruncated: false,
+        truncatedCount: 0,
+        events: [
+          { traceId: "tr-1", traceSeq: 1, eventId: "e1", seq: 1, virtualTimeUs: asSimTimeUs(0), type: "A", componentId: "n", causalParentEventId: null },
+          { traceId: "tr-1", traceSeq: 1, eventId: "e2", seq: 2, virtualTimeUs: asSimTimeUs(1), type: "B", componentId: "n", causalParentEventId: null }
+        ]
+      })
+    ).toThrowError(ParadoxError);
+
+    // Out-of-range traceSeq >= nextTraceSeq rejected
+    expect(() =>
+      ts.restore({
+        maxTraceEvents: 10,
+        overflowPolicy: "RING_BUFFER",
+        nextTraceSeq: 2,
+        traceTruncated: false,
+        truncatedCount: 0,
+        events: [
+          { traceId: "tr-2", traceSeq: 2, eventId: "e2", seq: 2, virtualTimeUs: asSimTimeUs(1), type: "B", componentId: "n", causalParentEventId: null }
+        ]
+      })
+    ).toThrowError(ParadoxError);
+
+    // Mismatched traceId vs traceSeq rejected
+    expect(() =>
+      ts.restore({
+        maxTraceEvents: 10,
+        overflowPolicy: "RING_BUFFER",
+        nextTraceSeq: 5,
+        traceTruncated: false,
+        truncatedCount: 0,
+        events: [
+          { traceId: "tr-99", traceSeq: 1, eventId: "e1", seq: 1, virtualTimeUs: asSimTimeUs(1), type: "A", componentId: "n", causalParentEventId: null }
+        ]
+      })
+    ).toThrowError(ParadoxError);
+  });
 });

@@ -1204,6 +1204,9 @@ export class RaftNodeComponent implements SimulationComponent {
     this.leaderTenureGen += 1;
     this.votersGrantedThisElection.clear();
     this.electionsStarted += 1;
+    // Revert any unpersisted volatile tail so superseded-term LOG_APPEND completions
+    // can never leave volatileLog diverged from durableState.log across an election (p73-deep-seed-44).
+    this.volatileLog = deepCloneJson(this.durableState.log);
 
     this.invariantMonitor?.recordObservation({
       kind: "TERM_OBSERVED",
@@ -1887,8 +1890,8 @@ export class RaftNodeComponent implements SimulationComponent {
 
   private broadcastRequestVotes(causalEventId: string | null, ctx: SimulationContext): void {
     if (this.availability === "CRASHED" || this.role !== "CANDIDATE") return;
-    const lastLogIndex = this.volatileLog.length;
-    const lastLogTerm = lastLogIndex > 0 ? this.volatileLog[lastLogIndex - 1]!.term : 0;
+    const lastLogIndex = this.durableState.log.length;
+    const lastLogTerm = lastLogIndex > 0 ? this.durableState.log[lastLogIndex - 1]!.term : 0;
 
     for (const peerId of this.peerIds) {
       const rpcSeq = this.nextRpcSeq;
@@ -2380,8 +2383,11 @@ export class RaftNodeComponent implements SimulationComponent {
           candidateTerm: req.term,
           candidateLastLogTerm: req.lastLogTerm,
           candidateLastLogIndex: req.lastLogIndex,
-          localLastLogTerm: this.volatileLog.length > 0 ? this.volatileLog[this.volatileLog.length - 1]!.term : 0,
-          localLastLogIndex: this.volatileLog.length
+          localLastLogTerm:
+            this.durableState.log.length > 0
+              ? this.durableState.log[this.durableState.log.length - 1]!.term
+              : 0,
+          localLastLogIndex: this.durableState.log.length
         }
       });
     }
@@ -3168,8 +3174,8 @@ export class RaftNodeComponent implements SimulationComponent {
   }
 
   private isCandidateLogUpToDate(candLastLogTerm: number, candLastLogIndex: number): boolean {
-    const localLen = this.volatileLog.length;
-    const localLastTerm = localLen > 0 ? this.volatileLog[localLen - 1]!.term : 0;
+    const localLen = this.durableState.log.length;
+    const localLastTerm = localLen > 0 ? this.durableState.log[localLen - 1]!.term : 0;
     return candLastLogTerm > localLastTerm || (candLastLogTerm === localLastTerm && candLastLogIndex >= localLen);
   }
 

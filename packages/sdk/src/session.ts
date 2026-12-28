@@ -33,6 +33,7 @@ import {
 } from "@paradox/schema";
 import {
   TraceStore,
+  computeTraceDigest,
   computeTraceEventsDigest,
   type TraceEvent,
   type TraceFilter,
@@ -293,6 +294,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
 
   #activeAsyncOperation: "RUN" | "COMPARE" | null = null;
   #activeBranchModified = true;
+  #branchSyncDirty = false;
   #disposed = false;
   #disposeRequested = false;
   #lastRunTelemetry: { readonly wallDurationMs: number; readonly slicesExecuted: number } = {
@@ -745,7 +747,6 @@ class EncapsulatedSimulationSession implements SimulationSession {
     if (!fault || typeof fault !== "object" || typeof (fault as { type?: unknown }).type !== "string") {
       throw new ParadoxSdkError("INVALID_ARGUMENT", "fault must be a valid LiveFaultInput object");
     }
-    assertSafeJsonStructure(fault);
     const clonedFault = deepCloneJson(fault);
     const scope = classifyFaultTargetScope(clonedFault.type);
     if (scope === null) {
@@ -836,6 +837,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
         createdAtIso: options.createdAtIso ?? "1970-01-01T00:00:00.000Z"
       });
       this.#branchLatestSnapshots.delete(this.#activeBranchId);
+      this.#branchSyncDirty = false;
       return toCheckpointSummary(ckpt, effective);
     } catch (err) {
       throw normalizeToSdkError(err);
@@ -863,6 +865,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
       this.#activeEffectiveConfig = deepCloneJson(sim.experiment);
       this.#activeBranchId = checkpoint.branchId;
       this.#activeBranchModified = true;
+      this.#branchSyncDirty = false;
       this.#branchLatestSnapshots.delete(checkpoint.branchId);
       this.#lastAutoTimeUs = sim.engine.getVirtualTimeUs();
       this.#lastAutoEvents = sim.engine.getEventsProcessed();
@@ -1020,6 +1023,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
 
   public listBranches(): readonly SdkExperimentBranch[] {
     this.#requireAlive();
+    this.#ensureBranchSynced();
     const expId = this.#baseExperiment!.metadata.id;
     return this.#branchManager!.listBranches(expId).map((b) => deepCloneJson(b));
   }
@@ -1040,8 +1044,8 @@ class EncapsulatedSimulationSession implements SimulationSession {
       if (sim.engine.getRunStatus() === "RUNNING") {
         sim.engine.pause();
       }
-      if (this.#activeBranchModified) {
-        this.#branchManager!.syncBranchProgress(this.#activeBranchId, sim);
+      if (this.#activeBranchModified || this.#branchSyncDirty) {
+        this.#ensureBranchSynced();
       }
       const hydratedMap = this.#buildHydratedCompareMap(sim);
       const session = createBranchComparisonSession({
@@ -1104,8 +1108,8 @@ class EncapsulatedSimulationSession implements SimulationSession {
       if (sim.engine.getRunStatus() === "RUNNING") {
         sim.engine.pause();
       }
-      if (this.#activeBranchModified) {
-        this.#branchManager!.syncBranchProgress(this.#activeBranchId, sim);
+      if (this.#activeBranchModified || this.#branchSyncDirty) {
+        this.#ensureBranchSynced();
       }
       const hydratedMap = this.#buildHydratedCompareMap(sim);
       const compSession = createBranchComparisonSession({
@@ -1194,11 +1198,11 @@ class EncapsulatedSimulationSession implements SimulationSession {
 
   public exportWorkspaceBundle(exportedAtIso = "1970-01-01T00:00:00.000Z"): SdkWorkspaceBundleV2 {
     this.#requireNoActiveAsync();
-    const sim = this.#requireAlive();
+    this.#requireAlive();
     try {
       const branch = this.#branchManager!.getBranch(this.#activeBranchId);
-      if (this.#activeBranchModified || !branch?.outcomeSummary) {
-        this.#branchManager!.syncBranchProgress(this.#activeBranchId, sim);
+      if (this.#activeBranchModified || this.#branchSyncDirty || !branch?.outcomeSummary) {
+        this.#ensureBranchSynced();
       }
       const bundle = this.#branchManager!.exportWorkspaceBundle(this.#baseExperiment!, exportedAtIso);
       return deepCloneJson(bundle);
@@ -1316,6 +1320,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
       this.#activeEffectiveConfig = deepCloneJson(restoredSim.experiment);
       this.#activeBranchId = targetBranchId;
       this.#activeBranchModified = false;
+      this.#branchSyncDirty = false;
       this.#hydrated = restoredSim;
       this.#lastAutoTimeUs = restoredSim.engine.getVirtualTimeUs();
       this.#lastAutoEvents = restoredSim.engine.getEventsProcessed();
@@ -1368,7 +1373,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
 
   public getMetrics(): SdkMetricsSnapshot {
     const sim = this.#requireAlive();
-    return deepCloneJson(sim.metrics.getSummary(sim.engine.getVirtualTimeUs()));
+    return sim.metrics.getSummary(sim.engine.getVirtualTimeUs());
   }
 
   public getConsensusReport(clusterId?: string): readonly SdkConsensusClusterReportView[] {
@@ -1647,9 +1652,20 @@ class EncapsulatedSimulationSession implements SimulationSession {
     this.#lastAutoEvents = evCount;
   }
 
+  /**
+   * M-03: Defer TraceLineageStore segment sealing during normal simulation stepping/runs.
+   * Segment sealing executes lazily on checkpoint, fork, branch list/switch, compare, or bundle export.
+   */
   #syncBranchProgressSafe(): void {
     if (this.#hydrated && this.#branchManager) {
+      this.#branchSyncDirty = true;
+    }
+  }
+
+  #ensureBranchSynced(): void {
+    if (this.#hydrated && this.#branchManager) {
       this.#branchManager.syncBranchProgress(this.#activeBranchId, this.#hydrated);
+      this.#branchSyncDirty = false;
     }
   }
 
@@ -1660,7 +1676,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
     const branch = this.#branchManager.getBranch(this.#activeBranchId);
     if (!branch) return;
 
-    this.#branchManager.syncBranchProgress(this.#activeBranchId, this.#hydrated);
+    this.#ensureBranchSynced();
     if (!isNondeterministicAbortOrFail(this.#hydrated.engine.getRunStatus())) {
       const updated = this.#branchManager.getBranch(this.#activeBranchId)!;
       const allMutations = this.#branchManager.collectAncestryMutations(this.#activeBranchId);
@@ -1708,6 +1724,7 @@ class EncapsulatedSimulationSession implements SimulationSession {
     this.#activeEffectiveConfig = deepCloneJson(nextSim.experiment);
     this.#activeBranchId = targetBranchId;
     this.#activeBranchModified = cached !== undefined;
+    this.#branchSyncDirty = false;
     this.#lastAutoTimeUs = nextSim.engine.getVirtualTimeUs();
     this.#lastAutoEvents = nextSim.engine.getEventsProcessed();
     this.#lastTerminalDiagnostic = undefined;
@@ -1787,6 +1804,16 @@ class EncapsulatedSimulationSession implements SimulationSession {
     readonly traceEvictedCount: number;
     readonly overflowPolicy: TraceOverflowPolicy;
   } {
+    const branch = this.#branchManager?.getBranch(this.#activeBranchId);
+    if (!branch || (branch.ancestorTraceSegmentIds.length === 0 && branch.branchTraceSegmentIds.length === 0)) {
+      return {
+        digest: computeTraceDigest(sim.trace),
+        traceEventCount: sim.trace.size,
+        traceTruncated: sim.trace.isTruncated,
+        traceEvictedCount: sim.trace.evictedCount,
+        overflowPolicy: sim.trace.overflowPolicy
+      };
+    }
     const stitched = this.#collectStitchedEventsForActiveBranch(sim);
     const digest = computeTraceEventsDigest(
       stitched.events,

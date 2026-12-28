@@ -9,6 +9,10 @@ on:
     branches:
       - main
       - "release/**"
+  schedule:
+    # Weekly deep consensus & independent validation campaign ($0 public/free runner budget)
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -52,6 +56,9 @@ jobs:
 
       - name: Run Vitest unit, protocol & worker parity suites
         run: pnpm test
+
+      - name: Run standard independent validation oracles & dependency audit
+        run: pnpm validation:all
 
       - name: Verify bundled SDK & CLI offline distribution artifacts
         run: pnpm verify:dist
@@ -103,4 +110,34 @@ jobs:
               }
             }
           '
-          ! grep -rnE --exclude-dir=node_modules --exclude-dir=dist 'AKIA[0-9A-Z]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|sk_live_[A-Za-z0-9]{16,}|xoxb-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}' packages/ scripts/ examples/
+          ! grep -rnE --exclude-dir=node_modules --exclude-dir=dist 'AKIA[0-9A-Z]{16}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|sk_live_[A-Za-z0-9]{16,}|xoxb-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35}|npm_[A-Za-z0-9]{36}' packages/ scripts/ examples/ validation/
+
+  deep-validation:
+    name: Deep Independent Validation & 400-Seed Raft Campaign
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/release/') || github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 24.12.0
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.12.0"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all packages
+        run: pnpm build
+
+      - name: Run deep independent validation (P7.1–P7.3 + 400-seed Raft campaign)
+        run: pnpm validation:deep

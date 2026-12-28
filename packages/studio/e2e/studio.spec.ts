@@ -1852,6 +1852,7 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
         await page.getByRole("button", { name: "Step", exact: true }).click();
       }
       await page.getByTestId("capture-checkpoint-btn").click();
+      await page.locator("#playback-speed-select").selectOption("MAX");
       await page.getByRole("tab", { name: /Branches/i }).click();
       await page
         .getByTestId("checkpoints-list")
@@ -1864,8 +1865,9 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
       await page.getByRole("button", { name: "+ Queue Mutation", exact: true }).click();
       await page.getByRole("button", { name: "Fork & Apply Batch", exact: true }).click();
 
-      await page.locator("#playback-speed-select").selectOption("MAX");
-      await page.getByRole("button", { name: "Resume", exact: true }).click();
+      // ForkMutateModal defaults runImmediately=true; await auto-run completion instead of racing for "Resume".
+      await expect(page.getByRole("heading", { name: /Fork & Mutate Experiment Branch/i })).toBeHidden();
+      await expect(page.getByTestId("active-branch-pill")).toHaveText("Studio InterOp Fork");
       await expect(page.getByTestId("worker-status-pill")).toHaveAttribute(
         "data-run-status",
         "COMPLETED_BY_CONDITION",

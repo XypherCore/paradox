@@ -1403,7 +1403,7 @@ export function createBranchComparisonSession(input: CompareBranchesInput): Bran
       warnings.push({
         code: "LATENCY_SAMPLE_TRUNCATED",
         severity: "warning",
-        message: "Completed latency sample cap was reached; quantile estimates reflect bounded samples only."
+        message: "Completed latency sample cap was reached; full-run percentiles (p50/p95/p99) are marked unavailable."
       });
     }
     if (traceA.traceTruncated || traceB.traceTruncated) {

@@ -610,6 +610,68 @@ export class BranchManager {
     stagingCheckpoints.loadCheckpoints(bundle.checkpoints);
     stagingBranches.loadBranches(bundle.branches);
 
+    // M-02: Enforce cross-entity referential integrity & acyclicity before mutating live managers.
+    const expectedExpId = bundle.baseExperiment.metadata.id;
+    for (const branch of stagingBranches.listBranches()) {
+      if (branch.experimentId !== expectedExpId) {
+        throw new ParadoxError(
+          "INVALID_EXPERIMENT_SCHEMA",
+          `Bundle branch "${branch.branchId}" references experiment "${branch.experimentId}" (expected "${expectedExpId}")`
+        );
+      }
+      if (branch.parentBranchId !== null && !stagingBranches.getBranch(branch.parentBranchId)) {
+        throw new ParadoxError(
+          "INVALID_EXPERIMENT_SCHEMA",
+          `Bundle branch "${branch.branchId}" references missing parentBranchId "${branch.parentBranchId}"`
+        );
+      }
+      if (branch.forkCheckpointId !== null && !stagingCheckpoints.getCheckpoint(branch.forkCheckpointId)) {
+        throw new ParadoxError(
+          "INVALID_EXPERIMENT_SCHEMA",
+          `Bundle branch "${branch.branchId}" references missing forkCheckpointId "${branch.forkCheckpointId}"`
+        );
+      }
+      if (
+        branch.headCheckpointId !== null &&
+        branch.headCheckpointId !== undefined &&
+        !stagingCheckpoints.getCheckpoint(branch.headCheckpointId)
+      ) {
+        throw new ParadoxError(
+          "INVALID_EXPERIMENT_SCHEMA",
+          `Bundle branch "${branch.branchId}" references missing headCheckpointId "${branch.headCheckpointId}"`
+        );
+      }
+      for (const segId of branch.ancestorTraceSegmentIds) {
+        if (!stagingLineage.getSegment(segId)) {
+          throw new ParadoxError(
+            "INVALID_EXPERIMENT_SCHEMA",
+            `Bundle branch "${branch.branchId}" references missing ancestor trace segment "${segId}"`
+          );
+        }
+      }
+      for (const segId of branch.branchTraceSegmentIds) {
+        if (!stagingLineage.getSegment(segId)) {
+          throw new ParadoxError(
+            "INVALID_EXPERIMENT_SCHEMA",
+            `Bundle branch "${branch.branchId}" references missing trace segment "${segId}"`
+          );
+        }
+      }
+      // Cycle check along parentBranchId ancestry
+      const seen = new Set<string>([branch.branchId]);
+      let parentId = branch.parentBranchId;
+      while (parentId !== null) {
+        if (seen.has(parentId)) {
+          throw new ParadoxError(
+            "INVALID_EXPERIMENT_SCHEMA",
+            `Bundle branch ancestry contains a cycle involving "${parentId}"`
+          );
+        }
+        seen.add(parentId);
+        parentId = stagingBranches.getBranch(parentId)?.parentBranchId ?? null;
+      }
+    }
+
     this.clear();
     this.traceLineage.loadSegments(bundle.traceSegments);
     this.checkpointManager.loadCheckpoints(bundle.checkpoints);

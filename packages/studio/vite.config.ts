@@ -84,7 +84,12 @@ export default defineConfig({
             {
               name: "paradox-protocols",
               priority: 30,
-              test: /[/\\]packages[/\\](protocols|schema|branching)[/\\]/
+              test: /[/\\]packages[/\\]protocols[/\\]/
+            },
+            {
+              name: "paradox-branching",
+              priority: 30,
+              test: /[/\\]packages[/\\](schema|branching)[/\\]/
             },
             {
               name: "paradox-labs-core",

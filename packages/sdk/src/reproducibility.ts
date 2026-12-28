@@ -1,6 +1,5 @@
 import {
   PARADOX_CORE_VERSION,
-  assertSafeJsonStructure,
   canonicalStringify,
   deepCloneJson,
   sha256Hex
@@ -16,6 +15,7 @@ import {
   type SdkWorkspaceBundleV2,
   type SessionProgressEvent
 } from "./types.js";
+import { utf8ByteLength } from "./utf8.js";
 import { SDK_BYTE_LIMITS, validateExperimentSpec } from "./validation.js";
 
 export interface ReproduceFromArtifactOptions {
@@ -33,27 +33,16 @@ function validateAndVerifyArtifact(rawArtifact: unknown): SdkReproducibilityArti
   if (!rawArtifact || typeof rawArtifact !== "object" || Array.isArray(rawArtifact)) {
     throw new ParadoxSdkError("INVALID_ARGUMENT", "Reproducibility artifact must be a non-null JSON object");
   }
-  let serializedBytes = 0;
+  let art: Partial<SdkReproducibilityArtifactV1>;
   try {
-    const serialized = JSON.stringify(rawArtifact);
-    for (let i = 0; i < serialized.length; i += 1) {
-      const code = serialized.charCodeAt(i);
-      if (code <= 0x7f) {
-        serializedBytes += 1;
-      } else if (code <= 0x7ff) {
-        serializedBytes += 2;
-      } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < serialized.length) {
-        const next = serialized.charCodeAt(i + 1);
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          serializedBytes += 4;
-          i += 1;
-        } else {
-          serializedBytes += 3;
-        }
-      } else {
-        serializedBytes += 3;
-      }
-    }
+    // M-05: Validate structure & clone in one pass before serializing for UTF-8 byte ceiling check.
+    art = deepCloneJson(rawArtifact);
+  } catch (err) {
+    throw normalizeToSdkError(err, "INVALID_ARGUMENT");
+  }
+  let serializedBytes: number;
+  try {
+    serializedBytes = utf8ByteLength(JSON.stringify(art));
   } catch (err) {
     throw normalizeToSdkError(err, "INVALID_ARGUMENT");
   }
@@ -63,13 +52,6 @@ function validateAndVerifyArtifact(rawArtifact: unknown): SdkReproducibilityArti
       `Reproducibility artifact (${String(serializedBytes)} bytes) exceeds maxArtifactBytes (${String(SDK_BYTE_LIMITS.maxArtifactBytes)})`
     );
   }
-  try {
-    assertSafeJsonStructure(rawArtifact);
-  } catch (err) {
-    throw normalizeToSdkError(err, "INVALID_ARGUMENT");
-  }
-
-  const art = deepCloneJson(rawArtifact) as Partial<SdkReproducibilityArtifactV1>;
   if (art.reproducibilityFormatVersion !== REPRODUCIBILITY_FORMAT_VERSION) {
     throw new ParadoxSdkError(
       "INCOMPATIBLE_SCHEMA",
