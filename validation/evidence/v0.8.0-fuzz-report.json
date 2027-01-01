@@ -2,7 +2,7 @@
   "schemaVersion": "1.0.0",
   "phase": "P8.1",
   "masterSeed": "0x50415244",
-  "durationMs": 704057.22,
+  "durationMs": 8232.5,
   "passed": true,
   "bombProbe": {
     "probe": "R-01-post-fix",
@@ -10,25 +10,25 @@
       {
         "label": "2MiB_array_empty_obj_699k",
         "bytes": 2097004,
-        "ms": 12.29,
+        "ms": 17.83,
         "heapDeltaMiB": 2.03,
-        "rssDeltaMiB": 2.35,
+        "rssDeltaMiB": 2.5,
         "outcome": "REJECTED:INVALID_EXPERIMENT_SCHEMA",
         "errMessage": "JSON structural complexity exceeds maximum allowed containers (100000)"
       },
       {
         "label": "16MiB_array_empty_obj_5.59M",
         "bytes": 16770004,
-        "ms": 82.15,
-        "heapDeltaMiB": 13.28,
-        "rssDeltaMiB": 15.93,
+        "ms": 80.43,
+        "heapDeltaMiB": 13.25,
+        "rssDeltaMiB": 15.63,
         "outcome": "REJECTED:INVALID_EXPERIMENT_SCHEMA",
         "errMessage": "JSON structural complexity exceeds maximum allowed containers (524288)"
       },
       {
         "label": "depth32_valid_json",
         "bytes": 65,
-        "ms": 0.19,
+        "ms": 0.18,
         "heapDeltaMiB": 0.01,
         "rssDeltaMiB": 0,
         "outcome": "ACCEPTED",
@@ -37,7 +37,7 @@
       {
         "label": "depth33_rejected_json",
         "bytes": 67,
-        "ms": 0.08,
+        "ms": 0.07,
         "heapDeltaMiB": 0.01,
         "rssDeltaMiB": 0,
         "outcome": "REJECTED:INVALID_EXPERIMENT_SCHEMA",
@@ -46,9 +46,9 @@
       {
         "label": "string_with_fake_braces",
         "bytes": 120011,
-        "ms": 2.05,
+        "ms": 1.86,
         "heapDeltaMiB": 0.15,
-        "rssDeltaMiB": 0.32,
+        "rssDeltaMiB": 0.04,
         "outcome": "ACCEPTED",
         "errMessage": null
       }

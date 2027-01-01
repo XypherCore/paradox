@@ -1,21 +1,21 @@
 {
   "schemaVersion": "1.0.0",
   "phase": "P8.2",
-  "durationMs": 31290.87,
+  "durationMs": 31180.25,
   "gcExposed": true,
   "startMem": {
-    "rssMiB": 60.22,
-    "heapUsedMiB": 16.16,
+    "rssMiB": 60.3,
+    "heapUsedMiB": 16.28,
     "heapTotalMiB": 28.45,
-    "maxRssMiB": 60.22,
-    "activeResources": 3
+    "maxRssMiB": 60.3,
+    "activeResources": 2
   },
   "endMem": {
-    "rssMiB": 289.05,
-    "heapUsedMiB": 17.27,
-    "heapTotalMiB": 151.95,
-    "maxRssMiB": 293.38,
-    "activeResources": 4
+    "rssMiB": 299.33,
+    "heapUsedMiB": 18.14,
+    "heapTotalMiB": 188.45,
+    "maxRssMiB": 304.36,
+    "activeResources": 3
   },
   "allPassed": true,
   "checks": [
@@ -62,8 +62,8 @@
         "rejected129": true,
         "completedRunCount": 128,
         "zeroTraceRetained": true,
-        "maxRssMiB": 101.58,
-        "reportBytes": 327110
+        "maxRssMiB": 102.26,
+        "reportBytes": 327096
       }
     },
     {
@@ -81,11 +81,11 @@
       "id": "branch-churn-100-deferred-sealing",
       "ok": true,
       "details": {
-        "warmupHeapMiB": 17.03,
-        "endHeapMiB": 16.7,
-        "postWarmupGrowthMiB": -0.34,
-        "beforeHandles": 3,
-        "afterHandles": 3
+        "warmupHeapMiB": 17.06,
+        "endHeapMiB": 17.58,
+        "postWarmupGrowthMiB": 0.53,
+        "beforeHandles": 2,
+        "afterHandles": 2
       }
     },
     {

@@ -19,7 +19,7 @@ This document defines the authoritative release charters across PARADOX's planne
 | **`v0.6.0`** | `release/v0.6.0` | Extensibility Release | Environment-neutral `@paradox/sdk`, Node `@paradox/cli`, cooperative async, sequential sweeps, fail-closed assertions, bundled dist candidates & Studio interop | Merged & Tagged (`v0.6.0` @ `0a93f2a`) |
 | **`v0.6.1`** | `release/v0.6.1` | Maintenance / Integrity Patch | Remediate reproduced `D-01`–`D-10`, `D-12a/b/c/d`, `D-13`, confirmed `D-14` defects; non-destructive IDB `v3` recovery; close mandatory CI gaps | Merged & Tagged (`v0.6.1` @ `f1b0d2a`) |
 | **`v0.7.0`** | `release/v0.7.0` | Validation & Reliability Release | Independent `validation/` oracles, exact analytics (`D-11`), `D-12e`/`D-14c/d`/`D-15` fixes, `400`-seed Raft campaign, profiling & optimization (`P7.4`), compatibility & `STABILITY_POLICY.md`, deep CI gates | **Merged & Tagged (`v0.7.0` @ `6812215`)** |
-| **`v0.8.0`** | `release/v0.8.0` | Hardening Release | Threat model, `main` deep CI fix (`H-01`), deterministic fuzzing (`10,000` cases), runtime stress & 2h soak harness, IDB `v3` & CLI IO hardening, CycloneDX SBOM, Studio `ErrorBoundary`/worker/a11y | **Complete Locally — Pending Maintainer Review (`UQ-040` 2h Soak & `R-06` Dev Audit Decision)** |
+| **`v0.8.0`** | `release/v0.8.0` | Hardening Release | Threat model, `main` deep CI fix (`H-01`), deterministic fuzzing (`10,000` cases), runtime stress & 2h soak harness, IDB `v3` & CLI IO hardening, CycloneDX SBOM, Studio `ErrorBoundary`/worker/a11y, `0` audit vulns (`R-06`), chunks `< 320,000 B` | **Complete Locally — `NO-GO` Strictly Pending Verified `UQ-040` 2h Soak File on Disk** |
 
 ---
 

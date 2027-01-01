@@ -96,3 +96,27 @@ Measured on `Node.js v24.12.0` (`darwin/x64`) comparing fresh [`v0.7.0-baseline-
 *Unsigned SBOMs and SHA-256 checksums (`v0.8.0-cyclonedx-sbom.json`, `v0.8.0-SHA256SUMS.txt`) provide consistency evidence only — not signed provenance, SLSA certification, or npm Trusted Publishing.*
 *Internal agent-executed verification is not an independent external human security audit.*
 *Note: `examples/08-github-actions/paradox-gate.yml` was not re-run from a fresh Git checkout during `v0.8.0`; it passed fresh-checkout verification in `v0.7.0` (`verify:examples` passed `10/10` in `v0.8.0`).*
+
+---
+
+## 5. Post-Remediation & Soak Verification Addendum (`2027-01-02`, HEAD `2f28403`)
+
+Following commits `d3b96a9` (`cross-spawn@7.1.2`, `minimatch@11.0.33` overrides) and `2f28403` (Studio `studio-modals`/`studio-inspector` chunk split, crash notice preservation, E2E `#23`, sleep-safe `run-soak.mjs` `schemaVersion: "1.1.0"`):
+
+### 5.1 Resolved `P8.6` Remediation Gates
+- **Dev Dependency Security (`R-06` — RESOLVED):** Fresh `pnpm audit --json` (`246` deps incl. `203` `devDependencies`) and `pnpm audit --prod --json` (`43` deps) both returned **`0` vulnerabilities** (`advisories: {}`). Recorded in [`v0.8.0-pnpm-audit.json`](../validation/evidence/v0.8.0-pnpm-audit.json).
+- **Studio Client Chunk Ceiling (`< 320,000 B` — RESOLVED):** Largest non-worker client JS chunk is now **`xyflow-vendor-SLLBhh5d.js` = `284,678 B`** (`-35,322 B` below `320,000 B`); `studio-modals` = `134,351 B`, `studio-inspector` = `98,518 B`, `index-DDIvjlSl.js` = **`87,705 B`**, `simulation.worker` = `729,662 B`, `0` `.js.map`.
+- **Fresh-Checkout CI Example (`examples/08-github-actions/paradox-gate.yml` — PASS):** Fresh `git clone` into `/tmp/paradox-fresh-ci-v080`, `pnpm install --frozen-lockfile --offline`, `pnpm build`, `lab-12` assertion gate, and `consensus-sweep-gate.json` batch gate all exited `0` (`FRESH_CHECKOUT_AND_GATES_OK`).
+- **Complete Chromium E2E & Large-Topology Responsiveness (`R-05` — PASS):** `pnpm test:e2e` passed **`23/23` (`51.9 s`)**, including E2E `#23` (`1.0 s`): loaded a real `64`-node / `128`-link `HARD_RESOURCE_CEILINGS` topology in Chromium, verified `64` `.react-flow__node` elements, stepped inside the Web Worker (`< 10 s`), verified `> 16 MiB` upload rejection, triggered a `Worker` `ErrorEvent`, verified honest crash wording, and confirmed IndexedDB `v3` survival across reload.
+- **Full Regression, Distribution, Parity & Benchmarks — PASS:**
+  - `pnpm install --frozen-lockfile --offline`, `pnpm build`, `pnpm typecheck`, `pnpm lint` (`0`/`0`), `pnpm test` (**`87/87` files, `379/379` tests**).
+  - `pnpm validation:deep` (**`allPassed: true`**, `11` files / `15` edges / `0` violations, **`59/59` mutation fixtures**).
+  - `node scripts/verify-dist.mjs --write-evidence validation/evidence` (**`PASS`**, `sdk` `252,286 B` / `20` entries, `cli` `36,662 B` / `40` entries, `13`-component CycloneDX `1.5`, refreshed [`v0.8.0-SHA256SUMS.txt`](../validation/evidence/v0.8.0-SHA256SUMS.txt)).
+  - `pnpm verify:examples` (**`10/10 PASS`**), `pnpm verify:parity` (**`29/29 × 6` PASS**), secret & `.js.map` audit (**`CLEAN_AUDIT_OK`**).
+  - Refreshed [`v0.8.0-fuzz-report.json`](../validation/evidence/v0.8.0-fuzz-report.json) (**`8,232.5 ms`** clean without host sleep, `passed: true`), [`v0.8.0-stress-report.json`](../validation/evidence/v0.8.0-stress-report.json) (**`8/8 PASS`**, `31.18 s`, `batch-128` `102.26 MiB`, `R-03` `+0.53 MiB` / `2 -> 2` handles), and [`v0.8.0-benchmark.json`](../validation/evidence/v0.8.0-benchmark.json) (CLI `--version` **`60.22 ms`** median, `lab-01` `302.5 ms`, SDK E2E **`-5.72%` to `+2.72%`**, 32-run batch OS `maxRSS` **`143 MiB`**, Lab 29 `4` slices / med `8.09 ms`, `scaled1000ReqSdkCompareAsyncMs` `494.35 ms`).
+- **Runtime Soak-Path Diff (`431f390..2f28403`):** `0` lines modified across `packages/{core,trace,metrics,faults,resilience,components,protocols,schema,branching,labs,sdk}`. Any valid 2-hour soak captured on `431f390` remains runtime-applicable.
+
+### 5.2 Independent Soak Evidence Audit (`UQ-040` — OPEN / UNVERIFIED ON DISK)
+- The soak summary pasted in the maintainer request (`schemaVersion: "1.0.0"` shape: `elapsedMs: 7,200,366`, `cyclesCompleted: 5,012`, `totalEvents: 298,789,224`, `sampleCount: 120`, `peakRssMiB: 309.32`, `postWarmupSamples: 105`, `slopeMiBPerMin: 0.0002`, `postWarmupGrowthMiB: -0.3`, `handleDelta: 0`, `passedCriteria: true`) **could not be independently verified against files in this workspace**.
+- The only soak file present at `validation/evidence/v0.8.0-soak-samples.jsonl` (`2027-01-01T17:47:26.015Z` -> `2027-01-01T18:35:54.927Z`, `schemaVersion: "1.1.0"` format) contains **`49` lines** (`activeWorkloadMs: 2,908,451` / `48.47 min`, `totalWallMs: 2,908,910`, `cycle: 2,025`, `totalEvents: 120,720,325`, `peakRssMiB: 310.93 MiB`, `failures: 0`, `suspendedGapCount: 0`, `handleDelta: 0`) from canceled `task-1523` (`2027-01-01T18:36:51Z`). No summary JSON file exists in the repository, scratch directory, or `/tmp`.
+- **Updated Verdict: `NO-GO` (strictly 1 open gate: `UQ-040` unverified 2-hour soak artifact on disk).** Restore/supply the actual 120-sample JSONL + summary JSON (or execute a fresh 2-hour `pnpm hardening:soak -- --summary-out validation/evidence/v0.8.0-soak-summary.json`) to close `UQ-040` and flip to `GO`.
