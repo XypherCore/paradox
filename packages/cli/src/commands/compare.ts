@@ -56,6 +56,7 @@ import {
   readInputWithByteLimit,
   writeFileAtomicSync
 } from "../io.js";
+import { safeParseCliJson } from "../safe-json.js";
 
 const COMPARE_FLAG_SPECS: readonly FlagSpec[] = [
   { name: "branch-a", kind: "string" },
@@ -85,20 +86,11 @@ const COMPARE_FLAG_SPECS: readonly FlagSpec[] = [
 ] as const;
 
 function extractMutationsArray(rawText: string): readonly SdkBranchMutation[] {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch (err) {
-    throw new CliFailureError(
-      EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
-      "INVALID_JSON",
-      `Invalid JSON in --mutations file: ${err instanceof Error ? err.message : String(err)}`
-    );
-  }
+  const parsed = safeParseCliJson(rawText, "--mutations file", SDK_BYTE_LIMITS.maxExperimentJsonBytes);
   if (Array.isArray(parsed)) {
     return parsed as readonly SdkBranchMutation[];
   }
-  if (parsed && typeof parsed === "object" && Array.isArray((parsed as { mutations?: unknown }).mutations)) {
+  if (parsed && typeof parsed === "object" && Object.hasOwn(parsed, "mutations") && Array.isArray((parsed as { mutations?: unknown }).mutations)) {
     return (parsed as { mutations: readonly SdkBranchMutation[] }).mutations;
   }
   throw new CliFailureError(

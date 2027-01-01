@@ -1537,15 +1537,26 @@ function handleMessage(cmd: WorkerCommand): void {
   }
 }
 
-self.onmessage = (event: MessageEvent<WorkerCommand>) => {
-  const cmd = event.data;
+self.onmessage = (event: MessageEvent<unknown>) => {
+  const raw = event.data;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || typeof (raw as { type?: unknown }).type !== "string") {
+    postOutbound({
+      type: "ERROR",
+      error: {
+        code: "INVALID_COMMAND",
+        message: "Malformed worker command payload rejected."
+      }
+    });
+    return;
+  }
+  const cmd = raw as WorkerCommand;
   try {
     handleMessage(cmd);
   } catch (err) {
     const errorInfo = toWorkerErrorInfo(err);
     postOutbound({
       type: "ERROR",
-      requestId: cmd?.requestId,
+      requestId: cmd.requestId,
       error: errorInfo
     });
   }

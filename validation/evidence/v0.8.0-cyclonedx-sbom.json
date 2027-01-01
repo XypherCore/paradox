@@ -1,0 +1,270 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "paradox",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "paradox:provenance-status",
+        "value": "unsigned-local-staging"
+      },
+      {
+        "name": "paradox:npm-published",
+        "value": "false"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/paradox-workspace/branching@0.8.0",
+      "group": "@paradox",
+      "name": "branching",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Bundled internal workspace module (@paradox/branching) included in @xyphercore/paradox"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/paradox-workspace/components@0.8.0",
+      "group": "@paradox",
+      "name": "components",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Bundled internal workspace module (@paradox/components) included in @xyphercore/paradox"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/paradox-workspace/core@0.8.0",
+      "group": "@paradox",
+      "name": "core",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Bundled internal workspace module (@paradox/core) included in @xyphercore/paradox"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/paradox-workspace/faults@0.8.0",
+      "group": "@paradox",
+      "name": "faults",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Bundled internal workspace module (@paradox/faults) included in @xyphercore/paradox"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/paradox-workspace/labs@0.8.0",
+      "group": "@paradox",
+      "name": "labs",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Bundled internal workspace module (@paradox/labs) included in @xyphercore/paradox"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/paradox-workspace/metrics@0.8.0",
+      "group": "@paradox",
+      "name": "metrics",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Bundled internal workspace module (@paradox/metrics) included in @xyphercore/paradox"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/paradox-workspace/protocols@0.8.0",
+      "group": "@paradox",
+      "name": "protocols",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Bundled internal workspace module (@paradox/protocols) included in @xyphercore/paradox"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/paradox-workspace/resilience@0.8.0",
+      "group": "@paradox",
+      "name": "resilience",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Bundled internal workspace module (@paradox/resilience) included in @xyphercore/paradox"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/paradox-workspace/schema@0.8.0",
+      "group": "@paradox",
+      "name": "schema",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Bundled internal workspace module (@paradox/schema) included in @xyphercore/paradox"
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/paradox-workspace/trace@0.8.0",
+      "group": "@paradox",
+      "name": "trace",
+      "version": "0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "description": "Bundled internal workspace module (@paradox/trace) included in @xyphercore/paradox"
+    },
+    {
+      "type": "application",
+      "bom-ref": "pkg:npm/%40xyphercore/paradox-cli@0.8.0",
+      "group": "@xyphercore",
+      "name": "paradox-cli",
+      "version": "0.8.0",
+      "purl": "pkg:npm/%40xyphercore/paradox-cli@0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "97c01ba7ca70f024ca60d6e14834d2f6b1789eb01a3f5c00d4b95056aef7400f"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40xyphercore/paradox@0.8.0",
+      "group": "@xyphercore",
+      "name": "paradox",
+      "version": "0.8.0",
+      "purl": "pkg:npm/%40xyphercore/paradox@0.8.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2b4d33d2ea9c6c4b66dd1abaf620ac0fdcfc051f3a4589a9569728906d61325e"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/zod@4.6.7",
+      "name": "zod",
+      "version": "4.6.7",
+      "purl": "pkg:npm/zod@4.6.7",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e944b3313cba7b57717560272d989588b951f265b304c8e842ca70e810dcc8bb"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:npm/%40xyphercore/paradox-cli@0.8.0",
+      "dependsOn": [
+        "pkg:npm/%40xyphercore/paradox@0.8.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40xyphercore/paradox@0.8.0",
+      "dependsOn": [
+        "pkg:generic/paradox-workspace/branching@0.8.0",
+        "pkg:generic/paradox-workspace/components@0.8.0",
+        "pkg:generic/paradox-workspace/core@0.8.0",
+        "pkg:generic/paradox-workspace/faults@0.8.0",
+        "pkg:generic/paradox-workspace/labs@0.8.0",
+        "pkg:generic/paradox-workspace/metrics@0.8.0",
+        "pkg:generic/paradox-workspace/protocols@0.8.0",
+        "pkg:generic/paradox-workspace/resilience@0.8.0",
+        "pkg:generic/paradox-workspace/schema@0.8.0",
+        "pkg:generic/paradox-workspace/trace@0.8.0",
+        "pkg:npm/zod@4.6.7"
+      ]
+    }
+  ]
+}

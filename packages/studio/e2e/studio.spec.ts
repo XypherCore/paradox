@@ -2050,4 +2050,229 @@ test.describe("PARADOX Studio E2E & Security Isolation", () => {
       rmSync(workDir, { recursive: true, force: true });
     }
   });
+
+  test("22: P8.5 Studio accessibility contrast, reduced-motion, import UTF-8/size guard & keyboard Escape/Space safety", async ({
+    page
+  }) => {
+    const outboundRequests: string[] = [];
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("request", (request) => {
+      const url = request.url();
+      if (!url.startsWith("http://127.0.0.1:4173/") && !url.startsWith("blob:") && !url.startsWith("data:")) {
+        outboundRequests.push(url);
+      }
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+
+    // H-12: Verify updated WCAG AA --text-muted token & prefers-reduced-motion stylesheet rule
+    const mutedHex = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue("--text-muted").trim().toLowerCase()
+    );
+    expect(mutedHex).toBe("#8e98a6");
+
+    const hasReducedMotionRule = await page.evaluate(() => {
+      for (const sheet of document.styleSheets) {
+        try {
+          for (const rule of sheet.cssRules) {
+            if (rule instanceof CSSMediaRule && rule.conditionText.includes("prefers-reduced-motion")) {
+              return true;
+            }
+          }
+        } catch {
+          // ignore inaccessible sheets
+        }
+      }
+      return false;
+    });
+    expect(hasReducedMotionRule).toBe(true);
+
+    // H-02: Invalid UTF-8 file upload shows alert without altering active experiment state
+    const workDir = mkdtempSync(join(tmpdir(), "paradox-e2e-p85-"));
+    try {
+      const badUtf8Path = join(workDir, "bad-utf8.json");
+      writeFileSync(badUtf8Path, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
+
+      await page.getByRole("button", { name: "Import / Export" }).click();
+      await page.locator("#import-json-file").setInputFiles(badUtf8Path);
+      await expect(page.getByRole("alert")).toContainText(/invalid UTF-8/i);
+      await page.keyboard.press("Escape");
+
+      // H-13: Escape clears selection cleanly; live status pill remains IDLE
+      await expect(page.getByTestId("worker-status-pill")).toHaveAttribute("data-run-status", "IDLE");
+      await page.keyboard.press("Escape");
+
+      // Landmark / accessible labels baseline check (both sidebar and inspector have aria-label)
+      await expect(page.locator("aside[aria-label]")).toHaveCount(2);
+      await expect(page.locator("aside[aria-label]").first()).toBeVisible();
+      await expect(page.locator("aside[aria-label]").nth(1)).toBeVisible();
+      await expect(page.locator('[aria-live="polite"]').first()).toBeAttached();
+
+      const cspViolations = await page.evaluate(() => window.__paradoxCspViolations ?? []);
+      expect(cspViolations).toEqual([]);
+      expect(outboundRequests).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
+
+  test("23: P8.6 Chromium 64-node responsiveness, >16 MiB file rejection, worker crash recovery & IDB v3 preservation", async ({
+    page
+  }) => {
+    const outboundRequests: string[] = [];
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("request", (request) => {
+      const url = request.url();
+      if (!url.startsWith("http://127.0.0.1:4173/") && !url.startsWith("blob:") && !url.startsWith("data:")) {
+        outboundRequests.push(url);
+      }
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    // Install lightweight Worker test hook exposing last worker instance so we can dispatch a genuine ErrorEvent
+    // through SimulationWorkerClient without modifying production code.
+    await page.addInitScript(() => {
+      const OrigWorker = window.Worker;
+      const win = window as unknown as { __paradoxLastWorker?: Worker };
+      window.Worker = class extends OrigWorker {
+        constructor(scriptURL: string | URL, options?: WorkerOptions) {
+          super(scriptURL, options);
+          win.__paradoxLastWorker = this;
+        }
+      };
+    });
+
+    const workDir = mkdtempSync(join(tmpdir(), "paradox-e2e-p86-"));
+    try {
+      await page.goto("/");
+
+      // 1. Save default Lab 01 baseline to IndexedDB v3
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      const savedCard = page
+        .locator("section", { hasText: "Local Saved (IndexedDB)" })
+        .locator("li.item-card", { hasText: "01 — Healthy 3-Tier Baseline" });
+      await expect(savedCard).toBeVisible();
+
+      // 2. Reject oversized (> 16 MiB) file BEFORE reading into memory, preserving active experiment state
+      const hugeFilePath = join(workDir, "oversized.json");
+      writeFileSync(hugeFilePath, Buffer.alloc(16 * 1024 * 1024 + 1024, 0x20));
+      await page.getByRole("button", { name: "Import / Export" }).click();
+      await page.locator("#import-json-file").setInputFiles(hugeFilePath);
+      await expect(page.getByRole("alert")).toContainText(/exceeds the 16777216-byte import ceiling/i);
+
+      // 3. Load and step a 64-node / 128-link topology in real Chromium Worker + React Flow canvas
+      const nodes = [];
+      const links = [];
+      for (let i = 0; i < 16; i += 1) {
+        nodes.push(
+          {
+            id: `c-${String(i)}`,
+            kind: "client",
+            label: `Client ${String(i)}`,
+            position: { x: 0, y: i * 90 },
+            config: { targetId: `lb-${String(i)}`, arrivalPattern: "constant", rateRps: 5, requestTimeoutMs: 500, readRatio: 0.8 }
+          },
+          {
+            id: `lb-${String(i)}`,
+            kind: "load_balancer",
+            label: `LB ${String(i)}`,
+            position: { x: 220, y: i * 90 },
+            config: {
+              targets: [`app-${String(i)}`],
+              routingPolicy: "round_robin",
+              healthCheck: { enabled: false, intervalMs: 1000, timeoutMs: 250, unhealthyThreshold: 2, healthyThreshold: 2 },
+              noHealthyBackendPolicy: "FAIL_FAST_503"
+            }
+          },
+          {
+            id: `app-${String(i)}`,
+            kind: "app_server",
+            label: `App ${String(i)}`,
+            position: { x: 440, y: i * 90 },
+            config: { serviceTimeMs: 4, maxConcurrency: 4, maxQueueDepth: 8, downstreamTargetId: `db-${String(i)}`, downstreamTimeoutMs: 300 }
+          },
+          {
+            id: `db-${String(i)}`,
+            kind: "database",
+            label: `DB ${String(i)}`,
+            position: { x: 660, y: i * 90 },
+            config: { readLatencyMs: 5, writeLatencyMs: 10, maxConnections: 4, maxQueueDepth: 8 }
+          }
+        );
+        links.push(
+          { id: `l-cl-${String(i)}`, sourceId: `c-${String(i)}`, targetId: `lb-${String(i)}`, forward: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }, reverse: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true } },
+          { id: `l-la-${String(i)}`, sourceId: `lb-${String(i)}`, targetId: `app-${String(i)}`, forward: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }, reverse: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true } },
+          { id: `l-ad-${String(i)}`, sourceId: `app-${String(i)}`, targetId: `db-${String(i)}`, forward: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }, reverse: { baseLatencyMs: 1, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true } }
+        );
+      }
+      for (let i = 0; i < 80; i += 1) {
+        const a = i % 16;
+        const b = (a + 1 + Math.floor(i / 16)) % 16;
+        links.push({ id: `l-x-${String(i)}`, sourceId: `lb-${String(a)}`, targetId: `app-${String(b)}`, forward: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true }, reverse: { baseLatencyMs: 2, jitterMs: 0, packetLossRate: 0, connectivity: "CONNECTED", preserveFifoOrder: true } });
+      }
+      const topo64Path = join(workDir, "topo64.json");
+      writeFileSync(
+        topo64Path,
+        JSON.stringify({
+          schemaVersion: "1.0.0",
+          engineCompatibility: ">=0.1.0 <0.9.0",
+          metadata: { id: "e2e-64-node-topo", name: "E2E 64-Node 128-Link Topology" },
+          seed: "e2e-64-seed",
+          limits: { maxNodes: 64, maxLinks: 128 },
+          termination: { maxVirtualTimeMs: 500, stopWhenIdle: true },
+          nodes,
+          links,
+          faults: [],
+          recordedCommands: []
+        }),
+        "utf8"
+      );
+
+      const loadT0 = Date.now();
+      await page.locator("#import-json-file").setInputFiles(topo64Path);
+      await page.getByRole("button", { name: "Validate & Load Experiment" }).click();
+      await expect(page.locator(".react-flow__node")).toHaveCount(64, { timeout: 10_000 });
+      await page.getByRole("button", { name: "Step", exact: true }).click();
+      await expect(page.getByTestId("worker-status-pill")).toHaveAttribute("data-run-status", "PAUSED", { timeout: 10_000 });
+      const loadAndStepMs = Date.now() - loadT0;
+      expect(loadAndStepMs).toBeLessThan(10_000);
+
+      // 4. Trigger genuine Worker ErrorEvent & verify crash notice + honest unsaved-history wording + recovery
+      await page.evaluate(() => {
+        const w = (window as unknown as { __paradoxLastWorker?: Worker }).__paradoxLastWorker;
+        if (!w || !w.onerror) throw new Error("Expected wrapped simulation worker with onerror handler");
+        w.onerror(new ErrorEvent("error", { message: "Simulated worker crash" }));
+      });
+      await expect(page.getByText(/Simulated worker crash/i)).toBeVisible({ timeout: 5_000 });
+      await expect(page.getByText(/unsaved in-memory history was not automatically recovered/i)).toBeVisible();
+
+      // Reload & confirm saved IndexedDB v3 Lab 01 workspace survived intact across worker crash
+      await page.reload();
+      await expect(savedCard).toBeVisible();
+      await savedCard.getByRole("button", { name: "Delete", exact: true }).click();
+
+      const cspViolations = await page.evaluate(() => window.__paradoxCspViolations ?? []);
+      expect(cspViolations).toEqual([]);
+      expect(outboundRequests).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
 });

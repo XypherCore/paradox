@@ -1,0 +1,290 @@
+{
+  "benchmarkVersion": "0.6.0",
+  "nodeVersion": "v24.12.0",
+  "platform": "darwin/x64",
+  "cliPerformance": {
+    "workspaceCli": {
+      "versionJsonMs": {
+        "count": 5,
+        "minMs": 58.32,
+        "medianMs": 58.93,
+        "meanMs": 59.7,
+        "p95Ms": 63.17,
+        "maxMs": 63.17
+      },
+      "lab01RunMs": {
+        "count": 3,
+        "minMs": 357.39,
+        "medianMs": 359.13,
+        "meanMs": 361.66,
+        "p95Ms": 368.48,
+        "maxMs": 368.48
+      }
+    },
+    "bundledInstalledCli": {
+      "versionJsonMs": {
+        "count": 5,
+        "minMs": 59.43,
+        "medianMs": 59.64,
+        "meanMs": 70.91,
+        "p95Ms": 115.52,
+        "maxMs": 115.52
+      },
+      "lab01RunMs": {
+        "count": 3,
+        "minMs": 297.18,
+        "medianMs": 300.19,
+        "meanMs": 299.43,
+        "p95Ms": 300.92,
+        "maxMs": 300.92
+      }
+    }
+  },
+  "sdkVsDirect": {
+    "shortLab01": {
+      "label": "Lab 01 Standard (3,280 events)",
+      "eventsProcessed": 3280,
+      "directMs": 129.44,
+      "directEventsPerSec": 25339,
+      "sdkEndToEndMs": 80.97,
+      "sdkEventsPerSec": 40506,
+      "sdkEndToEndOverheadPct": -37.44,
+      "sdkExecPhaseMs": 72.78,
+      "sdkExecPhaseOverheadPct": -43.77,
+      "sdkAsyncMs": 99.78,
+      "sdkAsyncSlices": 2,
+      "sdkAsyncOverheadVsSyncPct": 23.23
+    },
+    "highScale100k": [
+      {
+        "label": "Core 3-Tier (100k+)",
+        "eventsProcessed": 157675,
+        "directMs": 2068.66,
+        "directEventsPerSec": 76221,
+        "sdkEndToEndMs": 2009.14,
+        "sdkEventsPerSec": 78479,
+        "sdkEndToEndOverheadPct": -2.88,
+        "sdkExecPhaseMs": 2011.3,
+        "sdkExecPhaseOverheadPct": -2.77,
+        "sdkAsyncMs": 1953.25,
+        "sdkAsyncSlices": 119,
+        "sdkAsyncOverheadVsSyncPct": -2.78
+      },
+      {
+        "label": "Replication (100k+)",
+        "eventsProcessed": 157058,
+        "directMs": 2522.59,
+        "directEventsPerSec": 62261,
+        "sdkEndToEndMs": 2406.64,
+        "sdkEventsPerSec": 65260,
+        "sdkEndToEndOverheadPct": -4.6,
+        "sdkExecPhaseMs": 2534.32,
+        "sdkExecPhaseOverheadPct": 0.46,
+        "sdkAsyncMs": 2347.82,
+        "sdkAsyncSlices": 140,
+        "sdkAsyncOverheadVsSyncPct": -2.44
+      },
+      {
+        "label": "Resilience (100k+)",
+        "eventsProcessed": 112325,
+        "directMs": 1840.16,
+        "directEventsPerSec": 61041,
+        "sdkEndToEndMs": 1779.84,
+        "sdkEventsPerSec": 63110,
+        "sdkEndToEndOverheadPct": -3.28,
+        "sdkExecPhaseMs": 1748.89,
+        "sdkExecPhaseOverheadPct": -4.96,
+        "sdkAsyncMs": 1853.64,
+        "sdkAsyncSlices": 105,
+        "sdkAsyncOverheadVsSyncPct": 4.15
+      },
+      {
+        "label": "Consensus 3-Node (100k+)",
+        "eventsProcessed": 107756,
+        "directMs": 5671.99,
+        "directEventsPerSec": 18998,
+        "sdkEndToEndMs": 5776.43,
+        "sdkEventsPerSec": 18654,
+        "sdkEndToEndOverheadPct": 1.84,
+        "sdkExecPhaseMs": 5782.19,
+        "sdkExecPhaseOverheadPct": 1.94,
+        "sdkAsyncMs": 5904.03,
+        "sdkAsyncSlices": 494,
+        "sdkAsyncOverheadVsSyncPct": 2.21
+      }
+    ],
+    "core100kPhaseBreakdown": {
+      "eventsProcessed": 157675,
+      "hydrateMs": 0.31,
+      "directSimMs": 1116.79,
+      "directTraceDigestMs": 842.97,
+      "directMetricsMs": 4.05,
+      "sdkStepBatchLoopMs": 1170.27,
+      "sdkLoopOnlyOverheadPct": 4.79,
+      "branchSyncSealSegmentMs": 1068.83
+    },
+    "fineSliceAsyncOnCore100k": {
+      "syncMs": 1992.64,
+      "asyncSlice200Events2Ms": 2033.9,
+      "slicesExecuted": 795,
+      "overheadPct": 2.07
+    }
+  },
+  "comparisonSlicing": {
+    "lab29BranchComparison": {
+      "initMs": 13.72,
+      "sliceStats": {
+        "count": 4,
+        "minMs": 6.38,
+        "medianMs": 8.08,
+        "meanMs": 7.71,
+        "p95Ms": 8.31,
+        "maxMs": 8.31
+      },
+      "totalSlicesMs": 30.85,
+      "deltasSummary": {
+        "completedDelta": 1,
+        "failedDelta": -1
+      }
+    },
+    "scaled1000ReqSdkCompareAsyncMs": 465.87,
+    "scaled1000ReqEventsDivergenceChecked": true
+  },
+  "batch32Consensus": {
+    "status": "COMPLETED",
+    "runsCompleted": 32,
+    "runsScheduled": 32,
+    "totalEvents": 30670,
+    "wallMs": 1154.41,
+    "runsPerSec": 27.72,
+    "eventsPerSec": 26568,
+    "baselineRssMiB": 55.95,
+    "peakSampledRssMiB": 160.14,
+    "peakHeapUsedMiB": 66.51,
+    "osMaxRssMiB": 160.3,
+    "serializedReportBytes": 157597,
+    "batchDigest": "e7f150c47a8e7188579eec6ffb072b149b2140fb1bce42bcb96ec4274cb2f649",
+    "allAssertionsPassed": true
+  },
+  "snapshotsAndBundles": [
+    {
+      "labId": "lab-01-healthy-three-tier",
+      "snapshotByteSize": 10899,
+      "sdkCaptureMs": 2.66,
+      "sdkRestoreMs": 1.71,
+      "rawVerifyRestoreMs": 0.91,
+      "bundleByteSize": 1897913,
+      "bundleExportSerializeMs": 80.72,
+      "bundleValidateParseMs": 92.19,
+      "bundleSessionLoadMs": 229.89
+    },
+    {
+      "labId": "lab-19-resil-counterfactual-comparison",
+      "snapshotByteSize": 11502,
+      "sdkCaptureMs": 2.35,
+      "sdkRestoreMs": 1.17,
+      "rawVerifyRestoreMs": 0.83,
+      "bundleByteSize": 1320845,
+      "bundleExportSerializeMs": 55.64,
+      "bundleValidateParseMs": 57.17,
+      "bundleSessionLoadMs": 160.89
+    },
+    {
+      "labId": "29-cons-counterfactual-comparison",
+      "snapshotByteSize": 27280,
+      "sdkCaptureMs": 4.38,
+      "sdkRestoreMs": 2.49,
+      "rawVerifyRestoreMs": 1.72,
+      "bundleByteSize": 376843,
+      "bundleExportSerializeMs": 18.53,
+      "bundleValidateParseMs": 16.55,
+      "bundleSessionLoadMs": 50.76
+    }
+  ],
+  "bundledArtifacts": {
+    "sdkIndexBytes": 23964,
+    "sdkLabsBytes": 125289,
+    "sdkTgzBytes": 251276,
+    "sdkTarEntries": 20,
+    "cliBinBytes": 447,
+    "cliTgzBytes": 34637,
+    "cliTarEntries": 38
+  },
+  "studioAssets": [
+    {
+      "name": "simulation.worker-BHM5VnZ0.js",
+      "bytes": 728719,
+      "role": "worker"
+    },
+    {
+      "name": "index-BwzYnR6F.js",
+      "bytes": 312043,
+      "role": "client-js"
+    },
+    {
+      "name": "xyflow-vendor-SLLBhh5d.js",
+      "bytes": 284678,
+      "role": "client-js"
+    },
+    {
+      "name": "paradox-engine-D3dtdl2P.js",
+      "bytes": 281301,
+      "role": "client-js"
+    },
+    {
+      "name": "react-vendor-1o5M9n0k.js",
+      "bytes": 218235,
+      "role": "client-js"
+    },
+    {
+      "name": "paradox-protocols-DnC_lMGT.js",
+      "bytes": 194175,
+      "role": "client-js"
+    },
+    {
+      "name": "paradox-branching-BPluYVMl.js",
+      "bytes": 132649,
+      "role": "client-js"
+    },
+    {
+      "name": "zod-vendor-DkhQLEyZ.js",
+      "bytes": 91804,
+      "role": "client-js"
+    },
+    {
+      "name": "paradox-labs-cons-DFCOqDnS.js",
+      "bytes": 28462,
+      "role": "client-js"
+    },
+    {
+      "name": "paradox-labs-repl-BoBF_ZQV.js",
+      "bytes": 26614,
+      "role": "client-js"
+    },
+    {
+      "name": "paradox-labs-resil-B2xVwlZi.js",
+      "bytes": 23614,
+      "role": "client-js"
+    },
+    {
+      "name": "index-C3XNNRUi.css",
+      "bytes": 18605,
+      "role": "other"
+    },
+    {
+      "name": "xyflow-vendor-bSyOAvy0.css",
+      "bytes": 15990,
+      "role": "other"
+    },
+    {
+      "name": "paradox-labs-core-BmXAqZYS.js",
+      "bytes": 12923,
+      "role": "client-js"
+    },
+    {
+      "name": "rolldown-runtime-Dl_DZoUm.js",
+      "bytes": 590,
+      "role": "client-js"
+    }
+  ]
+}

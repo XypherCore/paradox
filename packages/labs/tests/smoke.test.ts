@@ -3,7 +3,7 @@ import { LABS_PACKAGE_INFO, REFERENCE_LABS } from "../src/index.js";
 
 describe("@paradox/labs scaffold", () => {
   it("exports all 29 reference labs", () => {
-    expect(LABS_PACKAGE_INFO.version).toBe("0.7.0");
+    expect(LABS_PACKAGE_INFO.version).toBe("0.8.0");
     expect(REFERENCE_LABS).toHaveLength(29);
   });
 });

@@ -1,9 +1,11 @@
-import { existsSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { stdout } from "node:process";
+import process, { stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   assertSourceWorkspaceManifestsClean,
+  generateCycloneDxSbom,
+  generateSha256Checksums,
   packStagedArtifacts,
   stageCliDist,
   stageSdkDist
@@ -61,6 +63,22 @@ try {
   });
 
   const studioAudit = auditStudioDistBundles();
+  const sbom = generateCycloneDxSbom({
+    repoRoot,
+    sdkStageDir,
+    cliStageDir,
+    sdkTgz: packed.sdkTgz,
+    cliTgz: packed.cliTgz,
+    zodTgz: packed.zodTgz
+  });
+  const checksums = generateSha256Checksums([packed.sdkTgz, packed.cliTgz, packed.zodTgz]);
+  const writeEvidenceIdx = process.argv.indexOf("--write-evidence");
+  if (writeEvidenceIdx >= 0 && process.argv[writeEvidenceIdx + 1]) {
+    const outDir = resolve(repoRoot, process.argv[writeEvidenceIdx + 1]);
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, "v0.8.0-cyclonedx-sbom.json"), `${JSON.stringify(sbom, null, 2)}\n`, "utf8");
+    writeFileSync(join(outDir, "v0.8.0-SHA256SUMS.txt"), checksums, "utf8");
+  }
 
   stdout.write(
     `${JSON.stringify(
@@ -68,6 +86,10 @@ try {
         verifyDist: "PASS",
         sourceManifestsVerified: manifestCount,
         sdkAndCliIsolatedConsumer: consumer,
+        sbomComponentCount: sbom.components.length,
+        sbomSpecVersion: sbom.specVersion,
+        checksumLines: checksums.trim().split("\n").length,
+        unsignedArtifactNotice: "SHA-256 checksums and CycloneDX SBOM are unsigned consistency evidence, not SLSA/signed provenance.",
         artifactBytes: {
           sdkTarballBytes: statSync(packed.sdkTgz).size,
           cliTarballBytes: statSync(packed.cliTgz).size,

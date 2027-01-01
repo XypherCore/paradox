@@ -7,6 +7,7 @@ import {
   sha256Hex
 } from "@paradox/core";
 import { projectExperimentWithMutations } from "@paradox/branching";
+import { safeParseExperimentJson } from "@paradox/schema";
 import {
   evaluateAssertions,
   evaluateComparator,
@@ -432,13 +433,13 @@ export function validateBatchSpec(
   if (!rawSpec || typeof rawSpec !== "object" || Array.isArray(rawSpec)) {
     throw new ParadoxSdkError("INVALID_ARGUMENT", "BatchExperimentSpecV1 must be a non-null JSON object");
   }
+  // H-15: Single-pass validate+clone (avoids double traversal and double getter reads).
+  let cloned: Partial<BatchExperimentSpecV1>;
   try {
-    assertSafeJsonStructure(rawSpec);
+    cloned = deepCloneJson(rawSpec);
   } catch (err) {
     throw normalizeToSdkError(err, "INVALID_ARGUMENT");
   }
-
-  const cloned = deepCloneJson(rawSpec) as Partial<BatchExperimentSpecV1>;
   if (cloned.batchSchemaVersion !== BATCH_SCHEMA_VERSION) {
     throw new ParadoxSdkError(
       "INCOMPATIBLE_SCHEMA",
@@ -686,11 +687,12 @@ export function parseBatchSpecJson(
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(jsonText);
+    parsed = safeParseExperimentJson(jsonText, maxBytes);
   } catch (err) {
     throw new ParadoxSdkError(
       "INVALID_ARGUMENT",
-      `Invalid batch specification JSON: ${err instanceof Error ? err.message : String(err)}`
+      `Invalid batch specification JSON: ${err instanceof Error ? err.message : String(err)}`,
+      { causeCode: err && typeof err === "object" && "message" in err && String(err.message).includes("exceeds") ? "IMPORT_TOO_LARGE" : undefined }
     );
   }
   return validateBatchSpec(parsed, options);

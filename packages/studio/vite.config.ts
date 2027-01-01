@@ -115,6 +115,16 @@ export default defineConfig({
               name: "paradox-labs",
               priority: 20,
               test: /[/\\]packages[/\\]labs[/\\]/
+            },
+            {
+              name: "studio-modals",
+              priority: 20,
+              test: /[/\\]packages[/\\]studio[/\\]src[/\\]components[/\\]modals[/\\]/
+            },
+            {
+              name: "studio-inspector",
+              priority: 20,
+              test: /[/\\]packages[/\\]studio[/\\]src[/\\]components[/\\]inspector[/\\]/
             }
           ]
         }

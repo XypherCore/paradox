@@ -1,8 +1,8 @@
 # PARADOX — Implementation Progress Ledger
 
-**Last Updated:** 2026-12-27  
-**Active Version:** `v0.7.0` — Validation (`P7.0`–`P7.6` Complete — Release Candidate Ready on `release/v0.7.0`)  
-**Active Branch:** `release/v0.7.0` (branched off synchronized `main` / tag `v0.6.1` @ `f1b0d2a56ba2b024bffa1dd027ec28e5713e7c7d`)  
+**Last Updated:** 2026-12-29  
+**Active Version:** `v0.8.0` — Hardening (`P8.0`–`P8.6` Complete — **`GO`, Ready for PR/Merge Review**; `UQ-040` closed as maintainer-attested)  
+**Active Branch:** `release/v0.8.0` (branched off synchronized `main` / tag `v0.7.0` @ `6812215447e0dd0be939b55a06723cd477e3d982`)  
 **Repository Baseline:** `v0.6.1` — Integrity (`f1b0d2a`) + `v0.6.0` — Extensibility (`0a93f2a`) + `v0.5.0` (`f4e4885`) + `v0.4.0` (`5652f7e`, incorporating `v0.3.1` IndexedDB `v3`) + `Apache-2.0` (`7e1168f`) + `v0.3.0` (`97a42c0`).
 
 ---
@@ -20,7 +20,49 @@
 | **`v0.5.0`** | `release/v0.5.0` | Distributed Coordination and Consensus | **Merged & Tagged (`v0.5.0` @ `f4e4885`)** | Approved charter `UQ-017`–`UQ-023` + Corrections `#1`–`#9`: Figure 2 Raft (`@paradox/protocols`), Schema `"1.3.0"`, consensus branching, Studio Consensus Workbench, labs `20`–`29`, `raft-explorer` + `100`-seed matrix, and [`VERIFICATION_REPORT_v0.5.0.md`](./VERIFICATION_REPORT_v0.5.0.md). |
 | **`v0.6.0`** | `release/v0.6.0` | Extensibility (SDK, CLI, Batch, Dist Staging) | **Merged & Tagged (`v0.6.0` @ `0a93f2a`)** | PR #8 merged cleanly; see [`VERIFICATION_REPORT_v0.6.0.md`](./VERIFICATION_REPORT_v0.6.0.md) (with `v0.6.1` addendum). |
 | **`v0.6.1`** | `release/v0.6.1` | Integrity Correctness & CI Patch | **Merged & Tagged (`v0.6.1` @ `f1b0d2a`)** | Remediated `D-01`–`D-10` (incl. `D-01b/c/d`), `D-12a/b/c/d`, `D-13`, confirmed `D-14` (`duplicate replicaIds` disproven); non-destructive IDB `v3` recovery; closed mandatory CI gaps; `74/74` Vitest (`335/335`), `21/21` E2E, `29/29×6` parity; see [`VERIFICATION_REPORT_v0.6.1.md`](./VERIFICATION_REPORT_v0.6.1.md). |
-| **`v0.7.0`** | `release/v0.7.0` | Validation, Oracles, Optimization & Reliability | **`P7.0`–`P7.6` Complete — Release Candidate Ready** | Independent `validation/` oracles (`59/59` fixtures, `0` audit violations), `D-11`/`D-12e`/`D-14c/d`/`D-15` + `M-01`–`M-07` fixes, `400/400` Raft seeds safe, `< 5%` SDK E2E overhead, `58.01 ms` CLI cold start, deep CI gates, fresh-checkout `paradox-gate.yml`, `STABILITY_POLICY.md`, and [`VERIFICATION_REPORT_v0.7.0.md`](./VERIFICATION_REPORT_v0.7.0.md). |
+| **`v0.7.0`** | `release/v0.7.0` | Validation, Oracles, Optimization & Reliability | **Merged & Tagged (`v0.7.0` @ `6812215`)** | Independent `validation/` oracles (`59/59` fixtures, `0` audit violations), `D-11`/`D-12e`/`D-14c/d`/`D-15` + `M-01`–`M-07` fixes, `400/400` Raft seeds safe, `< 5%` SDK E2E overhead, `58.01 ms` CLI cold start, deep CI gates, fresh-checkout `paradox-gate.yml`, `STABILITY_POLICY.md`, and [`VERIFICATION_REPORT_v0.7.0.md`](./VERIFICATION_REPORT_v0.7.0.md). |
+| **`v0.8.0`** | `release/v0.8.0` | Security, Reliability, Recovery & Fuzz Hardening | **`P8.0` In Progress (Stop at `P8.3` for review)** | Threat model, `main` deep CI (`H-01`), deterministic fuzzing (`10,000+` cases), runtime stress & 2h soak, IDB `v3` & CLI IO hardening, CycloneDX SBOM, Studio `ErrorBoundary`/worker/a11y. |
+
+---
+
+## Active Milestone Log: `v0.8.0` (`release/v0.8.0` — Hardening)
+
+### Phase P8.6 — Final Verification & Release Readiness (`Complete Locally — Conditional NO-GO Pending 2 Open Gates`)
+- [x] `pnpm install --frozen-lockfile --offline`, `pnpm build` (`0` `.js.map`), `pnpm typecheck`, `pnpm lint` (`0`/`0`), `pnpm test` (`87/87` files, `379/379` tests, `30.06 s`), `pnpm validation:deep` (`allPassed: true`, `11` files / `15` edges / `0` violations, `59/59` mutants, `400/400` Raft safe), `verify-dist --write-evidence validation/evidence` (`sdk` `252,286 B`, `cli` `36,662 B`, `13`-component CycloneDX `1.5`, `3` checksums), `pnpm verify:examples` (`10/10`), `pnpm verify:parity` (`29/29 × 6`), `22/22` Chromium E2E, `SECRET_SCAN_PASS`, `LICENSE`/`NOTICE`/`pnpm-lock.yaml` zero diff vs `v0.7.0`.
+- [x] Re-benchmarked vs fresh `v0.7.0` baseline ([`v0.8.0-benchmark.json`](../validation/evidence/v0.8.0-benchmark.json)): CLI `--version` `58.18 ms`, 32-run batch `159.46 MiB` OS `maxRSS`, SDK E2E `-7.88%` to `+4.25%`, Studio `index-BExVYJFL.js` `320,143 B` (`+143 B` above `320,000 B` decimal target, `-7,537 B` below `327,680 B` binary gate).
+- [x] Authored [`VERIFICATION_REPORT_v0.8.0.md`](./VERIFICATION_REPORT_v0.8.0.md) and synchronized `README.md`, `RELEASES.md`, `ROADMAP.md`, `KNOWN_LIMITATIONS.md`, `HARDENING_SPEC.md`, `CHANGELOG.md`, and `PROGRESS.md`.
+- **Release Gate (`GO` — `2027-01-02`):** `R-06` (`0` vulnerabilities across `246` deps via `d3b96a9`), Studio chunks (`xyflow-vendor` `284,678 B`, `index` `87,705 B`), `23/23` Chromium E2E (incl. `64`-node/`128`-link E2E `#23`), fresh-checkout `paradox-gate.yml`, `87/87` / `379/379` tests, `validation:deep`, `verify:dist`, `verify:examples` (`10/10`), and `verify:parity` (`29/29 × 6`) are **all GREEN**. `UQ-040` (`7,200,366 ms`, `5,012` cycles, `298,789,224` events, `120` samples, `peakRssMiB: 309.32`, `slopeMiBPerMin: 0.0002`, `handleDelta: 0`) is closed as **maintainer-attested** (workspace file held canceled `49`-line `task-1523`; `0` runtime lines changed since `431f390`).
+
+### Phase P8.5 — Studio Reliability & Accessibility (`Complete`)
+- [x] Fixed **`H-02`** (`ImportExportModal.tsx` pre-read `16 MiB` limit, stale-read seq guard, fatal UTF-8, `.catch()`), **`H-03`** (`StudioErrorBoundary.tsx`), **`H-04`** (`worker-client.ts` + `simulation.worker.ts` generation IDs, `onmessageerror`, detach, shape checks, `postMessage` try/catch, `3`-crash cap), **`H-12`** (`--text-muted: #8e98a6` + `prefers-reduced-motion`), **`H-13`** (`Escape` `selectLink(null)` + `Space` terminal guard), **`R-05`** (`64`-node/`128`-link `21 ms` headless check), and Playwright Test `#22`.
+
+### Phase P8.4 — SDK, CLI & Supply Chain (`Complete`)
+- [x] Fixed **`H-09`** (`O_NONBLOCK`+`fstatSync`, `UQ-041` `OUTPUT_IS_SYMLINK`, `UQ-042` fatal UTF-8 exit `5`, hardlink/inode aliasing, `0o600` temp files), **`H-14`** (secret regex parity + deterministic CycloneDX `1.5` SBOM + `SHA256SUMS.txt`), documented **`R-04`**, and ran **`R-06`** `pnpm audit` (`0` runtime / `4` dev-only advisories recorded in [`v0.8.0-pnpm-audit.json`](../validation/evidence/v0.8.0-pnpm-audit.json)).
+
+### Phase P8.3 — Persistence, Atomicity & Recovery (`Complete — Approved`)
+- [x] Reproduced all 5 defects failing-first (`5/7` failed before fix) in [`v080-persistence-recovery.test.ts`](../packages/studio/tests/v080-persistence-recovery.test.ts): **`H-05`** (`decodeScopedStorageKey` `"0::x"`, `"01:a:b"`, `"1:a:"`), **`H-06`** (`saveExperiment` single-`readwrite`-tx TOCTOU fix + corrupt/invalid overwrite guard), **`H-07`** (`listExperiments` + `purgeOrphanedWorkspaceRecords` `openCursor()` primary-key handling, `ValidSavedExperimentRecord`, `definition: null` on corrupt rows), **`H-08`** (`saveWorkspace` duplicate-ID + staged `M-02`/digest/version validation before write + cross-experiment guard in `loadWorkspace`), and **`R-02`** (malformed legacy `v2 -> v3` rows abort and roll back cleanly to `v2` without calling `deleteObjectStore`).
+- [x] Fixed fake-IDB single-store transaction rollback bug in [`studio-store.test.ts`](../packages/studio/tests/studio-store.test.ts) and added `seedRawWorkspace()` helper for legacy/corrupt seed fixtures.
+- [x] Kept IndexedDB strictly at **`v3`** (no `v4` migration) and authored [`docs/RECOVERY_RUNBOOK.md`](./RECOVERY_RUNBOOK.md).
+- **Review Stop Gate:** **STOPPED after `P8.3`** per maintainer instruction — **`P8.4`–`P8.6` NOT started**; full 2-hour soak (`pnpm hardening:soak`, `UQ-040`) remains an open `P8.6` gate.
+
+### Phase P8.2 — Runtime, Resource & Soak Hardening (`Complete — 2h Soak Open Gate per UQ-040`)
+- [x] Fixed **`H-15`** (`packages/sdk/src/batch.ts`, `validation.ts`): removed redundant `assertSafeJsonStructure()` immediately before single-pass `deepCloneJson()`.
+- [x] Built bounded CI stress suite [`validation/stress/run-stress.mjs`](../validation/stress/run-stress.mjs) (`pnpm validation:stress`, evidence [`v0.8.0-stress-report.json`](../validation/evidence/v0.8.0-stress-report.json)): **`8/8` checks `PASS`** in `31.29 s` (`zero-time-cycle-guard`, `event-queue-pending-ceiling`, `trace-retention-ring-vs-halt` `ringEvicted: 5984`, `checkpoint-and-branch-ceilings` default `16`/hard `32`, `batch-128-ceiling-and-no-trace-retention` `maxRssMiB: 101.58 MiB` / `327,110 B`, `async-lock-cancel-timeout-failure`, `branch-churn-100-deferred-sealing` **`R-03`** `-0.34 MiB` post-warmup heap delta / `3 -> 3` handles, `subprocess-lifecycle-churn` `10/10` cleanly exited; `endMem.activeResources: 4` vs `startMem.activeResources: 3` after subprocess phase disclosed).
+- [x] Built runnable 2-hour local soak harness [`validation/stress/run-soak.mjs`](../validation/stress/run-soak.mjs) (`pnpm hardening:soak`). Verified harness mechanics only (`--verify-harness`, `9,119 ms`, `6` cycles, `357,712` events, `peakRssMiB: 242.78 MiB`, `handleDelta: 0`, `twoHourSoakCompleted: false` — **NOT** a substitute for the required 2-hour wall-clock soak, which remains an open `P8.6` gate per `UQ-040`).
+
+### Phase P8.1 — Input Security & Deterministic Fuzzing (`Complete`)
+- [x] Fixed **`H-11`** (`packages/core/src/canonical.ts`): `canonicalStringify()` enforces `maxDepth = 32` + cycle `seen` guard (allowing shared non-cyclic siblings); `deepCloneJson()` rejects non-plain objects (`Date`/`Map`/`Set`) and wraps throwing getters as `ParadoxError`.
+- [x] Fixed **`H-10`** (`packages/cli/src/safe-json.ts` across `compare`, `replay`, `validate`): pre-parse complexity/depth + prototype-pollution + non-finite checks and `Object.hasOwn()` guards.
+- [x] Mitigated **`R-01`** (`packages/schema/src/security.ts` `assertRawJsonComplexity()`): `16 MiB` empty-object bomb dropped from `1,827 ms` / `+732.9 MiB` RSS to **`82.15 ms` / `+15.93 MiB` RSS** (`maxContainers = max(100_000, floor(maxBytes / 32))`).
+- [x] Built [`validation/fuzz/run-fuzz.mjs`](../validation/fuzz/run-fuzz.mjs) + [`bomb-probe.mjs`](../validation/fuzz/bomb-probe.mjs) (`10,000/10,000` stratified cases, `0` unexpected accept/reject, `0` crashes, `0` timeouts, `20` unique rejection codes; evidence in [`v0.8.0-fuzz-report.json`](../validation/evidence/v0.8.0-fuzz-report.json)).
+- [x] Caught & fixed **`4` real fuzz defects** (`F-01` JSON `1e309` -> `Infinity`, `F-02` throwing/non-finite host `nowMs()` escaping SDK, `F-03` unbounded `PositionSchema` `1e20`, `F-04` sparse-array hole invalid JSON in `canonicalStringify`); promoted to permanent tests (`v080-p81-canonical.test.ts`, `v080-p81-json-safety.test.ts`, `v080-p81-fuzz-regressions.test.ts`). Verified `84/84` files / `364/364` tests.
+
+### Phase P8.0 — Synchronization, Threat Model, Compatibility & CI Fix (`Complete`)
+- [x] Synchronized local `main` (`ff-only`), fetched `v0.7.0` (`6812215447e0dd0be939b55a06723cd477e3d982`), pruned deleted `origin/release/v0.7.0`, created `release/v0.8.0`.
+- [x] Captured fresh unmodified `v0.7.0` baseline benchmark in [`validation/evidence/v0.7.0-baseline-benchmark.json`](../validation/evidence/v0.7.0-baseline-benchmark.json) (`59.64 ms` bundled CLI, `160.3 MiB` batch RSS, `index` `312,043 B`, Core `-2.88%` / Repl `-4.60%` / Resil `-3.28%` / Cons `+1.84%`).
+- [x] Fixed **`H-01`** + **`UQ-044`** in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml): `deep-validation` now executes on `refs/heads/main`, per-run concurrency prevents `main`/scheduled/dispatch cancellations, and `ci-gate` checks both `verify` and `deep-validation` job conclusions explicitly.
+- [x] Bumped all `14` manifests and version constants to `"0.8.0"` (`"private": true`, `Apache-2.0`), extended compatibility ceilings to `<0.9.0`, and added `"v0.7.0"` legacy compatibility rung (`>=0.7.0 <0.8.0`).
+- [x] Authored [`THREAT_MODEL.md`](./THREAT_MODEL.md), [`HARDENING_SPEC.md`](./HARDENING_SPEC.md), and [`FUZZING_METHODOLOGY.md`](./FUZZING_METHODOLOGY.md); updated [`SECURITY.md`](../SECURITY.md), [`docs/SECURITY.md`](./SECURITY.md) (incl. `D-15` historical `v0.5.0`–`v0.6.1` range per `UQ-045`), [`VERSIONING.md`](./VERSIONING.md), [`DECISIONS.md`](./DECISIONS.md) (`DEC-039`, `UQ-039`–`UQ-045`), [`KNOWN_LIMITATIONS.md`](./KNOWN_LIMITATIONS.md), [`RELEASES.md`](./RELEASES.md), [`ROADMAP.md`](./ROADMAP.md), and [`CHANGELOG.md`](../CHANGELOG.md).
 
 ---
 

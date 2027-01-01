@@ -56,7 +56,7 @@ function main() {
 
   const summary = {
     schemaVersion: "1.0.0",
-    release: "v0.7.0",
+    release: "v0.8.0",
     mode: deep ? "deep" : "standard",
     allPassed,
     exhaustiveVerificationClaimed: false,

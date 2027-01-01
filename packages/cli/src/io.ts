@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
+  constants,
   createReadStream,
+  fstatSync,
   fsyncSync,
   lstatSync,
   openSync,
@@ -55,13 +57,24 @@ export async function readInputWithByteLimit(options: {
       `${label} path must be non-empty`
     );
   }
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
+    throw new CliFailureError(
+      EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+      "INVALID_ARGUMENT",
+      `${label} byte limit must be a safe integer >= 1`
+    );
+  }
 
   let stream: AsyncIterable<Buffer | string> & { destroy?: () => void };
   if (source === "-") {
     stream = options.stdinStream ?? process.stdin;
   } else {
+    let fd: number | null = null;
     try {
-      const st = statSync(source);
+      // H-09: Open non-blocking and inspect the opened FD (fstatSync) so FIFOs/devices cannot hang or race path checks.
+      const nonBlockFlag = typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0;
+      fd = openSync(source, constants.O_RDONLY | nonBlockFlag);
+      const st = fstatSync(fd);
       if (st.isDirectory()) {
         throw new CliFailureError(
           EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
@@ -70,13 +83,29 @@ export async function readInputWithByteLimit(options: {
           { category: "VALIDATION", path: source }
         );
       }
+      if (!st.isFile()) {
+        throw new CliFailureError(
+          EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+          "INPUT_NOT_REGULAR_FILE",
+          `${label} path "${source}" is not a regular file`,
+          { category: "VALIDATION", path: source }
+        );
+      }
+      stream = createReadStream("", { fd, autoClose: true, highWaterMark: 64 * 1024 });
+      fd = null;
     } catch (err) {
+      if (fd !== null) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore close cleanup failure
+        }
+      }
       if (err instanceof CliFailureError) {
         throw err;
       }
       throw mapFsError(err, source, `Reading ${label}`);
     }
-    stream = createReadStream(source, { highWaterMark: 64 * 1024 });
   }
 
   const chunks: Buffer[] = [];
@@ -105,7 +134,18 @@ export async function readInputWithByteLimit(options: {
     throw mapFsError(err, source, `Reading ${label}`);
   }
 
-  return Buffer.concat(chunks, totalBytes).toString("utf8");
+  // UQ-042: Strict UTF-8 decoding; malformed byte sequences return INVALID_INPUT_OR_COMPATIBILITY (exit code 5).
+  const combined = Buffer.concat(chunks, totalBytes);
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(combined);
+  } catch {
+    throw new CliFailureError(
+      EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+      "INVALID_UTF8",
+      `${label} contains invalid UTF-8 byte sequence`,
+      { category: "VALIDATION", path: source }
+    );
+  }
 }
 
 export function resolveCanonicalTargetPath(rawPath: string): {
@@ -155,36 +195,14 @@ export function resolveCanonicalTargetPath(rawPath: string): {
       );
     }
     if (existingLstat.isSymbolicLink()) {
-      try {
-        const real = realpathSync(abs);
-        const targetStat = statSync(real);
-        if (targetStat.isDirectory()) {
-          throw new CliFailureError(
-            EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
-            "OUTPUT_IS_DIRECTORY",
-            `Output symlink "${rawPath}" resolves to a directory`,
-            { category: "VALIDATION", path: rawPath }
-          );
-        }
-        if (!targetStat.isFile()) {
-          throw new CliFailureError(
-            EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
-            "OUTPUT_NOT_REGULAR_FILE",
-            `Output symlink "${rawPath}" resolves to a non-regular file`,
-            { category: "VALIDATION", path: rawPath }
-          );
-        }
-        return { canonicalPath: real, parentRealPath: dirname(real), targetName: basename(real) };
-      } catch (innerErr) {
-        if (innerErr instanceof CliFailureError) {
-          throw innerErr;
-        }
-        const code = (innerErr as { readonly code?: string })?.code;
-        if (code === "ENOENT") {
-          return { canonicalPath: join(parentReal, name), parentRealPath: parentReal, targetName: name };
-        }
-        throw mapFsError(innerErr, rawPath, "Inspecting symlink output target");
-      }
+      // UQ-041 Option B: Explicitly reject symlink output targets (both live and dangling).
+      // Residual POSIX TOCTOU limitations (R-04) without portable openat(O_NOFOLLOW) are documented in THREAT_MODEL.md.
+      throw new CliFailureError(
+        EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+        "OUTPUT_IS_SYMLINK",
+        `Refusing to write to symlink output target "${rawPath}"`,
+        { category: "VALIDATION", path: rawPath }
+      );
     }
   } catch (err) {
     if (err instanceof CliFailureError) {
@@ -225,19 +243,33 @@ export interface OutputPathEntry {
  * Validates that output targets exist in valid parent directories, are non-directories,
  * do not overwrite any non-stdin input files, and do not collide with one another.
  */
+function getDevInoKey(rawPath: string): string | null {
+  try {
+    const st = statSync(rawPath, { bigint: true });
+    if (st.ino === 0n) return null;
+    return `${String(st.dev)}:${String(st.ino)}`;
+  } catch {
+    return null;
+  }
+}
+
 export function preflightOutputPaths(
   inputPaths: readonly string[],
   outputEntries: readonly OutputPathEntry[]
 ): ReadonlyMap<string, string> {
   const inputCanonicals = new Set<string>();
+  const inputInodes = new Set<string>();
   for (const inp of inputPaths) {
     const resolved = resolveCanonicalInputPath(inp);
     if (resolved !== null) {
       inputCanonicals.add(resolved);
+      const devIno = getDevInoKey(inp);
+      if (devIno !== null) inputInodes.add(devIno);
     }
   }
 
   const seenOutputs = new Map<string, string>();
+  const seenOutputInodes = new Map<string, string>();
   const resolvedMap = new Map<string, string>();
 
   for (const entry of outputEntries) {
@@ -249,7 +281,8 @@ export function preflightOutputPaths(
       );
     }
     const info = resolveCanonicalTargetPath(entry.path);
-    if (inputCanonicals.has(info.canonicalPath)) {
+    const outInode = getDevInoKey(info.canonicalPath);
+    if (inputCanonicals.has(info.canonicalPath) || (outInode !== null && inputInodes.has(outInode))) {
       throw new CliFailureError(
         EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
         "OUTPUT_OVERWRITES_INPUT",
@@ -257,7 +290,9 @@ export function preflightOutputPaths(
         { category: "VALIDATION", path: entry.path }
       );
     }
-    const priorFlag = seenOutputs.get(info.canonicalPath);
+    const priorFlag =
+      seenOutputs.get(info.canonicalPath) ??
+      (outInode !== null ? seenOutputInodes.get(outInode) : undefined);
     if (priorFlag !== undefined) {
       throw new CliFailureError(
         EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
@@ -267,6 +302,7 @@ export function preflightOutputPaths(
       );
     }
     seenOutputs.set(info.canonicalPath, entry.flagName);
+    if (outInode !== null) seenOutputInodes.set(outInode, entry.flagName);
     resolvedMap.set(entry.flagName, info.canonicalPath);
   }
 
@@ -274,8 +310,10 @@ export function preflightOutputPaths(
 }
 
 /**
- * Writes UTF-8 file contents atomically via a unique temporary sibling file + rename.
+ * Writes UTF-8 file contents atomically via a unique 0o600 temporary sibling file + rename.
  * Preserves existing files cleanly if any write or close step fails.
+ * Note: fsyncSync(fd) flushes file contents; parent directory fsync is not guaranteed portably across all platforms/filesystems,
+ * and path-based symlink checks retain residual POSIX TOCTOU limitations (R-04).
  */
 export function writeFileAtomicSync(destPath: string, content: string): void {
   const info = resolveCanonicalTargetPath(destPath);
@@ -286,7 +324,16 @@ export function writeFileAtomicSync(destPath: string, content: string): void {
 
   let fd: number | null = null;
   try {
-    fd = openSync(tmpPath, "wx", 0o644);
+    // H-09: Restrictive default temp-file mode (0o600) + O_EXCL creation + opened-FD regular-file assertion.
+    fd = openSync(tmpPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+    if (!fstatSync(fd).isFile()) {
+      throw new CliFailureError(
+        EXIT_CODES.RUNTIME_IO_ERROR,
+        "IO_ERROR",
+        `Temporary output "${tmpPath}" is not a regular file`,
+        { category: "IO", path: destPath }
+      );
+    }
     const buf = Buffer.from(content, "utf8");
     let offset = 0;
     while (offset < buf.byteLength) {
@@ -302,6 +349,22 @@ export function writeFileAtomicSync(destPath: string, content: string): void {
     }
     closeSync(fd);
     fd = null;
+    // Re-check target immediately prior to atomic rename (best-effort defense; R-04 remains documented).
+    try {
+      const preRename = lstatSync(info.canonicalPath);
+      if (preRename.isSymbolicLink()) {
+        throw new CliFailureError(
+          EXIT_CODES.INVALID_INPUT_OR_COMPATIBILITY,
+          "OUTPUT_IS_SYMLINK",
+          `Refusing to write to symlink output target "${destPath}"`,
+          { category: "VALIDATION", path: destPath }
+        );
+      }
+    } catch (checkErr) {
+      if (checkErr instanceof CliFailureError) throw checkErr;
+      const code = (checkErr as { readonly code?: string })?.code;
+      if (code && code !== "ENOENT") throw checkErr;
+    }
     renameSync(tmpPath, info.canonicalPath);
   } catch (err) {
     if (fd !== null) {

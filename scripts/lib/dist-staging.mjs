@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -11,7 +12,7 @@ import {
 } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 function resolvePinnedZodDependency(repoRoot) {
   const schemaPkgPath = join(repoRoot, "packages/schema/package.json");
@@ -54,11 +55,15 @@ const INTERNAL_MUTABLE_SYMBOLS = [
   "LinkDirectory"
 ];
 
-const FORBIDDEN_SECRET_PATTERNS = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+// H-14: Aligned with .github/workflows/ci.yml secret-scanning rules.
+export const FORBIDDEN_SECRET_PATTERNS = [
+  /AKIA[0-9A-Z]{16}/,
+  /-----BEGIN (?:RSA |EC |OPENSSH |[A-Z ]*)?PRIVATE KEY-----/,
+  /\bghp_[A-Za-z0-9]{20,}/,
   /\bsk_live_[0-9A-Za-z]{16,}/,
-  /\bghp_[0-9A-Za-z]{20,}/,
-  /\bxoxb-[0-9A-Za-z-]{16,}/
+  /\bxoxb-[0-9A-Za-z-]{10,}/,
+  /\bAIza[0-9A-Za-z_-]{35}/,
+  /\bnpm_[A-Za-z0-9]{36}/
 ];
 
 export function assertSourceWorkspaceManifestsClean(repoRoot) {
@@ -412,5 +417,124 @@ export function packStagedArtifacts({ repoRoot, sdkStageDir, cliStageDir, tarbal
     sdkTarEntries,
     cliTgz,
     cliTarEntries
+  };
+}
+
+export function sha256FileHex(filePath) {
+  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+/**
+ * Generates deterministic POSIX sha256sum lines sorted lexicographically by basename.
+ * Note: Unsigned checksums provide tamper-detection consistency, not signed provenance or SLSA attestation.
+ */
+export function generateSha256Checksums(filePaths) {
+  const rows = filePaths
+    .map((fp) => ({ name: basename(fp), hash: sha256FileHex(fp) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return rows.map((r) => `${r.hash}  ${r.name}\n`).join("");
+}
+
+/**
+ * Generates a deterministic CycloneDX 1.5 JSON SBOM (zero external deps, no wall-clock timestamp/random UUID)
+ * describing actual resolved & bundled distribution components.
+ */
+export function generateCycloneDxSbom({ repoRoot, sdkStageDir, cliStageDir, sdkTgz, cliTgz, zodTgz }) {
+  const sdkPkg = JSON.parse(readFileSync(join(sdkStageDir, "package.json"), "utf8"));
+  const cliPkg = JSON.parse(readFileSync(join(cliStageDir, "package.json"), "utf8"));
+  const { version: zodVersion } = resolvePinnedZodDependency(repoRoot);
+  const bundledWorkspaces = [
+    "core",
+    "trace",
+    "metrics",
+    "faults",
+    "resilience",
+    "components",
+    "protocols",
+    "schema",
+    "branching",
+    "labs"
+  ];
+
+  const components = [
+    {
+      type: "library",
+      "bom-ref": `pkg:npm/%40xyphercore/paradox@${sdkPkg.version}`,
+      group: "@xyphercore",
+      name: "paradox",
+      version: sdkPkg.version,
+      purl: `pkg:npm/%40xyphercore/paradox@${sdkPkg.version}`,
+      licenses: [{ license: { id: "Apache-2.0" } }],
+      scope: "required",
+      ...(sdkTgz ? { hashes: [{ alg: "SHA-256", content: sha256FileHex(sdkTgz) }] } : {})
+    },
+    {
+      type: "application",
+      "bom-ref": `pkg:npm/%40xyphercore/paradox-cli@${cliPkg.version}`,
+      group: "@xyphercore",
+      name: "paradox-cli",
+      version: cliPkg.version,
+      purl: `pkg:npm/%40xyphercore/paradox-cli@${cliPkg.version}`,
+      licenses: [{ license: { id: "Apache-2.0" } }],
+      scope: "required",
+      ...(cliTgz ? { hashes: [{ alg: "SHA-256", content: sha256FileHex(cliTgz) }] } : {})
+    },
+    {
+      type: "library",
+      "bom-ref": `pkg:npm/zod@${zodVersion}`,
+      name: "zod",
+      version: zodVersion,
+      purl: `pkg:npm/zod@${zodVersion}`,
+      licenses: [{ license: { id: "MIT" } }],
+      scope: "required",
+      ...(zodTgz ? { hashes: [{ alg: "SHA-256", content: sha256FileHex(zodTgz) }] } : {})
+    },
+    ...bundledWorkspaces.map((ws) => {
+      const wsPkg = JSON.parse(readFileSync(join(repoRoot, "packages", ws, "package.json"), "utf8"));
+      return {
+        type: "library",
+        "bom-ref": `pkg:generic/paradox-workspace/${ws}@${wsPkg.version}`,
+        group: "@paradox",
+        name: ws,
+        version: wsPkg.version,
+        licenses: [{ license: { id: "Apache-2.0" } }],
+        description: `Bundled internal workspace module (@paradox/${ws}) included in @xyphercore/paradox`
+      };
+    })
+  ].sort((a, b) => a["bom-ref"].localeCompare(b["bom-ref"]));
+
+  return {
+    bomFormat: "CycloneDX",
+    specVersion: "1.5",
+    version: 1,
+    metadata: {
+      component: {
+        type: "application",
+        name: "paradox",
+        version: sdkPkg.version,
+        licenses: [{ license: { id: "Apache-2.0" } }]
+      },
+      properties: [
+        { name: "paradox:provenance-status", value: "unsigned-local-staging" },
+        { name: "paradox:npm-published", value: "false" }
+      ]
+    },
+    components,
+    dependencies: [
+      {
+        ref: `pkg:npm/%40xyphercore/paradox-cli@${cliPkg.version}`,
+        dependsOn: [`pkg:npm/%40xyphercore/paradox@${sdkPkg.version}`]
+      },
+      {
+        ref: `pkg:npm/%40xyphercore/paradox@${sdkPkg.version}`,
+        dependsOn: [
+          `pkg:npm/zod@${zodVersion}`,
+          ...bundledWorkspaces.map((ws) => {
+            const wsPkg = JSON.parse(readFileSync(join(repoRoot, "packages", ws, "package.json"), "utf8"));
+            return `pkg:generic/paradox-workspace/${ws}@${wsPkg.version}`;
+          })
+        ].sort()
+      }
+    ]
   };
 }

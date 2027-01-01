@@ -23,10 +23,10 @@ export const EXPERIMENT_SCHEMA_VERSIONS = [
   EXPERIMENT_SCHEMA_VERSION_1_3
 ] as const;
 export type ExperimentSchemaVersion = (typeof EXPERIMENT_SCHEMA_VERSIONS)[number];
-export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.8.0" as const;
-export const REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.8.0" as const;
-export const RESILIENCE_ENGINE_COMPATIBILITY = ">=0.4.0 <0.8.0" as const;
-export const CONSENSUS_ENGINE_COMPATIBILITY = ">=0.5.0 <0.8.0" as const;
+export const SUPPORTED_ENGINE_COMPATIBILITY = ">=0.1.0 <0.9.0" as const;
+export const REPLICATION_ENGINE_COMPATIBILITY = ">=0.3.0 <0.9.0" as const;
+export const RESILIENCE_ENGINE_COMPATIBILITY = ">=0.4.0 <0.9.0" as const;
+export const CONSENSUS_ENGINE_COMPATIBILITY = ">=0.5.0 <0.9.0" as const;
 
 export const RaftReadConsistencyPolicySchema = z.enum([
   "READ_AS_LOG_ENTRY",
@@ -52,8 +52,8 @@ const FiniteNonNegative = z.number().finite().min(0);
 const FinitePositive = z.number().finite().gt(0);
 
 export const PositionSchema = z.strictObject({
-  x: z.number().finite(),
-  y: z.number().finite()
+  x: z.number().finite().min(-1_000_000).max(1_000_000),
+  y: z.number().finite().min(-1_000_000).max(1_000_000)
 });
 
 export const ExperimentMetadataSchema = z.strictObject({

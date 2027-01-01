@@ -460,7 +460,18 @@ class EncapsulatedSimulationSession implements SimulationSession {
       throw new ParadoxSdkError("INVALID_ARGUMENT", "maxWallClockMs must be finite and > 0");
     }
 
-    const nowMs = resolveHostNowMs(options.nowMs);
+    const rawNowMs = resolveHostNowMs(options.nowMs);
+    const nowMs = (): number => {
+      try {
+        const val = rawNowMs();
+        if (!Number.isFinite(val)) {
+          throw new Error(`Expected finite number from nowMs(), received ${String(val)}`);
+        }
+        return val;
+      } catch (err) {
+        throw normalizeToSdkError(err, "INTERNAL_ERROR");
+      }
+    };
     const runStartMs = nowMs();
     const { engine } = sim;
     this.#activeBranchModified = true;
@@ -580,7 +591,18 @@ class EncapsulatedSimulationSession implements SimulationSession {
     }
 
     const scheduler = options.scheduler ?? createMacrotaskYieldScheduler();
-    const nowMs = resolveHostNowMs(options.nowMs);
+    const rawNowMs = resolveHostNowMs(options.nowMs);
+    const nowMs = (): number => {
+      try {
+        const val = rawNowMs();
+        if (!Number.isFinite(val)) {
+          throw new Error(`Expected finite number from nowMs(), received ${String(val)}`);
+        }
+        return val;
+      } catch (err) {
+        throw normalizeToSdkError(err, "INTERNAL_ERROR");
+      }
+    };
     const runStartMs = nowMs();
     const { engine } = sim;
 

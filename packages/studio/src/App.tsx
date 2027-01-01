@@ -33,10 +33,12 @@ export function App() {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
 
       if (event.key === " ") {
-        event.preventDefault();
+        // H-13: Only toggle between RUNNING and IDLE/PAUSED; do not re-trigger runSimulation() on terminal states.
         if (state.runStatus === "RUNNING") {
+          event.preventDefault();
           void state.pauseSimulation();
-        } else {
+        } else if (state.runStatus === "IDLE" || state.runStatus === "PAUSED") {
+          event.preventDefault();
           void state.runSimulation();
         }
         return;
@@ -70,7 +72,9 @@ export function App() {
       }
 
       if (event.key === "Escape") {
+        // H-13: Clear both node and link selections cleanly.
         state.selectNode(null);
+        state.selectLink(null);
         return;
       }
 

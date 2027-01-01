@@ -12,5 +12,5 @@ export { CLI_VERSION, type CliIoStreams } from "./format.js";
 
 export const CLI_PACKAGE_INFO = {
   packageName: "@paradox/cli",
-  version: "0.7.0"
+  version: "0.8.0"
 } as const;

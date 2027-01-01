@@ -99,6 +99,10 @@ function cloneValidatedJson<T>(
       return outArr as unknown as T;
     }
     const src = value as Record<string, unknown>;
+    const proto = Object.getPrototypeOf(src) as object | null;
+    if (proto !== Object.prototype && proto !== null) {
+      throw new ParadoxError("INVALID_STATE", "Unsupported non-plain object in snapshot");
+    }
     const out: Record<string, unknown> = {};
     const keys = Object.keys(src);
     for (let i = 0; i < keys.length; i += 1) {
@@ -106,7 +110,15 @@ function cloneValidatedJson<T>(
       if (FORBIDDEN_KEYS.has(key)) {
         throw new ParadoxError("INVALID_STATE", `Forbidden prototype key "${key}" in snapshot`);
       }
-      const v = src[key];
+      let v: unknown;
+      try {
+        v = src[key];
+      } catch (err) {
+        throw new ParadoxError(
+          "INVALID_STATE",
+          `Accessor property "${key}" threw during snapshot cloning: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
       if (v !== undefined) {
         out[key] = cloneValidatedJson(v, maxDepth, seen, depth + 1);
       }
@@ -127,25 +139,49 @@ export function deepCloneJson<T>(value: T, maxDepth = 32): T {
 
 /**
  * Serializes any JSON-compatible value deterministically by sorting object keys lexicographically.
+ * Enforces max nesting depth and cycle detection so malformed inputs fail with ParadoxError rather than RangeError.
  */
-export function canonicalStringify(value: unknown): string {
+export function canonicalStringify(
+  value: unknown,
+  maxDepth = 32,
+  seen: Set<object> = new Set(),
+  depth = 0
+): string {
+  if (depth > maxDepth) {
+    throw new ParadoxError(
+      "INVALID_STATE",
+      `Canonical serialization exceeded max nesting depth (${String(maxDepth)})`
+    );
+  }
   if (value === null || typeof value !== "object") {
     return JSON.stringify(value);
   }
-  if (Array.isArray(value)) {
-    const parts = value.map((item) => (item === undefined ? "null" : canonicalStringify(item)));
-    return `[${parts.join(",")}]`;
+  if (seen.has(value)) {
+    throw new ParadoxError("INVALID_STATE", "Circular reference detected during canonical serialization");
   }
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj).sort();
-  const entries: string[] = [];
-  for (const key of keys) {
-    const v = obj[key];
-    if (v !== undefined) {
-      entries.push(`${JSON.stringify(key)}:${canonicalStringify(v)}`);
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const parts = new Array<string>(value.length);
+      for (let i = 0; i < value.length; i += 1) {
+        const item: unknown = value[i];
+        parts[i] = item === undefined ? "null" : canonicalStringify(item, maxDepth, seen, depth + 1);
+      }
+      return `[${parts.join(",")}]`;
     }
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    const entries: string[] = [];
+    for (const key of keys) {
+      const v = obj[key];
+      if (v !== undefined) {
+        entries.push(`${JSON.stringify(key)}:${canonicalStringify(v, maxDepth, seen, depth + 1)}`);
+      }
+    }
+    return `{${entries.join(",")}}`;
+  } finally {
+    seen.delete(value);
   }
-  return `{${entries.join(",")}}`;
 }
 
 const SHA256_K = new Uint32Array([

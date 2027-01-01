@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "1.1.0",
+  "phase": "P8.4/P8.6",
+  "auditSource": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+  "tool": "pnpm audit --json / pnpm audit --prod --json",
+  "executedDate": "2027-01-02",
+  "remediationCommit": "d3b96a951c27e77b21052593a27af55365bc7fc6",
+  "overridesApplied": {
+    "cross-spawn": "7.1.2",
+    "minimatch": "11.0.33"
+  },
+  "runtimeProduction": {
+    "dependencies": 27,
+    "optionalDependencies": 16,
+    "totalDependencies": 43,
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0
+    }
+  },
+  "fullWorkspaceIncludingDev": {
+    "dependencies": 27,
+    "devDependencies": 203,
+    "optionalDependencies": 45,
+    "totalDependencies": 246,
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0
+    },
+    "advisories": []
+  },
+  "previousAuditBeforeOverrides": {
+    "executedDate": "2026-12-29",
+    "runtimeVulnerabilities": 0,
+    "devOnlyVulnerabilities": {
+      "info": 0,
+      "low": 1,
+      "moderate": 0,
+      "high": 2,
+      "critical": 1
+    },
+    "resolvedAdvisories": [
+      "GHSA-ghv9-86vm-4v8m (cross-spawn@7.0.6, critical)",
+      "GHSA-m6qr-m48x-3xhh (cross-spawn@7.0.6, high)",
+      "GHSA-w3gc-668g-rf8f (cross-spawn@7.0.6, high)",
+      "GHSA-3924-r96c-gp9w (minimatch@11.0.9, low)"
+    ]
+  }
+}
