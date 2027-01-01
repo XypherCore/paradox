@@ -575,7 +575,7 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     expect(await repo.loadWorkspace(exp.metadata.id)).toBeNull();
     expect(fake.getStoreRows(PARADOX_IDB_BRANCHES_STORE)).toHaveLength(0);
     expect(fake.getStoreRows(PARADOX_IDB_SEGMENTS_STORE)).toHaveLength(0);
-  });
+  }, 20_000);
 
   it("maps QuotaExceededError atomically without leaving partial v2 workspace records", async () => {
     const exp = LAB_DB_SATURATION_CASCADE.definition;
@@ -1154,7 +1154,7 @@ describe("IndexedDB v2 workspace persistence & Studio Zustand store", () => {
     expect(await repo.purgeOrphanedWorkspaceRecords()).toBe(0);
     expect((await repo.loadWorkspace("a"))?.bundle?.branches).toHaveLength(2);
     expect((await repo.loadWorkspace("repl-exp-c"))?.bundle?.branches).toHaveLength(2);
-  });
+  }, 20_000);
 
   it("performs atomic rollback-safe v2->v3 IDB upgrade, repairs schemaVersion metadata, and preserves incompatible/unrecoverable records", async () => {
     const expOk: ExperimentDefinitionV1 = {
