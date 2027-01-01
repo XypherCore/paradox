@@ -5,6 +5,11 @@ storeDir: .pnpm-store
 strictPeerDependencies: true
 autoInstallPeers: false
 saveExact: true
+overrides:
+  cross-spawn: "7.1.2"
+  minimatch: "11.0.33"
 minimumReleaseAgeExclude:
   - "@tanstack/react-virtual@3.14.29"
   - "@tanstack/virtual-core@3.19.14"
+  - "@isaacs/nonrecursive-glob-match@1.1.15"
+  - minimatch@11.0.33
