@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -45,7 +46,17 @@ function linearSlopePerMin(points) {
   return denom === 0 ? 0 : (n * sxy - sx * sy) / denom;
 }
 
-function sample(elapsedMs, cycle, totalEvents) {
+function detectCommitSha() {
+  const idx = process.argv.indexOf("--commit");
+  if (idx >= 0 && process.argv[idx + 1]) return process.argv[idx + 1];
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
+  } catch {
+    return "unknown";
+  }
+}
+
+function sample(activeWorkloadMs, totalWallMs, cycle, totalEvents, failures, suspendedGapCount) {
   if (typeof globalThis.gc === "function") {
     globalThis.gc();
   }
@@ -53,9 +64,13 @@ function sample(elapsedMs, cycle, totalEvents) {
   const maxRssBytes = process.resourceUsage().maxRSS * 1024;
   return {
     ts: new Date().toISOString(),
-    elapsedMs: Number(elapsedMs.toFixed(0)),
+    elapsedMs: Number(activeWorkloadMs.toFixed(0)),
+    activeWorkloadMs: Number(activeWorkloadMs.toFixed(0)),
+    totalWallMs: Number(totalWallMs.toFixed(0)),
     cycle,
     totalEvents,
+    failures,
+    suspendedGapCount,
     rssMiB: Number((m.rss / 1048576).toFixed(2)),
     heapUsedMiB: Number((m.heapUsed / 1048576).toFixed(2)),
     heapTotalMiB: Number((m.heapTotal / 1048576).toFixed(2)),
@@ -63,7 +78,7 @@ function sample(elapsedMs, cycle, totalEvents) {
     arrayBuffersMiB: Number((m.arrayBuffers / 1048576).toFixed(2)),
     maxRssMiB: Number((maxRssBytes / 1048576).toFixed(2)),
     activeResources: process.getActiveResourcesInfo().length,
-    throughputEvPerSec: elapsedMs > 0 ? Math.round((totalEvents / elapsedMs) * 1000) : 0
+    throughputEvPerSec: activeWorkloadMs > 0 ? Math.round((totalEvents / activeWorkloadMs) * 1000) : 0
   };
 }
 
@@ -121,36 +136,86 @@ function main() {
         ? "validation/evidence/v0.8.0-soak-harness-check.jsonl"
         : "validation/evidence/v0.8.0-soak-samples.jsonl"
   );
+  const summaryIdx = process.argv.indexOf("--out-summary");
+  const summaryPath =
+    summaryIdx >= 0 && process.argv[summaryIdx + 1]
+      ? resolve(repoRoot, process.argv[summaryIdx + 1])
+      : verifyHarnessOnly
+        ? null
+        : resolve(repoRoot, "validation/evidence/v0.8.0-soak-summary.json");
+  const commitSha = detectCommitSha();
 
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, "", "utf8");
 
-  const start = performance.now();
+  const startWallMs = Date.now();
+  let activeWorkloadMs = 0;
   let nextSampleAt = intervalMs;
   let cycle = 0;
   let totalEvents = 0;
+  let failures = 0;
+  let suspendedGapCount = 0;
+  let maxCycleGapMs = 0;
+  const recentCycleDurations = [];
   const samples = [];
 
-  const initial = sample(0, 0, 0);
+  const initial = sample(0, 0, 0, 0, 0, 0);
   samples.push(initial);
   appendFileSync(outPath, `${JSON.stringify(initial)}\n`, "utf8");
 
-  while (performance.now() - start < durationMs) {
+  // Run strictly until ACTUAL active workload execution reaches durationMs,
+  // excluding any suspended-host / sleep jumps detected via Date.now() vs cycle baseline.
+  while (activeWorkloadMs < durationMs) {
     cycle += 1;
-    totalEvents += runCycle(cycle);
-    const elapsed = performance.now() - start;
-    if (elapsed >= nextSampleAt || elapsed >= durationMs) {
-      const s = sample(elapsed, cycle, totalEvents);
+    const cycleWall0 = Date.now();
+    const cyclePerf0 = performance.now();
+    try {
+      totalEvents += runCycle(cycle);
+    } catch (err) {
+      failures += 1;
+      stderr.write(`SOAK_CYCLE_FAILURE cycle=${String(cycle)}: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`);
+      break;
+    }
+    const cyclePerfDt = Math.max(0, performance.now() - cyclePerf0);
+    const cycleWallDt = Math.max(0, Date.now() - cycleWall0);
+    const wallSkew = Math.max(0, cycleWallDt - cyclePerfDt);
+
+    let effectiveActiveDt = cyclePerfDt;
+    // Detect host sleep: either wall clock jumped > 10s past monotonic perf clock,
+    // or a single cycle took > 10x the median warmup cycle AND > 15s.
+    const medianCycleMs =
+      recentCycleDurations.length >= 5
+        ? [...recentCycleDurations].sort((a, b) => a - b)[Math.floor(recentCycleDurations.length / 2)]
+        : 0;
+    const isSleepAnomaly =
+      wallSkew > 10_000 || (medianCycleMs > 0 && cyclePerfDt > Math.max(15_000, medianCycleMs * 10));
+
+    if (isSleepAnomaly) {
+      suspendedGapCount += 1;
+      const gap = Math.max(wallSkew, Math.max(0, cyclePerfDt - medianCycleMs));
+      if (gap > maxCycleGapMs) maxCycleGapMs = gap;
+      // Do NOT count suspended host gap toward active workload time.
+      effectiveActiveDt = medianCycleMs > 0 ? Math.min(cyclePerfDt, medianCycleMs) : Math.min(cyclePerfDt, 1_500);
+    } else {
+      if (recentCycleDurations.length < 30) recentCycleDurations.push(cyclePerfDt);
+      if (cycleWallDt > maxCycleGapMs) maxCycleGapMs = cycleWallDt;
+    }
+
+    activeWorkloadMs += effectiveActiveDt;
+    const totalWallMs = Date.now() - startWallMs;
+    if (activeWorkloadMs >= nextSampleAt || activeWorkloadMs >= durationMs) {
+      const s = sample(activeWorkloadMs, totalWallMs, cycle, totalEvents, failures, suspendedGapCount);
       samples.push(s);
       appendFileSync(outPath, `${JSON.stringify(s)}\n`, "utf8");
-      nextSampleAt = elapsed + intervalMs;
+      nextSampleAt = activeWorkloadMs + intervalMs;
     }
   }
 
-  const elapsedMs = performance.now() - start;
-  const twoHourSoakCompleted = !verifyHarnessOnly && elapsedMs >= REQUIRED_FULL_SOAK_MS;
+  const totalWallMs = Date.now() - startWallMs;
+  const twoHourSoakCompleted =
+    !verifyHarnessOnly && failures === 0 && activeWorkloadMs >= REQUIRED_FULL_SOAK_MS;
   const peakRssMiB = Math.max(...samples.map((s) => s.maxRssMiB));
-  const postWarmup = samples.filter((s) => s.elapsedMs >= WARMUP_MS);
+  const postWarmup = samples.filter((s) => s.activeWorkloadMs >= WARMUP_MS);
   const slopeMiBPerMin = linearSlopePerMin(postWarmup);
   const warmupBaseline = postWarmup[0] ?? initial;
   const finalSample = samples[samples.length - 1] ?? initial;
@@ -158,13 +223,18 @@ function main() {
   const handleDelta = finalSample.activeResources - initial.activeResources;
 
   const summary = {
-    schemaVersion: "1.0.0",
-    phase: "P8.2",
+    schemaVersion: "1.1.0",
+    phase: "P8.2/P8.6",
+    commitSha,
     mode: verifyHarnessOnly ? "HARNESS_VERIFICATION_ONLY" : "WALL_CLOCK_SOAK",
     twoHourSoakCompleted,
     requiredDurationMs: REQUIRED_FULL_SOAK_MS,
-    elapsedMs: Number(elapsedMs.toFixed(0)),
+    activeWorkloadMs: Number(activeWorkloadMs.toFixed(0)),
+    totalWallMs: Number(totalWallMs.toFixed(0)),
+    suspendedGapCount,
+    maxCycleGapMs: Number(maxCycleGapMs.toFixed(0)),
     cyclesCompleted: cycle,
+    failures,
     totalEvents,
     gcExposed: typeof globalThis.gc === "function",
     sampleCount: samples.length,
@@ -178,18 +248,24 @@ function main() {
       maxSlopeMiBPerMin: MAX_SLOPE_MIB_PER_MIN,
       maxPostWarmupGrowthMiB: MAX_POST_WARMUP_GROWTH_MIB,
       maxPeakRssMiB: MAX_PEAK_RSS_MIB,
-      maxHandleDelta: 2
+      maxHandleDelta: 2,
+      maxFailures: 0
     },
     passedCriteria:
+      failures === 0 &&
       peakRssMiB < MAX_PEAK_RSS_MIB &&
       handleDelta <= 2 &&
       (!twoHourSoakCompleted ||
         (slopeMiBPerMin <= MAX_SLOPE_MIB_PER_MIN && postWarmupGrowthMiB <= MAX_POST_WARMUP_GROWTH_MIB)),
     note: twoHourSoakCompleted
-      ? "Finite 2-hour soak does not prove universal absence of memory leaks."
-      : "HARNESS_VERIFICATION_ONLY / SHORT RUN — NOT a substitute for the required 2-hour wall-clock soak (UQ-040)."
+      ? "Actual active 2-hour soak completed (suspended host gaps excluded). Finite soak does not prove universal absence of memory leaks."
+      : "HARNESS_VERIFICATION_ONLY / INCOMPLETE — NOT a substitute for the required 2-hour active soak (UQ-040)."
   };
 
+  if (summaryPath) {
+    mkdirSync(dirname(summaryPath), { recursive: true });
+    writeFileSync(summaryPath, `${JSON.stringify(summary, null, 2)}\n`, "utf8");
+  }
   stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
   if (!summary.passedCriteria) {
     stderr.write("SOAK_CRITERIA_FAILED\n");

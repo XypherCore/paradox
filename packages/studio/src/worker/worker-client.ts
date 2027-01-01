@@ -417,8 +417,9 @@ export class SimulationWorkerClient {
       }
       this.consecutiveCrashRestarts += 1;
       const msg = event.message || "Unhandled worker error";
-      this.onError?.({ code: "WORKER_CRASH", message: `${msg} (unsaved in-memory history was not automatically recovered)` });
-      this.abortAndRestart(`ABORTED_SAFETY_TIMEOUT: Worker error (${msg})`);
+      const fullMsg = `${msg} (unsaved in-memory history was not automatically recovered)`;
+      this.onError?.({ code: "WORKER_CRASH", message: fullMsg });
+      this.abortAndRestart(`ABORTED_SAFETY_TIMEOUT: Worker error (${fullMsg})`);
     };
     this.worker = worker;
     return worker;
